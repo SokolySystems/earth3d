@@ -1,0 +1,133 @@
+name: Build & Publish 3D Tiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Region preset to build (e.g. nyc-midtown, nyc-manhattan, nyc-corridor, nyc-metro, us-delaware)"
+        required: true
+        type: choice
+        default: nyc-corridor
+        options:
+          - nyc-midtown
+          - nyc-manhattan
+          - nyc-corridor
+          - nyc-metro
+          - us-delaware
+      sources:
+        description: "Comma-separated open sources (add nyc-citygml to include NYC DA_WISE_GML.zip)"
+        required: true
+        type: string
+        default: "overture,nyc-opendata,dem,imagery"
+      min_zoom:
+        description: "Minimum PMTiles zoom level"
+        required: true
+        type: string
+        default: "10"
+      max_zoom:
+        description: "Maximum PMTiles zoom level"
+        required: true
+        type: string
+        default: "15"
+      dry_run:
+        description: "Force dry-run even when R2 secrets are configured"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "earth3d-build-${{ inputs.region }}"
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build ${{ inputs.region }} & Publish to R2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build earth3d CLI (release)
+        run: cargo build --release -p earth3d-cli
+
+      - name: Restore HTTP/Parquet/Raster cache
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: earth3d-open-data-${{ inputs.region }}-${{ github.run_id }}
+          restore-keys: |
+            earth3d-open-data-${{ inputs.region }}-
+            earth3d-open-data-
+
+      - name: Run open-data 3D building pipeline
+        env:
+          REGION: ${{ inputs.region }}
+          SOURCES: ${{ inputs.sources }}
+          MIN_ZOOM: ${{ inputs.min_zoom }}
+          MAX_ZOOM: ${{ inputs.max_zoom }}
+        run: |
+          ./target/release/earth3d build-region \
+            --region "$REGION" \
+            --sources "$SOURCES" \
+            --min-zoom "$MIN_ZOOM" \
+            --max-zoom "$MAX_ZOOM" \
+            --cache-dir cache \
+            --out-dir "dist/$REGION"
+
+      - name: Inspect and verify built artifacts
+        env:
+          REGION: ${{ inputs.region }}
+        run: |
+          ./target/release/earth3d inspect \
+            --pmtiles "dist/$REGION/buildings.pmtiles" \
+            --tz "dist/$REGION/buildings.3tz" \
+            --manifest "dist/$REGION/manifest.json" \
+            --ml "dist/$REGION/ml_ground_truth.jsonl"
+
+      - name: Publish to Cloudflare R2 (or dry-run if secrets unset)
+        env:
+          REGION: ${{ inputs.region }}
+          FORCE_DRY_RUN: ${{ inputs.dry_run }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          DIST="dist/$REGION"
+          if [ "$FORCE_DRY_RUN" != "true" ] \
+            && [ -n "$R2_ENDPOINT" ] \
+            && [ -n "$R2_BUCKET" ] \
+            && [ -n "$R2_ACCESS_KEY_ID" ] \
+            && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            ./target/release/earth3d publish \
+              --dist "$DIST" \
+              --r2-endpoint "$R2_ENDPOINT" \
+              --r2-bucket "$R2_BUCKET" \
+              --r2-prefix earth3d \
+              --verify
+          else
+            echo "::notice::Running publish in --dry-run mode (configure R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY secrets to upload)."
+            ./target/release/earth3d publish \
+              --dist "$DIST" \
+              --r2-endpoint "${R2_ENDPOINT:-https://example.r2.cloudflarestorage.com}" \
+              --r2-bucket "${R2_BUCKET:-earth3d}" \
+              --r2-prefix earth3d \
+              --dry-run \
+              --verify
+          fi
+
+      - name: Upload manifest & viewer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: earth3d-${{ inputs.region }}-summary
+          path: |
+            dist/${{ inputs.region }}/manifest.json
+            dist/${{ inputs.region }}/manifest.json.sha256
+            dist/${{ inputs.region }}/viewer.html
+            dist/${{ inputs.region }}/*.sha256

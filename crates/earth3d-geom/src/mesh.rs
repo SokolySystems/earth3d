@@ -1,0 +1,268 @@
+//! Local-ENU 3D building mesh generator (Y-up glTF convention: `[east, up, -north]`).
+
+use earth3d_core::{
+    BuildingRecord, LonLat, MeshSurfaceKind, geodetic_to_enu, style::default_facade_rgb,
+};
+use glam::Vec3;
+
+use crate::roof::append_roof_geometry;
+
+/// Combined triangulated 3D mesh for one spatial tile in local glTF Y-up ENU coordinates.
+#[derive(Clone, Debug, Default)]
+pub struct BuildingMesh {
+    /// Vertex positions `[east_m, up_m, -north_m]`.
+    pub positions: Vec<[f32; 3]>,
+    /// Outward unit normals.
+    pub normals: Vec<[f32; 3]>,
+    /// Vertex RGBA colors (`[R, G, B, A]`).
+    pub colors: Vec<[u8; 4]>,
+    /// Metric texture UVs for procedural floor tiling.
+    pub uvs: Vec<[f32; 2]>,
+    /// Triangle vertex indices.
+    pub indices: Vec<u32>,
+    /// Feature index per vertex (`_FEATURE_ID_0`).
+    pub feature_ids: Vec<u32>,
+    /// Semantic surface label per triangle.
+    pub surface_kinds: Vec<MeshSurfaceKind>,
+}
+
+/// Generates a [`BuildingMesh`] in local Y-up ENU meters around `origin = (lon, lat, alt_m)`.
+#[must_use]
+pub fn generate_tile_mesh(buildings: &[&BuildingRecord], origin: (f64, f64, f64)) -> BuildingMesh {
+    let mut mesh = BuildingMesh::default();
+    for (feat_idx, rec) in buildings.iter().enumerate() {
+        let Ok(fid) = u32::try_from(feat_idx) else {
+            break;
+        };
+        if let Some(lod2) = &rec.explicit_lod2 {
+            append_explicit_lod2(rec, lod2, origin, fid, &mut mesh);
+            continue;
+        }
+        append_procedural_building(rec, origin, fid, &mut mesh);
+    }
+    mesh
+}
+
+fn append_explicit_lod2(
+    rec: &BuildingRecord,
+    lod2: &earth3d_core::Lod2Mesh,
+    origin: (f64, f64, f64),
+    feature_id: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let facade = rec
+        .facade_rgb
+        .unwrap_or_else(|| default_facade_rgb(rec.facade_style_id));
+    for (tri, &kind) in lod2.triangles.iter().zip(lod2.surface_kinds.iter()) {
+        let (Some(&v0), Some(&v1), Some(&v2)) = (
+            lod2.vertices.get(tri[0] as usize),
+            lod2.vertices.get(tri[1] as usize),
+            lod2.vertices.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        let p0 = to_gltf_yup(geodetic_to_enu(v0[0], v0[1], v0[2], origin));
+        let p1 = to_gltf_yup(geodetic_to_enu(v1[0], v1[1], v1[2], origin));
+        let p2 = to_gltf_yup(geodetic_to_enu(v2[0], v2[1], v2[2], origin));
+        let normal = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let n_arr = if normal == Vec3::ZERO {
+            [0.0, 1.0, 0.0]
+        } else {
+            [normal.x, normal.y, normal.z]
+        };
+        let rgb = match kind {
+            MeshSurfaceKind::Roof => rec.roof_rgb,
+            MeshSurfaceKind::Ground | MeshSurfaceKind::Skirt => [64, 62, 60],
+            MeshSurfaceKind::Wall | MeshSurfaceKind::Other => facade,
+        };
+        let Ok(base) = u32::try_from(mesh.positions.len()) else {
+            return;
+        };
+        for p in [p0, p1, p2] {
+            mesh.positions.push([p.x, p.y, p.z]);
+            mesh.normals.push(n_arr);
+            mesh.colors.push([rgb[0], rgb[1], rgb[2], 255]);
+            mesh.uvs.push([p.x * 0.1, p.y * 0.1]);
+            mesh.feature_ids.push(feature_id);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+        mesh.surface_kinds.push(kind);
+    }
+}
+
+fn append_procedural_building(
+    rec: &BuildingRecord,
+    origin: (f64, f64, f64),
+    feature_id: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let ext_en = project_open_ring(&rec.footprint.exterior, origin);
+    if ext_en.len() < 3 {
+        return;
+    }
+    let holes_en: Vec<Vec<[f32; 2]>> = rec
+        .footprint
+        .interiors
+        .iter()
+        .map(|h| project_open_ring(h, origin))
+        .filter(|h| h.len() >= 3)
+        .collect();
+
+    let ground_y = rec.ground_elev_m - (origin.2 as f32);
+    let base_y = ground_y + rec.min_height_m;
+    let top_y = ground_y + rec.height_m;
+    let eave_y = (top_y - rec.roof_height_m).max(base_y + 0.5);
+    let facade_rgb = rec
+        .facade_rgb
+        .unwrap_or_else(|| default_facade_rgb(rec.facade_style_id));
+    let wall_rgba = [facade_rgb[0], facade_rgb[1], facade_rgb[2], 255];
+    let roof_rgba = [rec.roof_rgb[0], rec.roof_rgb[1], rec.roof_rgb[2], 255];
+
+    if rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1 {
+        let skirt_bot = ground_y - rec.skirt_depth_m;
+        append_wall_ring(
+            &ext_en,
+            skirt_bot,
+            ground_y,
+            rec.floor_height_m,
+            [68, 66, 64, 255],
+            MeshSurfaceKind::Skirt,
+            feature_id,
+            mesh,
+        );
+    }
+    append_wall_ring(
+        &ext_en,
+        base_y,
+        eave_y,
+        rec.floor_height_m,
+        wall_rgba,
+        MeshSurfaceKind::Wall,
+        feature_id,
+        mesh,
+    );
+    for hole in &holes_en {
+        append_wall_ring(
+            hole,
+            base_y,
+            eave_y,
+            rec.floor_height_m,
+            wall_rgba,
+            MeshSurfaceKind::Wall,
+            feature_id,
+            mesh,
+        );
+    }
+
+    append_roof_geometry(
+        &ext_en,
+        &holes_en,
+        eave_y,
+        top_y,
+        rec.roof_shape,
+        rec.roof_direction_deg,
+        roof_rgba,
+        feature_id,
+        mesh,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_wall_ring(
+    ring_en: &[[f32; 2]],
+    y0: f32,
+    y1: f32,
+    floor_h: f32,
+    rgba: [u8; 4],
+    kind: MeshSurfaceKind,
+    feature_id: u32,
+    mesh: &mut BuildingMesh,
+) {
+    if y1 <= y0 || ring_en.len() < 2 {
+        return;
+    }
+    let ccw = ring_signed_area_en(ring_en) >= 0.0;
+    let v_top = (y1 - y0) / floor_h.max(1.0);
+    for (idx, p0) in ring_en.iter().enumerate() {
+        let next = if idx.wrapping_add(1) == ring_en.len() {
+            0
+        } else {
+            idx.wrapping_add(1)
+        };
+        let Some(p1) = ring_en.get(next) else {
+            continue;
+        };
+        let de = p1[0] - p0[0];
+        let dn = p1[1] - p0[1];
+        let seg_len = de.hypot(dn);
+        if seg_len < 0.05 {
+            continue;
+        }
+        let inv = 1.0 / seg_len;
+        let out_n = if ccw {
+            [dn * inv, 0.0, de * inv]
+        } else {
+            [-dn * inv, 0.0, -de * inv]
+        };
+        let u1 = seg_len / floor_h.max(1.0);
+        let Ok(base) = u32::try_from(mesh.positions.len()) else {
+            return;
+        };
+        let quad = [
+            ([p0[0], y0, -p0[1]], [0.0, 0.0]),
+            ([p1[0], y0, -p1[1]], [u1, 0.0]),
+            ([p1[0], y1, -p1[1]], [u1, v_top]),
+            ([p0[0], y1, -p0[1]], [0.0, v_top]),
+        ];
+        for (pos, uv) in quad {
+            mesh.positions.push(pos);
+            mesh.normals.push(out_n);
+            mesh.colors.push(rgba);
+            mesh.uvs.push(uv);
+            mesh.feature_ids.push(feature_id);
+        }
+        mesh.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        mesh.surface_kinds.push(kind);
+        mesh.surface_kinds.push(kind);
+    }
+}
+
+fn project_open_ring(ring: &[LonLat], origin: (f64, f64, f64)) -> Vec<[f32; 2]> {
+    let slice = if ring.len() >= 2
+        && let (Some(a), Some(b)) = (ring.first(), ring.last())
+        && (a.lon - b.lon).abs() < 1e-11
+        && (a.lat - b.lat).abs() < 1e-11
+    {
+        ring.get(..ring.len().saturating_sub(1)).unwrap_or(ring)
+    } else {
+        ring
+    };
+    slice
+        .iter()
+        .map(|pt| {
+            let enu = geodetic_to_enu(pt.lon, pt.lat, origin.2, origin);
+            [enu[0] as f32, enu[1] as f32]
+        })
+        .collect()
+}
+
+fn ring_signed_area_en(ring: &[[f32; 2]]) -> f32 {
+    let mut sum = 0.0_f32;
+    for (idx, a) in ring.iter().enumerate() {
+        let next = if idx.wrapping_add(1) == ring.len() {
+            0
+        } else {
+            idx.wrapping_add(1)
+        };
+        let Some(b) = ring.get(next) else {
+            continue;
+        };
+        sum += a[0] * b[1] - b[0] * a[1];
+    }
+    0.5 * sum
+}
+
+fn to_gltf_yup(enu: [f64; 3]) -> Vec3 {
+    Vec3::new(enu[0] as f32, enu[2] as f32, -(enu[1] as f32))
+}

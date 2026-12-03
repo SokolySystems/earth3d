@@ -1,0 +1,199 @@
+//! Pure-Rust ISO WKB / EWKB parser for Polygon and MultiPolygon building footprints.
+
+use earth3d_core::{FootprintPolygon, LonLat};
+
+use crate::error::IngestError;
+
+const WKB_SRID_FLAG: u32 = 0x2000_0000;
+const WKB_Z_FLAG: u32 = 0x8000_0000;
+const WKB_M_FLAG: u32 = 0x4000_0000;
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    fn take(&mut self, len: usize) -> Result<&'a [u8], IngestError> {
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or_else(|| IngestError::Wkb("offset overflow".to_string()))?;
+        let slice = self
+            .bytes
+            .get(self.pos..end)
+            .ok_or_else(|| IngestError::Wkb("unexpected EOF".to_string()))?;
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, IngestError> {
+        let b = self.take(1)?;
+        b.first()
+            .copied()
+            .ok_or_else(|| IngestError::Wkb("unexpected EOF".to_string()))
+    }
+
+    fn read_u32(&mut self, little_endian: bool) -> Result<u32, IngestError> {
+        let b = self.take(4)?;
+        let arr: [u8; 4] = b
+            .try_into()
+            .map_err(|_| IngestError::Wkb("failed reading u32".to_string()))?;
+        Ok(if little_endian {
+            u32::from_le_bytes(arr)
+        } else {
+            u32::from_be_bytes(arr)
+        })
+    }
+
+    fn read_f64(&mut self, little_endian: bool) -> Result<f64, IngestError> {
+        let b = self.take(8)?;
+        let arr: [u8; 8] = b
+            .try_into()
+            .map_err(|_| IngestError::Wkb("failed reading f64".to_string()))?;
+        Ok(if little_endian {
+            f64::from_le_bytes(arr)
+        } else {
+            f64::from_be_bytes(arr)
+        })
+    }
+}
+
+/// Decodes a WKB or EWKB `Polygon` or `MultiPolygon` byte buffer into [`FootprintPolygon`]s.
+///
+/// # Errors
+///
+/// Returns [`IngestError::Wkb`] if the buffer is malformed or not a polygonal geometry.
+pub fn parse_wkb_polygons(bytes: &[u8]) -> Result<Vec<FootprintPolygon>, IngestError> {
+    let mut cursor = Cursor::new(bytes);
+    parse_geom(&mut cursor)
+}
+
+fn parse_geom(cursor: &mut Cursor<'_>) -> Result<Vec<FootprintPolygon>, IngestError> {
+    let le = read_endian(cursor)?;
+    let raw_type = cursor.read_u32(le)?;
+    let (base_type, dims) = decode_type_and_dims(cursor, le, raw_type)?;
+    match base_type {
+        3 => Ok(vec![parse_polygon_body(cursor, le, dims)?]),
+        6 => {
+            let count = cursor.read_u32(le)?;
+            let mut polys = Vec::with_capacity((count as usize).min(1024));
+            for _ in 0..count {
+                let sub_le = read_endian(cursor)?;
+                let sub_raw = cursor.read_u32(sub_le)?;
+                let (sub_base, sub_dims) = decode_type_and_dims(cursor, sub_le, sub_raw)?;
+                if sub_base != 3 {
+                    return Err(IngestError::Wkb(format!(
+                        "MultiPolygon child is type {sub_base}, expected 3"
+                    )));
+                }
+                polys.push(parse_polygon_body(cursor, sub_le, sub_dims)?);
+            }
+            Ok(polys)
+        }
+        other => Err(IngestError::Wkb(format!(
+            "unsupported WKB geometry type {other}"
+        ))),
+    }
+}
+
+fn read_endian(cursor: &mut Cursor<'_>) -> Result<bool, IngestError> {
+    match cursor.read_u8()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(IngestError::Wkb(format!("invalid byte order {other}"))),
+    }
+}
+
+fn decode_type_and_dims(
+    cursor: &mut Cursor<'_>,
+    le: bool,
+    raw_type: u32,
+) -> Result<(u32, usize), IngestError> {
+    let has_srid = (raw_type & WKB_SRID_FLAG) != 0;
+    let has_ewkb_z = (raw_type & WKB_Z_FLAG) != 0;
+    let has_ewkb_m = (raw_type & WKB_M_FLAG) != 0;
+    let masked = raw_type & 0x0FFF_FFFF;
+    let base_type = masked % 1000;
+    let iso_flag = masked / 1000;
+    let mut dims = 2_usize;
+    if has_ewkb_z || iso_flag == 1 || iso_flag == 3 {
+        dims = dims.wrapping_add(1);
+    }
+    if has_ewkb_m || iso_flag == 2 || iso_flag == 3 {
+        dims = dims.wrapping_add(1);
+    }
+    if has_srid {
+        let _ = cursor.read_u32(le)?;
+    }
+    Ok((base_type, dims))
+}
+
+fn parse_polygon_body(
+    cursor: &mut Cursor<'_>,
+    le: bool,
+    dims: usize,
+) -> Result<FootprintPolygon, IngestError> {
+    let num_rings = cursor.read_u32(le)?;
+    if num_rings == 0 {
+        return Err(IngestError::Wkb("polygon has 0 rings".to_string()));
+    }
+    let exterior = parse_ring(cursor, le, dims)?;
+    let mut interiors = Vec::with_capacity((num_rings as usize).saturating_sub(1).min(64));
+    for _ in 1..num_rings {
+        let ring = parse_ring(cursor, le, dims)?;
+        if ring.len() >= 3 {
+            interiors.push(ring);
+        }
+    }
+    Ok(FootprintPolygon {
+        exterior,
+        interiors,
+    })
+}
+
+fn parse_ring(cursor: &mut Cursor<'_>, le: bool, dims: usize) -> Result<Vec<LonLat>, IngestError> {
+    let num_pts = cursor.read_u32(le)?;
+    let mut pts = Vec::with_capacity((num_pts as usize).min(4096));
+    for _ in 0..num_pts {
+        let lon = cursor.read_f64(le)?;
+        let lat = cursor.read_f64(le)?;
+        for _ in 2..dims {
+            let _ = cursor.read_f64(le)?;
+        }
+        if lon.is_finite() && lat.is_finite() {
+            pts.push(LonLat { lon, lat });
+        }
+    }
+    Ok(pts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_wkb_polygon() {
+        let mut buf = Vec::new();
+        buf.push(1); // LE
+        buf.extend_from_slice(&3_u32.to_le_bytes()); // Polygon
+        buf.extend_from_slice(&1_u32.to_le_bytes()); // 1 ring
+        buf.extend_from_slice(&4_u32.to_le_bytes()); // 4 pts
+        for (lon, lat) in [
+            (-74.0_f64, 40.7_f64),
+            (-73.9, 40.7),
+            (-73.9, 40.8),
+            (-74.0, 40.7),
+        ] {
+            buf.extend_from_slice(&lon.to_le_bytes());
+            buf.extend_from_slice(&lat.to_le_bytes());
+        }
+        let polys = parse_wkb_polygons(&buf).expect("valid wkb");
+        assert_eq!(polys.len(), 1);
+        assert_eq!(polys[0].exterior.len(), 4);
+    }
+}

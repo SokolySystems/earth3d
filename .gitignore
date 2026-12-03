@@ -1,0 +1,38 @@
+# Build artifacts
+/target
+Cargo.lock
+
+# Large geospatial raw data, caches, and compiled outputs
+/data
+/dist
+/cache
+*.pmtiles
+*.pmtiles.part
+*.3tz
+*.3tz.part
+*.glb
+*.gltf
+*.parquet
+*.pbf
+*.osm.pbf
+*.las
+*.laz
+*.gml
+*.city.json
+*.city.jsonl
+*.zip
+*.tar.gz
+*.tif
+*.tiff
+*.sha256
+
+# Local credentials & OS junk
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.tmp
+*.bak
+*.orig

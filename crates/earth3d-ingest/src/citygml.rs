@@ -1,0 +1,345 @@
+//! Streaming CityGML XML reader via `quick-xml`, supporting EPSG:2263 (NYC 3D) and WGS84.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+use earth3d_core::{
+    BuildingClass, BuildingRecord, FootprintPolygon, GeoBbox, Lod2Mesh, LonLat, MeshSurfaceKind,
+    RoofShape, SourceProvenance, SourceTier, assign_facade_style, ny_long_island_ft_to_wgs84,
+    style::RegionArchetype,
+};
+use quick_xml::Reader;
+use quick_xml::events::Event;
+use zip::ZipArchive;
+
+use crate::error::IngestError;
+use crate::http_cache::HttpCache;
+
+const FEET_TO_METERS: f64 = 1200.0 / 3937.0;
+const NYC_3D_GML_ZIP_URL: &str = "https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip";
+
+/// Coordinate system of input CityGML `gml:posList` tuples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CityGmlCrs {
+    /// WGS84 `(lon, lat, elev_m)`.
+    Wgs84,
+    /// EPSG:2263 NAD83 / New York Long Island US survey feet `(x_ft, y_ft, z_ft)`.
+    Epsg2263Feet,
+}
+
+#[derive(Default)]
+struct ParseState {
+    in_building: bool,
+    current_id: String,
+    current_kind: MeshSurfaceKind,
+    in_pos_list: bool,
+    in_height: bool,
+    text_buf: String,
+    measured_height_m: Option<f32>,
+    vertices: Vec<[f64; 3]>,
+    triangles: Vec<[u32; 3]>,
+    kinds: Vec<MeshSurfaceKind>,
+    ground_ring: Option<Vec<LonLat>>,
+    min_z: f64,
+    max_z: f64,
+}
+
+impl ParseState {
+    fn reset_building(&mut self, id: String) {
+        self.in_building = true;
+        self.current_id = id;
+        self.current_kind = MeshSurfaceKind::Wall;
+        self.measured_height_m = None;
+        self.vertices.clear();
+        self.triangles.clear();
+        self.kinds.clear();
+        self.ground_ring = None;
+        self.min_z = f64::INFINITY;
+        self.max_z = f64::NEG_INFINITY;
+    }
+
+    fn finish_building(&mut self) -> Option<BuildingRecord> {
+        self.in_building = false;
+        if self.triangles.is_empty() {
+            return None;
+        }
+        let exterior = self.ground_ring.take()?;
+        let footprint = FootprintPolygon {
+            exterior,
+            interiors: Vec::new(),
+        };
+        let center = footprint.centroid()?;
+        let height_m = self
+            .measured_height_m
+            .unwrap_or_else(|| (self.max_z - self.min_z).max(2.0) as f32);
+        let (facade_style_id, floor_height_m) = assign_facade_style(
+            BuildingClass::Unknown,
+            height_m,
+            footprint.area_m2(),
+            None,
+            None,
+            RegionArchetype::from_lon_lat(center.lon, center.lat),
+        );
+        Some(BuildingRecord {
+            id: self.current_id.clone(),
+            parent_id: None,
+            is_part: false,
+            has_parts: false,
+            tier: SourceTier::Tier1MunicipalLod2,
+            source: "citygml-lod2".to_string(),
+            footprint,
+            height_m,
+            min_height_m: 0.0,
+            ground_elev_m: self.min_z as f32,
+            skirt_depth_m: 3.0,
+            num_floors: None,
+            floor_height_m,
+            roof_shape: RoofShape::Flat,
+            roof_height_m: 0.0,
+            roof_direction_deg: None,
+            roof_rgb: [132, 128, 124],
+            facade_rgb: None,
+            facade_style_id,
+            class: BuildingClass::Unknown,
+            explicit_lod2: Some(Lod2Mesh {
+                vertices: std::mem::take(&mut self.vertices),
+                triangles: std::mem::take(&mut self.triangles),
+                surface_kinds: std::mem::take(&mut self.kinds),
+            }),
+        })
+    }
+}
+
+/// Parses a CityGML file on disk into [`BuildingRecord`]s using streaming XML parsing.
+///
+/// # Errors
+///
+/// Returns [`IngestError`] if the file cannot be read or contains malformed XML.
+pub fn read_citygml_file(path: &Path, crs: CityGmlCrs) -> Result<Vec<BuildingRecord>, IngestError> {
+    let file = File::open(path).map_err(|source| IngestError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    read_citygml_reader(BufReader::new(file), crs, None)
+}
+
+/// Streams `.gml` members inside a ZIP archive (such as NYC `DA_WISE_GML.zip`), filtering to `bbox`.
+///
+/// # Errors
+///
+/// Returns [`IngestError`] on archive I/O or XML parsing errors.
+pub fn read_citygml_zip(
+    zip_path: &Path,
+    crs: CityGmlCrs,
+    bbox: GeoBbox,
+) -> Result<Vec<BuildingRecord>, IngestError> {
+    let file = File::open(zip_path).map_err(|source| IngestError::Io {
+        path: zip_path.to_path_buf(),
+        source,
+    })?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|err| IngestError::CityGml(format!("ZIP open: {err}")))?;
+    let mut out = Vec::new();
+    for idx in 0..archive.len() {
+        let entry = archive
+            .by_index(idx)
+            .map_err(|err| IngestError::CityGml(format!("ZIP entry {idx}: {err}")))?;
+        if !entry.name().to_ascii_lowercase().ends_with(".gml") {
+            continue;
+        }
+        let chunk = read_citygml_reader(BufReader::new(entry), crs, Some(bbox))?;
+        out.extend(chunk);
+    }
+    Ok(out)
+}
+
+/// Downloads/caches NYC's official 3D CityGML archive (`DA_WISE_GML.zip`) and extracts buildings inside `bbox`.
+///
+/// # Errors
+///
+/// Returns [`IngestError`] if the archive cannot be downloaded, cached, or parsed.
+pub fn fetch_nyc_citygml_3d(
+    cache: &HttpCache,
+    bbox: GeoBbox,
+) -> Result<(Vec<BuildingRecord>, SourceProvenance), IngestError> {
+    let zip_path = cache.root().join("nyc_DA_WISE_GML.zip");
+    if !zip_path.is_file() {
+        let bytes = cache.get_bytes(NYC_3D_GML_ZIP_URL)?;
+        std::fs::write(&zip_path, bytes).map_err(|source| IngestError::Io {
+            path: zip_path.clone(),
+            source,
+        })?;
+    }
+    let recs = read_citygml_zip(&zip_path, CityGmlCrs::Epsg2263Feet, bbox)?;
+    let prov = SourceProvenance {
+        source: "nyc-citygml-3d".to_string(),
+        license: "NYC Open Data Terms of Use".to_string(),
+        reference: NYC_3D_GML_ZIP_URL.to_string(),
+        feature_count: recs.len(),
+    };
+    Ok((recs, prov))
+}
+
+fn read_citygml_reader<R: BufRead>(
+    buf_reader: R,
+    crs: CityGmlCrs,
+    filter_bbox: Option<GeoBbox>,
+) -> Result<Vec<BuildingRecord>, IngestError> {
+    let mut reader = Reader::from_reader(buf_reader);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    let mut state = ParseState::default();
+    let mut out = Vec::new();
+    let mut seq = 0_usize;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) => {
+                let name = local_name(e.name().as_ref());
+                handle_start(&name, e, &mut state, &mut seq);
+            }
+            Ok(Event::Text(ref e)) => {
+                if state.in_pos_list || state.in_height {
+                    let txt = e
+                        .decode()
+                        .map_err(|err| IngestError::CityGml(err.to_string()))?;
+                    state.text_buf.push_str(&txt);
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                let name = local_name(e.name().as_ref());
+                handle_end(&name, crs, filter_bbox, &mut state, &mut out);
+            }
+            Ok(Event::Eof) => break,
+            Err(err) => return Err(IngestError::CityGml(err.to_string())),
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok(out)
+}
+
+fn local_name(bytes: &[u8]) -> String {
+    let s = String::from_utf8_lossy(bytes);
+    s.rsplit(':').next().unwrap_or(&s).to_string()
+}
+
+fn handle_start(
+    name: &str,
+    e: &quick_xml::events::BytesStart<'_>,
+    state: &mut ParseState,
+    seq: &mut usize,
+) {
+    match name {
+        "Building" => {
+            *seq = seq.wrapping_add(1);
+            let mut bid = format!("gml_{seq}");
+            for attr in e.attributes().flatten() {
+                if local_name(attr.key.as_ref()) == "id" {
+                    bid = String::from_utf8_lossy(&attr.value).to_string();
+                    break;
+                }
+            }
+            state.reset_building(bid);
+        }
+        "RoofSurface" if state.in_building => state.current_kind = MeshSurfaceKind::Roof,
+        "WallSurface" if state.in_building => state.current_kind = MeshSurfaceKind::Wall,
+        "GroundSurface" if state.in_building => state.current_kind = MeshSurfaceKind::Ground,
+        "posList" if state.in_building => {
+            state.in_pos_list = true;
+            state.text_buf.clear();
+        }
+        "measuredHeight" if state.in_building => {
+            state.in_height = true;
+            state.text_buf.clear();
+        }
+        _ => {}
+    }
+}
+
+fn handle_end(
+    name: &str,
+    crs: CityGmlCrs,
+    filter_bbox: Option<GeoBbox>,
+    state: &mut ParseState,
+    out: &mut Vec<BuildingRecord>,
+) {
+    match name {
+        "posList" if state.in_pos_list => {
+            state.in_pos_list = false;
+            let text = std::mem::take(&mut state.text_buf);
+            push_pos_list(&text, crs, state);
+        }
+        "measuredHeight" if state.in_height => {
+            state.in_height = false;
+            if let Ok(val) = state.text_buf.trim().parse::<f64>() {
+                let meters = match crs {
+                    CityGmlCrs::Wgs84 => val,
+                    CityGmlCrs::Epsg2263Feet => val * FEET_TO_METERS,
+                };
+                state.measured_height_m = Some(meters as f32);
+            }
+            state.text_buf.clear();
+        }
+        "Building" if state.in_building => {
+            if let Some(rec) = state.finish_building() {
+                let keep = filter_bbox
+                    .and_then(|fb| rec.footprint.bbox().map(|b| b.intersects(&fb)))
+                    .unwrap_or(true);
+                if keep {
+                    out.push(rec);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_pos_list(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
+    let nums: Vec<f64> = text
+        .split_whitespace()
+        .filter_map(|t| t.parse::<f64>().ok())
+        .collect();
+    if nums.len() < 9 {
+        return;
+    }
+    let mut ring = Vec::with_capacity(nums.len() / 3);
+    for &[x, y, z] in nums.as_chunks::<3>().0 {
+        let (lon, lat, elev_m) = match crs {
+            CityGmlCrs::Wgs84 => (x, y, z),
+            CityGmlCrs::Epsg2263Feet => {
+                let (lon, lat) = ny_long_island_ft_to_wgs84(x, y);
+                (lon, lat, z * FEET_TO_METERS)
+            }
+        };
+        state.min_z = state.min_z.min(elev_m);
+        state.max_z = state.max_z.max(elev_m);
+        ring.push([lon, lat, elev_m]);
+    }
+    if ring.len() < 3 {
+        return;
+    }
+    if state.current_kind == MeshSurfaceKind::Ground || state.ground_ring.is_none() {
+        state.ground_ring = Some(
+            ring.iter()
+                .map(|p| LonLat {
+                    lon: p[0],
+                    lat: p[1],
+                })
+                .collect(),
+        );
+    }
+    let Ok(base) = u32::try_from(state.vertices.len()) else {
+        return;
+    };
+    state.vertices.extend_from_slice(&ring);
+    for k in 1..ring.len().saturating_sub(1) {
+        if let (Ok(i1), Ok(i2)) = (u32::try_from(k), u32::try_from(k.wrapping_add(1)))
+            && let (Some(a), Some(b)) = (base.checked_add(i1), base.checked_add(i2))
+        {
+            state.triangles.push([base, a, b]);
+            state.kinds.push(state.current_kind);
+        }
+    }
+}

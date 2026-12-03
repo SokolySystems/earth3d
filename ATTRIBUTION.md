@@ -1,0 +1,42 @@
+# Open Data Attribution & Licensing (`earth3d`)
+
+`earth3d` is licensed under **GNU AGPL-3.0-or-later** (see [`LICENSE`](LICENSE)).
+All generated 3D building tiles, `PMTiles` archives, `OGC 3D Tiles` (`.3tz` / `.glb`), and ML ground-truth datasets inherit the upstream open-data attribution and share-alike terms listed below.
+
+## Upstream Open Data Sources
+
+### 1. Overture Maps Foundation — Buildings Theme
+- **License:** Open Database License (`ODbL-1.0`)
+- **Attribution:** `© Overture Maps Foundation, © OpenStreetMap contributors, Microsoft Building Footprints, Google Open Buildings, Esri`
+- **Catalog:** `https://stac.overturemaps.org/catalog.json`
+- **Notes:** Primary global Tier 3 building footprints, `building_part` CBD massing, heights, floors, and roof attributes. Share-alike (`ODbL-1.0`) is satisfied by publishing derived regional archives and manifests openly under ODbL/AGPL terms.
+
+### 2. OpenStreetMap (OSM)
+- **License:** Open Database License (`ODbL-1.0`)
+- **Attribution:** `© OpenStreetMap contributors`
+- **Notes:** Direct `.osm.pbf` ingestion for `building`, `building:part`, roof shapes, facade/roof materials, and landmarks.
+
+### 3. NYC Office of Technology and Innovation (OTI) — Building Footprints & 3D Building Model
+- **License:** NYC Open Data Terms of Use (Public / Open Government Data)
+- **Attribution:** `City of New York, Office of Technology and Innovation (NYC Open Data)`
+- **Endpoints:**
+  - Building Footprints (`5zhs-2jue`): `https://data.cityofnewyork.us/resource/5zhs-2jue.geojson`
+  - 3D Building Model (CityGML, EPSG:2263): `https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip`
+- **Notes:** Authoritative photogrammetric roof heights (`height_roof`) and NAVD88 ground elevations (`ground_elevation`) for NYC's five boroughs.
+
+### 4. USGS The National Map — Aerial Imagery & 3DEP Elevation
+- **License:** Public Domain (`CC0` / U.S. Government Work)
+- **Attribution:** `U.S. Geological Survey (USGS), The National Map`
+- **Endpoint:** `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer`
+- **Notes:** Used to sample realistic building roof RGB colors (`roof_rgb`) without third-party proprietary map terms.
+
+### 5. Mapzen / AWS Open Data Elevation Tiles (Terrarium DEM)
+- **License:** Open terrain compilation (SRTM / USGS NED / global open DEMs)
+- **Endpoint:** `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`
+- **Notes:** Used to resolve building base ground elevation (`ground_elev_m`) and compute slope-aware subsurface skirts (`skirt_depth_m`).
+
+### 6. Future Higher-Tier Sources (Supported by Pipeline)
+- **TU Delft / 3DGI `roofer`:** Open-source LoD2.2 roof reconstruction from LiDAR point clouds + footprints (`CityJSONSequence`).
+- **Netherlands 3DBAG:** `CC BY 4.0` (`© 3DBAG / TU Delft / 3DGI`).
+- **Japan MLIT Project PLATEAU:** Japanese Government Open Data License (`CC BY 4.0` compatible).
+- **FlightGear Scenery Models:** `GPL-2.0-or-later` (`© FlightGear contributors`).

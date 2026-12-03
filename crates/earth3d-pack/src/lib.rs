@@ -1,0 +1,18 @@
+//! Dual-channel compiler producing Hilbert `PMTiles` v3, OGC 3D Tiles 1.1 (`.glb`/`.3tz`), and ML truth.
+
+pub mod error;
+pub mod glb;
+mod hash;
+pub mod ml_export;
+pub mod mvt;
+pub mod pmtiles_out;
+pub mod tiles3d;
+
+pub use error::PackError;
+pub use glb::{QuantizedGlbStats, encode_glb_quantized};
+pub use ml_export::{MlGroundTruthRow, export_ml_ground_truth};
+pub use mvt::{
+    AttributeValue, EncodedFeature, FeatureGeometry, MvtLayerInput, TilePolygon, encode_tile,
+};
+pub use pmtiles_out::{PmtilesBuildConfig, PmtilesBuildStats, build_pmtiles_archive};
+pub use tiles3d::{Tiles3dBuildConfig, Tiles3dBuildStats, build_3dtiles_bundle};

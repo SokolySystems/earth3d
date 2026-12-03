@@ -1,0 +1,23 @@
+//! Pure-Rust multi-source open 3D building and raster ingestion for `earth3d`.
+
+pub mod citygml;
+pub mod cityjson;
+pub mod error;
+pub mod http_cache;
+pub mod nyc_opendata;
+pub mod osm_pbf;
+pub mod overture;
+pub mod raster;
+pub mod store;
+pub mod wkb;
+
+pub use citygml::{fetch_nyc_citygml_3d, read_citygml_file, read_citygml_zip};
+pub use cityjson::read_cityjson_file;
+pub use error::IngestError;
+pub use http_cache::{HttpCache, HttpRangeReader};
+pub use nyc_opendata::{NYC_OPEN_DATA_BBOX, fetch_nyc_footprints};
+pub use osm_pbf::read_osm_pbf;
+pub use overture::{DEFAULT_OVERTURE_STAC_URL, fetch_overture_buildings};
+pub use raster::{AerialRoofSampler, TerrariumDemSampler};
+pub use store::{IngestedDataset, load_dataset, save_dataset};
+pub use wkb::parse_wkb_polygons;

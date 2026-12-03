@@ -1,0 +1,264 @@
+//! `earth3d` CLI binary entry point.
+
+mod cmd_build;
+mod cmd_ingest;
+mod cmd_inspect;
+mod cmd_publish;
+mod cmd_serve;
+mod error;
+mod viewer;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use earth3d_core::REGION_PRESETS;
+
+use crate::error::CliError;
+
+fn build_cli() -> Command {
+    Command::new("earth3d")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about("Copyleft Rust-first open 3D building pipeline -> PMTiles + OGC 3D Tiles 1.1")
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(Command::new("regions").about("List built-in test regions and bounding boxes"))
+        .subcommand(cmd_ingest_def())
+        .subcommand(cmd_build_pmtiles_def())
+        .subcommand(cmd_build_3dtiles_def())
+        .subcommand(cmd_build_ml_def())
+        .subcommand(cmd_build_region_def())
+        .subcommand(cmd_inspect_def())
+        .subcommand(cmd_publish_def())
+        .subcommand(cmd_serve_def())
+}
+
+fn cmd_ingest_def() -> Command {
+    Command::new("ingest")
+        .about("Ingest open geospatial sources into intermediate JSONL")
+        .arg(Arg::new("region").long("region").value_name("PRESET"))
+        .arg(Arg::new("bbox").long("bbox").value_name("W,S,E,N"))
+        .arg(
+            Arg::new("sources")
+                .long("sources")
+                .default_value("overture,nyc-opendata,dem,imagery"),
+        )
+        .arg(
+            Arg::new("cityjson")
+                .long("cityjson")
+                .action(ArgAction::Append),
+        )
+        .arg(
+            Arg::new("citygml")
+                .long("citygml")
+                .action(ArgAction::Append),
+        )
+        .arg(Arg::new("osmpbf").long("osmpbf").action(ArgAction::Append))
+        .arg(
+            Arg::new("cache-dir")
+                .long("cache-dir")
+                .default_value("cache"),
+        )
+        .arg(Arg::new("out").long("out").required(true))
+}
+
+fn cmd_build_pmtiles_def() -> Command {
+    Command::new("build-pmtiles")
+        .about("Compile PMTiles v3 vector archive from an ingested dataset")
+        .arg(Arg::new("in").long("in").required(true))
+        .arg(Arg::new("out").long("out").required(true))
+        .arg(Arg::new("min-zoom").long("min-zoom").default_value("10"))
+        .arg(Arg::new("max-zoom").long("max-zoom").default_value("15"))
+}
+
+fn cmd_build_3dtiles_def() -> Command {
+    Command::new("build-3dtiles")
+        .about("Compile OGC 3D Tiles 1.1 (.glb + tileset.json + .3tz)")
+        .arg(Arg::new("in").long("in").required(true))
+        .arg(Arg::new("out").long("out").required(true))
+        .arg(Arg::new("tileset-dir").long("tileset-dir"))
+        .arg(
+            Arg::new("max-per-tile")
+                .long("max-per-tile")
+                .default_value("600"),
+        )
+}
+
+fn cmd_build_ml_def() -> Command {
+    Command::new("build-ml")
+        .about("Export structured ML / distillation ground truth JSONL")
+        .arg(Arg::new("in").long("in").required(true))
+        .arg(Arg::new("out").long("out").required(true))
+}
+
+fn cmd_build_region_def() -> Command {
+    Command::new("build-region")
+        .about("End-to-end pipeline (ingest -> fuse -> clearance -> enrich -> PMTiles + 3D Tiles + ML)")
+        .arg(Arg::new("region").long("region"))
+        .arg(Arg::new("bbox").long("bbox"))
+        .arg(Arg::new("sources").long("sources").default_value("overture,nyc-opendata,dem,imagery"))
+        .arg(Arg::new("cache-dir").long("cache-dir").default_value("cache"))
+        .arg(Arg::new("out-dir").long("out-dir").required(true))
+        .arg(Arg::new("min-zoom").long("min-zoom").default_value("10"))
+        .arg(Arg::new("max-zoom").long("max-zoom").default_value("15"))
+        .arg(Arg::new("exclusions").long("exclusions"))
+}
+
+fn cmd_inspect_def() -> Command {
+    Command::new("inspect")
+        .about("Inspect and verify PMTiles, .3tz, manifest.json, or ML JSONL")
+        .arg(Arg::new("pmtiles").long("pmtiles"))
+        .arg(Arg::new("tz").long("tz"))
+        .arg(Arg::new("manifest").long("manifest"))
+        .arg(Arg::new("ml").long("ml"))
+}
+
+fn cmd_publish_def() -> Command {
+    Command::new("publish")
+        .about("Verify dist and compute/pin IPFS CIDs or upload/dry-run to R2")
+        .arg(Arg::new("dist").long("dist").required(true))
+        .arg(Arg::new("r2-endpoint").long("r2-endpoint"))
+        .arg(Arg::new("r2-bucket").long("r2-bucket"))
+        .arg(
+            Arg::new("r2-prefix")
+                .long("r2-prefix")
+                .default_value("earth3d"),
+        )
+        .arg(Arg::new("ipfs-api").long("ipfs-api"))
+        .arg(Arg::new("ipfs-gateway").long("ipfs-gateway"))
+        .arg(
+            Arg::new("dry-run")
+                .long("dry-run")
+                .action(ArgAction::SetTrue),
+        )
+        .arg(Arg::new("verify").long("verify").action(ArgAction::SetTrue))
+}
+
+fn cmd_serve_def() -> Command {
+    Command::new("serve")
+        .about("Serve built dist directory locally with Range (206) and CORS")
+        .arg(Arg::new("dist").long("dist").required(true))
+        .arg(Arg::new("port").long("port").default_value("8765"))
+}
+
+fn main() -> ExitCode {
+    let matches = build_cli().get_matches();
+    if let Err(err) = dispatch(&matches) {
+        eprintln!("error: {err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
+    match matches.subcommand() {
+        Some(("regions", _)) => {
+            for p in REGION_PRESETS {
+                println!(
+                    "{:<16} [{:.4}, {:.4}, {:.4}, {:.4}]  {}",
+                    p.id,
+                    p.bbox.min_lon,
+                    p.bbox.min_lat,
+                    p.bbox.max_lon,
+                    p.bbox.max_lat,
+                    p.description
+                );
+            }
+            Ok(())
+        }
+        Some(("ingest", m)) => run_ingest_cmd(m),
+        Some(("build-pmtiles", m)) => cmd_build::run_build_pmtiles(
+            &req_path(m, "in")?,
+            &req_path(m, "out")?,
+            parse_u8(m, "min-zoom")?,
+            parse_u8(m, "max-zoom")?,
+        ),
+        Some(("build-3dtiles", m)) => cmd_build::run_build_3dtiles(
+            &req_path(m, "in")?,
+            &req_path(m, "out")?,
+            opt_path(m, "tileset-dir").as_deref(),
+            parse_usize(m, "max-per-tile")?,
+        ),
+        Some(("build-ml", m)) => cmd_build::run_build_ml(&req_path(m, "in")?, &req_path(m, "out")?),
+        Some(("build-region", m)) => run_build_region_cmd(m),
+        Some(("inspect", m)) => cmd_inspect::run_inspect(
+            opt_path(m, "pmtiles").as_deref(),
+            opt_path(m, "tz").as_deref(),
+            opt_path(m, "manifest").as_deref(),
+            opt_path(m, "ml").as_deref(),
+        ),
+        Some(("publish", m)) => cmd_publish::run_publish(
+            &req_path(m, "dist")?,
+            opt_str(m, "r2-endpoint"),
+            opt_str(m, "r2-bucket"),
+            opt_str(m, "r2-prefix").unwrap_or("earth3d"),
+            opt_str(m, "ipfs-api"),
+            opt_str(m, "ipfs-gateway"),
+            m.get_flag("dry-run"),
+            m.get_flag("verify"),
+        ),
+        Some(("serve", m)) => cmd_serve::run_serve(&req_path(m, "dist")?, parse_u16(m, "port")?),
+        _ => Err(CliError::Arg("unknown subcommand".to_string())),
+    }
+}
+
+fn run_ingest_cmd(m: &ArgMatches) -> Result<(), CliError> {
+    let paths = |k: &str| -> Vec<PathBuf> {
+        m.get_many::<String>(k)
+            .map(|vals| vals.map(PathBuf::from).collect())
+            .unwrap_or_default()
+    };
+    cmd_ingest::run_ingest(
+        opt_str(m, "region"),
+        opt_str(m, "bbox"),
+        opt_str(m, "sources").unwrap_or("overture,nyc-opendata,dem,imagery"),
+        &paths("cityjson"),
+        &paths("citygml"),
+        &paths("osmpbf"),
+        &req_path(m, "cache-dir")?,
+        &req_path(m, "out")?,
+    )
+}
+
+fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
+    cmd_build::run_build_region(
+        opt_str(m, "region"),
+        opt_str(m, "bbox"),
+        opt_str(m, "sources").unwrap_or("overture,nyc-opendata,dem,imagery"),
+        &req_path(m, "cache-dir")?,
+        &req_path(m, "out-dir")?,
+        parse_u8(m, "min-zoom")?,
+        parse_u8(m, "max-zoom")?,
+        opt_path(m, "exclusions").as_deref(),
+    )
+}
+
+fn opt_str<'a>(m: &'a ArgMatches, k: &str) -> Option<&'a str> {
+    m.get_one::<String>(k).map(String::as_str)
+}
+
+fn opt_path(m: &ArgMatches, k: &str) -> Option<PathBuf> {
+    m.get_one::<String>(k).map(PathBuf::from)
+}
+
+fn req_path(m: &ArgMatches, k: &str) -> Result<PathBuf, CliError> {
+    opt_path(m, k).ok_or_else(|| CliError::Arg(format!("missing required argument --{k}")))
+}
+
+fn parse_u8(m: &ArgMatches, k: &str) -> Result<u8, CliError> {
+    let raw = opt_str(m, k).ok_or_else(|| CliError::Arg(format!("missing --{k}")))?;
+    raw.parse::<u8>()
+        .map_err(|err| CliError::Arg(format!("invalid --{k} '{raw}': {err}")))
+}
+
+fn parse_u16(m: &ArgMatches, k: &str) -> Result<u16, CliError> {
+    let raw = opt_str(m, k).ok_or_else(|| CliError::Arg(format!("missing --{k}")))?;
+    raw.parse::<u16>()
+        .map_err(|err| CliError::Arg(format!("invalid --{k} '{raw}': {err}")))
+}
+
+fn parse_usize(m: &ArgMatches, k: &str) -> Result<usize, CliError> {
+    let raw = opt_str(m, k).ok_or_else(|| CliError::Arg(format!("missing --{k}")))?;
+    raw.parse::<usize>()
+        .map_err(|err| CliError::Arg(format!("invalid --{k} '{raw}': {err}")))
+}
