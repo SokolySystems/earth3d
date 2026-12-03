@@ -1,5 +1,7 @@
 # Build artifacts
 /target
+/book/build
+/_site
 Cargo.lock
 
 # Large geospatial raw data, caches, and compiled outputs

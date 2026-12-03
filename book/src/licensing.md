@@ -1,0 +1,14 @@
+# Copyleft Licensing & Attribution
+
+`earth3d` is free software licensed under **GNU AGPL-3.0-or-later** (see [`LICENSE`](https://github.com/luofang34/earth3d/blob/main/LICENSE)).
+
+Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML ground-truth datasets, and live visualizations incorporate open geospatial data under the following upstream licenses and attributions (also documented in [`ATTRIBUTION.md`](https://github.com/luofang34/earth3d/blob/main/ATTRIBUTION.md)):
+
+| Upstream Source | License | Scope |
+|---|---|---|
+| **Overture Maps Foundation (Buildings)** | `ODbL-1.0` | Global `building` footprints, `building_part` CBD massing, heights, roof shapes |
+| **OpenStreetMap Contributors** | `ODbL-1.0` | Direct `.osm.pbf` `building` / `building:part` tags and basemap raster tiles |
+| **NYC Office of Technology and Innovation (OTI)** | NYC Open Data Terms of Use | Building Footprints (`5zhs-2jue`) & 3D Building Model (`DA_WISE_GML.zip`) |
+| **USGS The National Map** | Public Domain (`CC0`) | Aerial orthophoto imagery (`USGSImageryOnly`) & 3DEP elevation |
+| **Mapzen / AWS Open Data Elevation Tiles** | Open Terrain Compilation | Terrarium DEM PNG tiles |
+| **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, Japan MLIT PLATEAU, FlightGear Scenery Models |

@@ -1,0 +1,72 @@
+{
+  "version": 8,
+  "name": "earth3d NYC Midtown — Height Ramp Skyline",
+  "center": [-73.9840, 40.7549],
+  "zoom": 14.6,
+  "pitch": 60,
+  "bearing": -32,
+  "sources": {
+    "osm": {
+      "type": "raster",
+      "tiles": [
+        "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 18,
+      "attribution": "&copy; OpenStreetMap contributors"
+    },
+    "buildings": {
+      "type": "vector",
+      "url": "pmtiles://https://luofang34.github.io/earth3d/data/nyc-midtown/buildings.pmtiles",
+      "attribution": "&copy; Overture Maps Foundation, &copy; OpenStreetMap contributors, NYC Open Data, USGS"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#0f141d"
+      }
+    },
+    {
+      "id": "osm",
+      "type": "raster",
+      "source": "osm",
+      "paint": {
+        "raster-opacity": 0.22,
+        "raster-saturation": -0.9
+      }
+    },
+    {
+      "id": "earth3d-buildings-height",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "source-layer": "buildings",
+      "minzoom": 10,
+      "paint": {
+        "fill-extrusion-color": [
+          "interpolate",
+          ["linear"],
+          ["coalesce", ["get", "height"], 10],
+          0, "#495867",
+          50, "#577399",
+          150, "#38bdf8",
+          300, "#f59e0b",
+          475, "#fef08a"
+        ],
+        "fill-extrusion-height": [
+          "coalesce",
+          ["get", "height"],
+          10
+        ],
+        "fill-extrusion-base": [
+          "coalesce",
+          ["get", "min_height"],
+          0
+        ],
+        "fill-extrusion-opacity": 0.94
+      }
+    }
+  ]
+}

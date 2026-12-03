@@ -1,0 +1,89 @@
+name: Deploy mdBook & Live Map
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "earth3d-pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build mdBook, API Docs & NYC Midtown Showcase
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install prebuilt mdbook
+        run: |
+          set -euo pipefail
+          MDBOOK_VERSION="v0.4.43"
+          URL="https://github.com/rust-lang/mdBook/releases/download/${MDBOOK_VERSION}/mdbook-${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL "$URL" | tar -xz -C /usr/local/bin mdbook
+          mdbook --version
+
+      - name: Build earth3d CLI (release) & Rust API docs
+        run: |
+          cargo build --release -p earth3d-cli
+          RUSTDOCFLAGS="-D missing_docs -D rustdoc::broken_intra_doc_links" \
+            cargo doc --workspace --all-features --no-deps
+
+      - name: Restore NYC Midtown open-data cache
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: earth3d-pages-nyc-midtown-${{ github.run_id }}
+          restore-keys: |
+            earth3d-pages-nyc-midtown-
+
+      - name: Build NYC Midtown showcase data
+        run: |
+          ./target/release/earth3d build-region \
+            --region nyc-midtown \
+            --sources overture,nyc-opendata,dem,imagery \
+            --cache-dir cache \
+            --out-dir dist/nyc-midtown
+
+      - name: Build mdBook
+        run: mdbook build book
+
+      - name: Assemble GitHub Pages _site
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/styles _site/data/nyc-midtown _site/api
+          cp -r book/build/. _site/
+          cp styles/*.json _site/styles/
+          cp dist/nyc-midtown/buildings.pmtiles _site/data/nyc-midtown/
+          cp dist/nyc-midtown/buildings.pmtiles.sha256 _site/data/nyc-midtown/
+          cp dist/nyc-midtown/manifest.json _site/data/nyc-midtown/
+          cp dist/nyc-midtown/manifest.json.sha256 _site/data/nyc-midtown/
+          cp -r dist/nyc-midtown/3dtiles _site/data/nyc-midtown/
+          cp -r target/doc/. _site/api/
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

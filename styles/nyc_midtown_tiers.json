@@ -1,0 +1,70 @@
+{
+  "version": 8,
+  "name": "earth3d NYC Midtown — Multi-Tier Fusion Provenance",
+  "center": [-73.9840, 40.7549],
+  "zoom": 14.8,
+  "pitch": 58,
+  "bearing": -20,
+  "sources": {
+    "osm": {
+      "type": "raster",
+      "tiles": [
+        "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 18,
+      "attribution": "&copy; OpenStreetMap contributors"
+    },
+    "buildings": {
+      "type": "vector",
+      "url": "pmtiles://https://luofang34.github.io/earth3d/data/nyc-midtown/buildings.pmtiles",
+      "attribution": "&copy; Overture Maps Foundation, &copy; OpenStreetMap contributors, NYC Open Data, USGS"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#111827"
+      }
+    },
+    {
+      "id": "osm",
+      "type": "raster",
+      "source": "osm",
+      "paint": {
+        "raster-opacity": 0.25,
+        "raster-saturation": -0.85
+      }
+    },
+    {
+      "id": "earth3d-buildings-tiers",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "source-layer": "buildings",
+      "minzoom": 10,
+      "paint": {
+        "fill-extrusion-color": [
+          "match",
+          ["get", "tier"],
+          0, "#f97316",
+          1, "#38bdf8",
+          2, "#22c55e",
+          "#a78bfa"
+        ],
+        "fill-extrusion-height": [
+          "coalesce",
+          ["get", "height"],
+          10
+        ],
+        "fill-extrusion-base": [
+          "coalesce",
+          ["get", "min_height"],
+          0
+        ],
+        "fill-extrusion-opacity": 0.94
+      }
+    }
+  ]
+}

@@ -2,6 +2,10 @@
 
 Copyleft (`AGPL-3.0-or-later`), Rust-first open 3D building pipeline turning open geospatial data into dual-channel streaming assets (`PMTiles` v3 + `OGC 3D Tiles 1.1` `.glb`/`.3tz`) and structured ML / distillation ground truth.
 
+- **Live mdBook & Interactive NYC Showcase:** https://luofang34.github.io/earth3d/
+- **Live `maplibre-rs-experimental` WASM 3D Map:** [Open NYC Midtown in WebGPU/WebGL2](https://luofang34.github.io/maplibre-rs-experimental/docs/book/examples/demo/index.html?style=https%3A%2F%2Fluofang34.github.io%2Fearth3d%2Fstyles%2Fnyc_midtown.json&lat=40.7549&lon=-73.9840&zoom=14.8&pitch=58&bearing=-24)
+- **Rust API Docs:** https://luofang34.github.io/earth3d/api/earth3d/
+
 ## Architecture
 
 - **`earth3d-core` / `earth3d`**: `#![no_std]` + `alloc` intermediate representation (`BuildingRecord`, `RoofShape`, `BuildingClass`), WGS84 ECEF/ENU & EPSG:2263 projections, PBR facade style taxonomy, and schema-v2 `RegionManifest`.
