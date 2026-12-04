@@ -329,9 +329,10 @@
     const waterMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.14,
-      metalness: 0.22,
-      transparent: true,
-      opacity: 0.94,
+      metalness: 0.24,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -369,10 +370,10 @@
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           diffuseColor.a = 0.94;
-           float depthT = smoothstep(0.0, 1200.0, length(cameraPosition - vWorldPos));
-           vec3 waterBase = diffuseColor.rgb * 0.92;
-           diffuseColor.rgb = mix(waterBase, waterBase * vec3(0.86, 0.96, 1.06), depthT * 0.45);`
+           diffuseColor.a = 1.0;
+           float depthT = smoothstep(0.0, 1400.0, length(cameraPosition - vWorldPos));
+           vec3 waterBase = mix(diffuseColor.rgb * 0.94, vec3(0.075, 0.165, 0.185), 0.35);
+           diffuseColor.rgb = mix(waterBase, waterBase * vec3(0.84, 0.96, 1.08), depthT * 0.45);`
         )
         .replace(
           "#include <roughnessmap_fragment>",
@@ -385,7 +386,7 @@
           `#include <normal_fragment_maps>
            float wx = waterWaveSample(vWorldPos.xz, uTime);
            float wz = waterWaveSample(vWorldPos.xz.yx * vec2(1.13, -0.91), uTime * 1.12);
-           vec3 worldWaveNorm = normalize(vec3(wx * 0.14, 1.0, wz * 0.14));
+           vec3 worldWaveNorm = normalize(vec3(wx * 0.22, 1.0, wz * 0.22));
            normal = normalize((viewMatrix * vec4(worldWaveNorm, 0.0)).xyz);`
         )
         .replace(
@@ -620,10 +621,19 @@
       await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker));
     }
 
-    // Outer continuous apron underneath water & terrain grid
-    const apronSize = 48000;
-    const apronGeo = new THREE.PlaneGeometry(apronSize, apronSize, 1, 1);
-    apronGeo.rotateX(-Math.PI / 2);
+    // Outer continuous WGS84-curved horizon apron underneath water & terrain grid
+    const APRON_BOUNDS = { minLon: -74.24, maxLon: -73.72, minLat: 40.54, maxLat: 41.00 };
+    const apronGeo = new THREE.PlaneGeometry(1, 1, 32, 32);
+    const apronPos = apronGeo.attributes.position;
+    for (let i = 0; i < apronPos.count; i++) {
+      const u = apronPos.getX(i) + 0.5;
+      const v = apronPos.getY(i) + 0.5;
+      const lon = THREE.MathUtils.lerp(APRON_BOUNDS.minLon, APRON_BOUNDS.maxLon, u);
+      const lat = THREE.MathUtils.lerp(APRON_BOUNDS.minLat, APRON_BOUNDS.maxLat, v);
+      const p = lonLatToScene(lon, lat, -1.8);
+      apronPos.setXYZ(i, p.x, p.y, p.z);
+    }
+    apronGeo.computeVertexNormals();
     const apronCanvas = document.createElement("canvas");
     apronCanvas.width = 512;
     apronCanvas.height = 512;
@@ -636,7 +646,6 @@
       apronGeo,
       new THREE.MeshStandardMaterial({ map: apronTex, roughness: 0.92, metalness: 0.04 })
     );
-    apronMesh.position.y = -0.75;
     apronMesh.receiveShadow = true;
     scene.add(apronMesh);
 
@@ -668,7 +677,7 @@
           tex.colorSpace = THREE.SRGBColorSpace;
           tex.anisotropy = 4;
 
-          const segs = 40;
+          const segs = 88;
           const geo = new THREE.PlaneGeometry(1, 1, segs, segs);
           const pos = geo.attributes.position;
           const lonArr = new Float32Array(pos.count);
@@ -741,7 +750,7 @@
         if (r === 0 && g === 0 && b === 0) return -0.55;
         const h = r * 256.0 + g + b / 256.0 - 32768.0;
         // Depress shallow tidal riverbed below +0.08m vector water surface
-        if (h <= 0.45) return -0.55;
+        if (h <= 0.85) return -0.95;
         return h - 0.05;
       }
 
@@ -811,7 +820,7 @@
     async function loadAerialTextures() {
       // Stage 0: Far horizon apron at z11 USGS
       const apronZ = 11;
-      const apronBox = { minLon: -74.24, maxLon: -73.72, minLat: 40.54, maxLat: 41.00 };
+      const apronBox = APRON_BOUNDS;
       const apronTiles = collectUniqueTiles([apronBox], apronZ);
       await fetchImagePool(
         apronTiles.map((t) => async () => {
@@ -897,6 +906,7 @@
         { ox: 0.0, oy: 1.05, oz: 0.0, sx: 0.92, sy: 0.78, sz: 0.92 },
         { ox: 0.42, oy: 0.85, oz: 0.25, sx: 0.62, sy: 0.56, sz: 0.62 },
         { ox: -0.38, oy: 0.88, oz: -0.28, sx: 0.65, sy: 0.55, sz: 0.60 },
+        { ox: 0.0, oy: 0.48, oz: 0.0, sx: 0.72, sy: 0.52, sz: 0.72 },
       ];
       const basePos = lobeGeo.attributes.position;
       const baseNorm = lobeGeo.attributes.normal;
@@ -929,7 +939,10 @@
       const out = new THREE.BufferGeometry();
       out.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       out.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-      out.setIndex(indices);
+      if (indices.length > 0) {
+        out.setIndex(indices);
+      }
+      out.computeBoundingSphere();
       return out;
     }
 
@@ -949,13 +962,14 @@
         const mesh = new THREE.InstancedMesh(canopyGeo, canopyMat, rows.length);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
 
         const palette = [
-          new THREE.Color("#2c4a24"),
-          new THREE.Color("#36592a"),
-          new THREE.Color("#456a32"),
-          new THREE.Color("#294221"),
-          new THREE.Color("#4f6f35"),
+          new THREE.Color("#2d5424"),
+          new THREE.Color("#3a682c"),
+          new THREE.Color("#497a35"),
+          new THREE.Color("#25481e"),
+          new THREE.Color("#56863d"),
         ];
         const dummy = new THREE.Object3D();
         for (let i = 0; i < rows.length; i++) {
@@ -963,7 +977,7 @@
           const p = lonLatToScene(lon, lat, Math.max(elev, 0.5));
           dummy.position.set(p.x, p.y, p.z);
           dummy.rotation.y = (seed % 360) * (Math.PI / 180.0);
-          dummy.scale.set(radius, radius * (0.95 + ((seed % 11) * 0.03)), radius);
+          dummy.scale.set(radius * 1.18, radius * (1.08 + ((seed % 11) * 0.03)), radius * 1.18);
           dummy.updateMatrix();
           mesh.setMatrixAt(i, dummy.matrix);
           mesh.setColorAt(i, palette[Math.floor(seed) % palette.length]);
