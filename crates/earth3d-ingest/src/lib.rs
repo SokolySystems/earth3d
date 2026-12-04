@@ -13,6 +13,7 @@ pub mod overture_landcover;
 pub mod overture_water;
 pub mod raster;
 pub mod store;
+pub mod tunnels;
 pub mod wkb;
 
 pub use bridges::{fetch_bridges_in_bbox, known_bridges_in_bbox};
@@ -27,4 +28,5 @@ pub use overture_landcover::{TreeTuple, fetch_overture_trees};
 pub use overture_water::fetch_overture_water;
 pub use raster::{AerialRoofSampler, TerrariumDemSampler};
 pub use store::{IngestedDataset, load_dataset, save_dataset};
+pub use tunnels::{fetch_tunnels_in_bbox, parse_osm_tunnel_geojson};
 pub use wkb::parse_wkb_polygons;

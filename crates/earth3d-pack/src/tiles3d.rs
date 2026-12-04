@@ -7,9 +7,11 @@ use std::path::Path;
 
 use earth3d_core::{
     BoundingVolume, BridgeSpec, BuildingRecord, GeoBbox, TileContent, TilesetAsset, TilesetJson,
-    TilesetTile, WaterPolygon, enu_to_ecef_matrix,
+    TilesetTile, TunnelPortalSpec, WaterPolygon, enu_to_ecef_matrix,
 };
-use earth3d_geom::{generate_bridges_mesh, generate_tile_mesh, generate_water_tile_meshes};
+use earth3d_geom::{
+    generate_bridges_mesh, generate_tile_mesh, generate_tunnels_mesh, generate_water_tile_meshes,
+};
 use rayon::prelude::*;
 
 use crate::error::PackError;
@@ -104,10 +106,37 @@ pub fn build_3dtiles_bundle_with_bridges(
 /// # Errors
 ///
 /// Returns [`PackError`] on encoding, ZIP packaging, or I/O failures.
+/// Builds OGC 3D Tiles 1.1 with buildings, 3D bridges, and gridded water tiles.
 #[allow(clippy::too_many_arguments)]
 pub fn build_3dtiles_bundle_full(
     buildings: &[BuildingRecord],
     bridges: &[BridgeSpec],
+    waters: &[WaterPolygon],
+    water_grid: (usize, usize),
+    bounds: GeoBbox,
+    cfg: &Tiles3dBuildConfig,
+    exploded_dir: &Path,
+    tz_path: &Path,
+) -> Result<Tiles3dBuildStats, PackError> {
+    build_3dtiles_bundle_with_tunnels(
+        buildings,
+        bridges,
+        &[],
+        waters,
+        water_grid,
+        bounds,
+        cfg,
+        exploded_dir,
+        tz_path,
+    )
+}
+
+/// Builds OGC 3D Tiles 1.1 with buildings, 3D bridges, tunnel portals, and gridded water tiles.
+#[allow(clippy::too_many_arguments)]
+pub fn build_3dtiles_bundle_with_tunnels(
+    buildings: &[BuildingRecord],
+    bridges: &[BridgeSpec],
+    tunnels: &[TunnelPortalSpec],
     waters: &[WaterPolygon],
     water_grid: (usize, usize),
     bounds: GeoBbox,
@@ -142,6 +171,10 @@ pub fn build_3dtiles_bundle_full(
         .collect();
 
     if let Some((rel, glb, tile)) = compile_bridges_leaf(bridges, bounds)? {
+        glb_payloads.push((rel, glb));
+        root_tile.children.push(tile);
+    }
+    if let Some((rel, glb, tile)) = compile_tunnels_leaf(tunnels, bounds)? {
         glb_payloads.push((rel, glb));
         root_tile.children.push(tile);
     }
@@ -264,6 +297,37 @@ fn compile_bridges_leaf(
     let tile = TilesetTile {
         bounding_volume: BoundingVolume {
             region: bbox_to_region(bounds, -5.0, max_h),
+        },
+        geometric_error: 0.0,
+        refine: Some("ADD".to_string()),
+        transform: Some(enu_to_ecef_matrix(center.lon, center.lat, 0.0)),
+        content: Some(TileContent { uri: rel.clone() }),
+        children: Vec::new(),
+    };
+    Ok(Some((rel, glb, tile)))
+}
+
+fn compile_tunnels_leaf(
+    tunnels: &[TunnelPortalSpec],
+    bounds: GeoBbox,
+) -> Result<Option<(String, Vec<u8>, TilesetTile)>, PackError> {
+    if tunnels.is_empty() {
+        return Ok(None);
+    }
+    let center = bounds.center();
+    let mesh = generate_tunnels_mesh(tunnels, (center.lon, center.lat, 0.0));
+    if mesh.positions.is_empty() {
+        return Ok(None);
+    }
+    let (glb, _) = encode_glb_quantized(&mesh)?;
+    let max_h = tunnels
+        .iter()
+        .map(|t| f64::from(t.vent_tower_height_m.max(t.height_m + 8.0)))
+        .fold(40.0_f64, f64::max);
+    let rel = "tiles/tunnels.glb".to_string();
+    let tile = TilesetTile {
+        bounding_volume: BoundingVolume {
+            region: bbox_to_region(bounds, -10.0, max_h),
         },
         geometric_error: 0.0,
         refine: Some("ADD".to_string()),

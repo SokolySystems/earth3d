@@ -1,11 +1,10 @@
-//! Slender main catenary cables, vertical suspender ropes, and Brooklyn Bridge fanned diagonal stays.
+//! Slender main catenary cables anchored at stone anchorages, vertical suspender ropes, and Brooklyn fanned stays.
 
-use earth3d_core::{BridgeSpec, BridgeStyle};
+use earth3d_core::{BridgeSpec, BridgeStyle, geodetic_to_enu};
 use glam::Vec3;
 
-use super::BRIDGE_STRUCT_ALPHA;
-use super::DeckSample;
-use super::towers::{TowerLoc, push_prism};
+use super::towers::{TowerLoc, nearest_to_pos, push_prism};
+use super::{BRIDGE_STRUCT_ALPHA, DeckSample, to_yup};
 use crate::mesh::BuildingMesh;
 
 pub(super) fn append_suspension_cables(
@@ -13,7 +12,7 @@ pub(super) fn append_suspension_cables(
     samples: &[DeckSample],
     towers: &[TowerLoc],
     struct_rgb: [u8; 3],
-    origin_alt: f32,
+    origin: (f64, f64, f64),
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
@@ -23,6 +22,9 @@ pub(super) fn append_suspension_cables(
     if samples.len() < 3 || (t1.s_m - t0.s_m).abs() < 20.0 {
         return;
     }
+    let origin_alt = origin.2 as f32;
+    let total_len = samples.last().map_or(1.0, |s| s.s_m).max(1.0);
+    let (s_start, s_end) = anchor_span_bounds(br, samples, origin, total_len);
     let cable_rgb = if br.style == BridgeStyle::GothicSuspension {
         [156, 152, 144]
     } else {
@@ -36,28 +38,28 @@ pub(super) fn append_suspension_cables(
     ];
     let hw = br.deck_width_m * 0.47;
     let sag_y = br.cable_sag_m - origin_alt;
-    let total_len = samples.last().map_or(1.0, |s| s.s_m).max(1.0);
-    let four = br.cable_count >= 4;
-    let offsets: &[f32] = if four {
+    let offsets: &[f32] = if br.cable_count >= 4 {
         &[-hw, -hw * 0.42, hw * 0.42, hw]
     } else {
         &[-hw, hw]
     };
 
     for &lat_off in offsets {
-        let pts: Vec<Vec3> = samples
-            .iter()
-            .map(|s| {
-                let y = cable_elevation(s.s_m, total_len, t0, t1, sag_y, s.pos.y);
-                Vec3::new(s.pos.x, y, s.pos.z) + s.right * lat_off
-            })
-            .collect();
+        let mut pts: Vec<(usize, Vec3)> = Vec::new();
+        for (idx, s) in samples.iter().enumerate() {
+            if s.s_m + 15.0 < s_start || s.s_m - 15.0 > s_end {
+                continue;
+            }
+            let sc = s.s_m.clamp(s_start, s_end);
+            let y = cable_elevation(sc, s_start, s_end, t0, t1, sag_y, s.pos.y);
+            pts.push((idx, Vec3::new(s.pos.x, y, s.pos.z) + s.right * lat_off));
+        }
         for win in pts.windows(2) {
-            let [a, b] = win else { continue };
+            let [(_, a), (_, b)] = win else { continue };
             push_prism(mesh, *a, *b, 0.44, 0.44, cable_rgba, fid);
         }
-        for (idx, s) in samples.iter().enumerate() {
-            if let Some(&cp) = pts.get(idx)
+        for &(idx, cp) in &pts {
+            if let Some(s) = samples.get(idx)
                 && cp.y > s.pos.y + 1.5
             {
                 let dp = s.pos + s.right * lat_off;
@@ -68,6 +70,42 @@ pub(super) fn append_suspension_cables(
 
     if br.style == BridgeStyle::GothicSuspension {
         append_diagonal_stays(samples, towers, hw, cable_rgba, fid, mesh);
+    }
+}
+
+fn anchor_span_bounds(
+    br: &BridgeSpec,
+    samples: &[DeckSample],
+    origin: (f64, f64, f64),
+    total_len: f32,
+) -> (f32, f32) {
+    if br.anchorage_coords.len() < 2 {
+        return (0.0, total_len);
+    }
+    let s0 = br
+        .anchorage_coords
+        .first()
+        .and_then(|a| {
+            nearest_to_pos(
+                samples,
+                to_yup(geodetic_to_enu(a.lon, a.lat, origin.2, origin)),
+            )
+        })
+        .map_or(0.0, |s| s.s_m);
+    let s1 = br
+        .anchorage_coords
+        .last()
+        .and_then(|a| {
+            nearest_to_pos(
+                samples,
+                to_yup(geodetic_to_enu(a.lon, a.lat, origin.2, origin)),
+            )
+        })
+        .map_or(total_len, |s| s.s_m);
+    if (s1 - s0).abs() < 40.0 {
+        (0.0, total_len)
+    } else {
+        (s0.min(s1), s0.max(s1))
     }
 }
 
@@ -100,18 +138,19 @@ fn append_diagonal_stays(
 
 fn cable_elevation(
     s: f32,
-    total_len: f32,
+    s_start: f32,
+    s_end: f32,
     t0: &TowerLoc,
     t1: &TowerLoc,
     sag_y: f32,
     deck_y: f32,
 ) -> f32 {
     if s <= t0.s_m {
-        let u = (s / t0.s_m.max(1.0)).clamp(0.0, 1.0);
-        deck_y + (t0.top_y - deck_y) * (u * u)
+        let u = ((s - s_start) / (t0.s_m - s_start).max(1.0)).clamp(0.0, 1.0);
+        (deck_y + 1.5) + (t0.top_y - deck_y - 1.5) * (u * u)
     } else if s >= t1.s_m {
-        let u = ((total_len - s) / (total_len - t1.s_m).max(1.0)).clamp(0.0, 1.0);
-        deck_y + (t1.top_y - deck_y) * (u * u)
+        let u = ((s_end - s) / (s_end - t1.s_m).max(1.0)).clamp(0.0, 1.0);
+        (deck_y + 1.5) + (t1.top_y - deck_y - 1.5) * (u * u)
     } else {
         let u = ((s - t0.s_m) / (t1.s_m - t0.s_m).max(1.0)).clamp(0.0, 1.0);
         let top = t0.top_y + (t1.top_y - t0.top_y) * u;

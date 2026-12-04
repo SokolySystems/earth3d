@@ -7,7 +7,9 @@ pub mod error;
 pub mod fuse;
 pub mod mesh;
 pub mod roof;
+pub mod roof_details;
 pub mod roofer;
+pub mod tunnel_mesh;
 pub mod water_mesh;
 
 pub use bridge_mesh::{
@@ -20,4 +22,5 @@ pub use error::GeomError;
 pub use fuse::{FusionReport, fuse_buildings};
 pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
 pub use roofer::run_roofer_tile;
+pub use tunnel_mesh::{TUNNEL_BORE_ALPHA, generate_tunnels_mesh};
 pub use water_mesh::{WATER_SURFACE_ALPHA, generate_water_tile_meshes};

@@ -1,4 +1,4 @@
-//! Architectural bridge towers and anchorages across Gothic, Beaux-Arts, Lattice, and Cantilever styles.
+//! Bridge-aligned architectural towers and anchorages across Gothic, Beaux-Arts, Lattice, and Cantilever styles.
 
 use earth3d_core::{BridgeSpec, BridgeStyle, MeshSurfaceKind, geodetic_to_enu};
 use glam::Vec3;
@@ -23,7 +23,7 @@ pub(super) fn append_bridge_towers(
     let total_len = samples.last().map_or(1.0, |s| s.s_m).max(1.0);
     let origin_alt = origin.2 as f32;
     let top_y = br.tower_height_m - origin_alt;
-    let base_y = -4.0 - origin_alt;
+    let base_y = -4.5 - origin_alt;
     let hw = (br.tower_width_m * 0.44).max(br.deck_width_m * 0.48);
     let anchors: Vec<DeckSample> = if !br.tower_coords.is_empty() {
         br.tower_coords
@@ -46,16 +46,16 @@ pub(super) fn append_bridge_towers(
     for sample in anchors {
         match br.style {
             BridgeStyle::GothicSuspension => {
-                append_gothic_tower(br, &sample, base_y, top_y, hw, rgba, fid, mesh)
+                append_gothic_tower(br, &sample, base_y, top_y, hw, rgba, fid, mesh);
             }
             BridgeStyle::BeauxArtsSuspension => {
-                append_beaux_arts_tower(&sample, base_y, top_y, hw, rgba, fid, mesh)
+                append_beaux_arts_tower(&sample, base_y, top_y, hw, rgba, fid, mesh);
             }
             BridgeStyle::LatticeSuspension | BridgeStyle::CableStayed => {
                 append_lattice_tower(&sample, base_y, top_y, hw, rgba, fid, mesh);
             }
             BridgeStyle::CantileverTruss => {
-                append_cantilever_pylon(&sample, base_y, top_y, hw, rgba, fid, mesh)
+                append_cantilever_pylon(&sample, base_y, top_y, hw, rgba, fid, mesh);
             }
             BridgeStyle::SteelArch | BridgeStyle::Viaduct => {}
         }
@@ -71,7 +71,7 @@ pub(super) fn append_bridge_towers(
 #[allow(clippy::too_many_arguments)]
 fn append_gothic_tower(
     br: &BridgeSpec,
-    sample: &DeckSample,
+    s: &DeckSample,
     base_y: f32,
     top_y: f32,
     hw: f32,
@@ -79,76 +79,53 @@ fn append_gothic_tower(
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
-    let deck_y = sample.pos.y;
+    let fwd = Vec3::Y.cross(s.right).normalize_or_zero();
+    let deck_y = s.pos.y;
     let plinth_h = deck_y.min(br.approach_elev_m.max(9.0));
-    push_prism(
-        mesh,
-        cx + Vec3::Y * base_y,
-        cx + Vec3::Y * (plinth_h + 1.5),
-        11.2,
-        hw * 2.15,
-        rgba,
-        fid,
-    );
-
-    for leg_off in [-hw * 0.88, 0.0, hw * 0.88] {
-        let p = cx + sample.right * leg_off;
-        let w = if leg_off == 0.0 { 4.8 } else { 5.4 };
-        push_prism(
-            mesh,
-            p + Vec3::Y * (plinth_h - 1.0),
-            p + Vec3::Y * (top_y - 2.0),
-            w,
-            12.5,
-            rgba,
-            fid,
-        );
+    let base_box =
+        |m: &mut BuildingMesh, off_r: f32, y0: f32, y1: f32, sr: f32, sf: f32, col: [u8; 4]| {
+            let c = Vec3::new(s.pos.x, 0.5 * (y0 + y1), s.pos.z) + s.right * off_r;
+            push_oriented_box(
+                m,
+                c,
+                s.right,
+                Vec3::Y,
+                fwd,
+                sr,
+                (y1 - y0).abs(),
+                sf,
+                col,
+                fid,
+            );
+        };
+    base_box(mesh, 0.0, base_y, plinth_h + 1.5, hw * 2.28, 16.5, rgba);
+    for leg in [-hw * 0.88, 0.0, hw * 0.88] {
+        let w = if leg == 0.0 { 4.8 } else { 5.4 };
+        base_box(mesh, leg, plinth_h - 1.0, top_y - 2.5, w, 14.2, rgba);
+        base_box(mesh, leg, plinth_h, top_y - 4.5, w * 0.65, 16.0, rgba);
     }
     let spring_y = deck_y + (top_y - deck_y) * 0.34;
-    let apex_y = top_y - 9.5;
+    let apex_y = top_y - 9.0;
     for bay in [(-hw * 0.84, -2.2_f32), (2.2_f32, hw * 0.84)] {
-        let mid_off = 0.5 * (bay.0 + bay.1);
-        let span = 0.5 * (bay.1 - bay.0);
-        for side in [-1.0_f32, 1.0_f32] {
-            let p_l = cx + sample.right * bay.0 + Vec3::Y * spring_y;
-            let p_c = cx
-                + sample.right * (mid_off - side * span * 0.38)
-                + Vec3::Y * (spring_y + (apex_y - spring_y) * 0.72);
-            let p_apex = cx + sample.right * mid_off + Vec3::Y * apex_y;
-            let p_c2 = cx
-                + sample.right * (mid_off + side * span * 0.38)
-                + Vec3::Y * (spring_y + (apex_y - spring_y) * 0.72);
-            let p_r = cx + sample.right * bay.1 + Vec3::Y * spring_y;
-            push_prism(mesh, p_l, p_c, 3.2, 10.5, rgba, fid);
-            push_prism(mesh, p_c, p_apex, 3.2, 10.5, rgba, fid);
-            push_prism(mesh, p_apex, p_c2, 3.2, 10.5, rgba, fid);
-            push_prism(mesh, p_c2, p_r, 3.2, 10.5, rgba, fid);
+        let mid_r = 0.5 * (bay.0 + bay.1);
+        let span_r = 0.5 * (bay.1 - bay.0);
+        let p_l = Vec3::new(s.pos.x, spring_y, s.pos.z) + s.right * bay.0;
+        let p_c1 = Vec3::new(s.pos.x, spring_y + (apex_y - spring_y) * 0.72, s.pos.z)
+            + s.right * (mid_r - span_r * 0.38);
+        let p_ap = Vec3::new(s.pos.x, apex_y, s.pos.z) + s.right * mid_r;
+        let p_c2 = Vec3::new(s.pos.x, spring_y + (apex_y - spring_y) * 0.72, s.pos.z)
+            + s.right * (mid_r + span_r * 0.38);
+        let p_r = Vec3::new(s.pos.x, spring_y, s.pos.z) + s.right * bay.1;
+        for (a, b) in [(p_l, p_c1), (p_c1, p_ap), (p_ap, p_c2), (p_c2, p_r)] {
+            push_prism(mesh, a, b, 11.2, 3.4, rgba, fid);
         }
     }
-    let att_bot = apex_y - 1.5;
-    push_prism(
-        mesh,
-        cx - sample.right * hw + Vec3::Y * att_bot,
-        cx + sample.right * hw + Vec3::Y * att_bot,
-        5.5,
-        11.2,
-        rgba,
-        fid,
-    );
-    push_prism(
-        mesh,
-        cx - sample.right * (hw * 1.04) + Vec3::Y * top_y,
-        cx + sample.right * (hw * 1.04) + Vec3::Y * top_y,
-        6.2,
-        13.4,
-        rgba,
-        fid,
-    );
+    base_box(mesh, 0.0, apex_y - 1.5, top_y - 3.2, hw * 2.02, 13.8, rgba);
+    base_box(mesh, 0.0, top_y - 3.2, top_y, hw * 2.16, 15.6, rgba);
 }
 
 fn append_beaux_arts_tower(
-    sample: &DeckSample,
+    s: &DeckSample,
     base_y: f32,
     top_y: f32,
     hw: f32,
@@ -156,54 +133,48 @@ fn append_beaux_arts_tower(
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
-    let deck_y = sample.pos.y;
-    push_prism(
-        mesh,
-        cx + Vec3::Y * base_y,
-        cx + Vec3::Y * 7.5,
-        8.5,
-        hw * 2.1,
-        [132, 128, 122, BRIDGE_STRUCT_ALPHA],
-        fid,
-    );
+    let fwd = Vec3::Y.cross(s.right).normalize_or_zero();
+    let cx = Vec3::new(s.pos.x, 0.0, s.pos.z);
+    let stone = [132, 128, 122, BRIDGE_STRUCT_ALPHA];
+    let mut box_at = |off_r: f32, y0: f32, y1: f32, sr: f32, sf: f32, col: [u8; 4]| {
+        let c = cx + Vec3::Y * (0.5 * (y0 + y1)) + s.right * off_r;
+        push_oriented_box(
+            mesh,
+            c,
+            s.right,
+            Vec3::Y,
+            fwd,
+            sr,
+            (y1 - y0).abs(),
+            sf,
+            col,
+            fid,
+        );
+    };
+    box_at(0.0, base_y, 7.5, hw * 2.35, 13.5, stone);
     for leg in [-hw * 0.90, -hw * 0.34, hw * 0.34, hw * 0.90] {
-        let p = cx + sample.right * leg;
-        push_prism(
-            mesh,
-            p + Vec3::Y * 6.5,
-            p + Vec3::Y * (top_y - 4.0),
-            3.4,
-            4.2,
-            rgba,
-            fid,
-        );
-        push_prism(
-            mesh,
-            p + Vec3::Y * (top_y - 4.0),
-            p + Vec3::Y * (top_y + 2.5),
-            2.2,
-            2.2,
-            rgba,
-            fid,
-        );
+        box_at(leg, 6.5, top_y - 6.0, 3.2, 4.6, rgba);
+        box_at(leg, top_y - 6.0, top_y + 2.8, 2.2, 2.6, rgba);
     }
-    for frac in [0.0, 0.38, 0.70, 0.93] {
-        let y = deck_y + (top_y - deck_y) * frac;
-        push_prism(
-            mesh,
-            cx - sample.right * (hw * 0.94) + Vec3::Y * y,
-            cx + sample.right * (hw * 0.94) + Vec3::Y * y,
-            3.0,
-            3.6,
-            rgba,
-            fid,
-        );
+    for frac in [0.0, 0.36, 0.68, 0.89] {
+        let y = s.pos.y + (top_y - 6.0 - s.pos.y) * frac;
+        box_at(0.0, y - 1.4, y + 1.4, hw * 1.94, 4.0, rgba);
+    }
+    box_at(0.0, top_y - 6.0, top_y - 2.6, hw * 2.08, 5.8, rgba);
+    for bay in [(-hw * 0.90, -hw * 0.34), (hw * 0.34, hw * 0.90)] {
+        let y_lo = s.pos.y + 3.0;
+        let y_hi = top_y - 11.0;
+        let la = cx + s.right * bay.0 + Vec3::Y * y_lo;
+        let ra = cx + s.right * bay.1 + Vec3::Y * y_lo;
+        let lb = cx + s.right * bay.0 + Vec3::Y * y_hi;
+        let rb = cx + s.right * bay.1 + Vec3::Y * y_hi;
+        push_prism(mesh, la, rb, 1.4, 1.4, rgba, fid);
+        push_prism(mesh, ra, lb, 1.4, 1.4, rgba, fid);
     }
 }
 
 fn append_lattice_tower(
-    sample: &DeckSample,
+    s: &DeckSample,
     base_y: f32,
     top_y: f32,
     hw: f32,
@@ -211,27 +182,34 @@ fn append_lattice_tower(
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
-    let fwd = Vec3::Y.cross(sample.right).normalize_or_zero();
-    push_prism(
+    let fwd = Vec3::Y.cross(s.right).normalize_or_zero();
+    let cx = Vec3::new(s.pos.x, 0.0, s.pos.z);
+    let stone = [126, 124, 120, BRIDGE_STRUCT_ALPHA];
+    push_oriented_box(
         mesh,
-        cx + Vec3::Y * base_y,
-        cx + Vec3::Y * 5.5,
-        9.0,
-        hw * 2.1,
-        [126, 124, 120, BRIDGE_STRUCT_ALPHA],
+        cx + Vec3::Y * (0.5 * (base_y + 5.8)),
+        s.right,
+        Vec3::Y,
+        fwd,
+        hw * 2.20,
+        (5.8 - base_y).abs(),
+        11.0,
+        stone,
         fid,
     );
     for side in [-1.0_f32, 1.0_f32] {
-        let sx = sample.right * (side * hw * 0.88);
-        for fb in [-3.2_f32, 3.2_f32] {
-            let p = cx + sx + fwd * fb;
-            push_prism(
+        let sx = s.right * (side * hw * 0.88);
+        for fb in [-3.4_f32, 3.4_f32] {
+            let p = cx + sx + fwd * fb + Vec3::Y * (0.5 * (4.5 + top_y));
+            push_oriented_box(
                 mesh,
-                p + Vec3::Y * 4.5,
-                p + Vec3::Y * top_y,
-                2.2,
-                2.2,
+                p,
+                s.right,
+                Vec3::Y,
+                fwd,
+                2.3,
+                top_y - 4.5,
+                2.3,
                 rgba,
                 fid,
             );
@@ -243,20 +221,23 @@ fn append_lattice_tower(
     for t in 0..tiers {
         let ya = y0 + dy * (t as f32);
         let yb = ya + dy;
-        push_prism(
+        push_oriented_box(
             mesh,
-            cx - sample.right * (hw * 0.88) + Vec3::Y * yb,
-            cx + sample.right * (hw * 0.88) + Vec3::Y * yb,
-            1.9,
-            5.2,
+            cx + Vec3::Y * yb,
+            s.right,
+            Vec3::Y,
+            fwd,
+            hw * 1.80,
+            2.1,
+            6.2,
             rgba,
             fid,
         );
-        if (yb - sample.pos.y).abs() > 14.0 || ya > sample.pos.y + 8.0 {
-            let l_bot = cx - sample.right * (hw * 0.86) + Vec3::Y * ya;
-            let r_bot = cx + sample.right * (hw * 0.86) + Vec3::Y * ya;
-            let l_top = cx - sample.right * (hw * 0.86) + Vec3::Y * yb;
-            let r_top = cx + sample.right * (hw * 0.86) + Vec3::Y * yb;
+        if (yb - s.pos.y).abs() > 14.0 || ya > s.pos.y + 8.0 {
+            let l_bot = cx - s.right * (hw * 0.86) + Vec3::Y * ya;
+            let r_bot = cx + s.right * (hw * 0.86) + Vec3::Y * ya;
+            let l_top = cx - s.right * (hw * 0.86) + Vec3::Y * yb;
+            let r_top = cx + s.right * (hw * 0.86) + Vec3::Y * yb;
             push_prism(mesh, l_bot, r_top, 1.3, 1.3, rgba, fid);
             push_prism(mesh, r_bot, l_top, 1.3, 1.3, rgba, fid);
         }
@@ -264,7 +245,7 @@ fn append_lattice_tower(
 }
 
 fn append_cantilever_pylon(
-    sample: &DeckSample,
+    s: &DeckSample,
     base_y: f32,
     top_y: f32,
     hw: f32,
@@ -272,44 +253,58 @@ fn append_cantilever_pylon(
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
+    let fwd = Vec3::Y.cross(s.right).normalize_or_zero();
+    let cx = Vec3::new(s.pos.x, 0.0, s.pos.z);
     let pier_rgb = [132, 128, 122, BRIDGE_STRUCT_ALPHA];
-    push_prism(
+    let py_hi = s.pos.y - 2.0;
+    push_oriented_box(
         mesh,
-        cx + Vec3::Y * base_y,
-        cx + Vec3::Y * (sample.pos.y - 2.0),
-        8.5,
-        hw * 2.0,
+        cx + Vec3::Y * (0.5 * (base_y + py_hi)),
+        s.right,
+        Vec3::Y,
+        fwd,
+        hw * 2.1,
+        (py_hi - base_y).abs(),
+        9.2,
         pier_rgb,
         fid,
     );
     for side in [-hw * 0.92, hw * 0.92] {
-        let p = cx + sample.right * side;
-        push_prism(
+        let p = cx + s.right * side;
+        push_oriented_box(
             mesh,
-            p + Vec3::Y * (sample.pos.y - 2.0),
-            p + Vec3::Y * top_y,
-            2.8,
-            3.4,
+            p + Vec3::Y * (0.5 * (py_hi + top_y)),
+            s.right,
+            Vec3::Y,
+            fwd,
+            2.9,
+            (top_y - py_hi).abs(),
+            3.6,
             rgba,
             fid,
         );
-        push_prism(
+        push_oriented_box(
             mesh,
-            p + Vec3::Y * top_y,
-            p + Vec3::Y * (top_y + 4.5),
-            1.6,
-            1.6,
+            p + Vec3::Y * (top_y + 2.4),
+            s.right,
+            Vec3::Y,
+            fwd,
+            1.7,
+            4.8,
+            1.7,
             rgba,
             fid,
         );
     }
-    push_prism(
+    push_oriented_box(
         mesh,
-        cx - sample.right * (hw * 0.92) + Vec3::Y * (top_y - 3.0),
-        cx + sample.right * (hw * 0.92) + Vec3::Y * (top_y - 3.0),
-        2.4,
-        2.8,
+        cx + Vec3::Y * (top_y - 3.0),
+        s.right,
+        Vec3::Y,
+        fwd,
+        hw * 1.9,
+        2.6,
+        3.0,
         rgba,
         fid,
     );
@@ -322,9 +317,10 @@ pub(super) fn append_anchorages(
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let stone = [142, 134, 122, BRIDGE_STRUCT_ALPHA];
+    let stone = [146, 138, 126, BRIDGE_STRUCT_ALPHA];
     let origin_alt = origin.2 as f32;
-    let hw = (br.deck_width_m * 0.65).max(16.0);
+    let base_y = -4.0 - origin_alt;
+    let hw = (br.deck_width_m * 0.62).max(16.0);
     for &ac in &br.anchorage_coords {
         let Some(s) = nearest_to_pos(
             samples,
@@ -332,13 +328,31 @@ pub(super) fn append_anchorages(
         ) else {
             continue;
         };
-        let cx = Vec3::new(s.pos.x, 0.0, s.pos.z);
-        push_prism(
+        let fwd = Vec3::Y.cross(s.right).normalize_or_zero();
+        let top = s.pos.y + 4.8;
+        let cy = 0.5 * (base_y + top);
+        let center = Vec3::new(s.pos.x, cy, s.pos.z);
+        push_oriented_box(
             mesh,
-            cx + Vec3::Y * (-4.0 - origin_alt),
-            cx + Vec3::Y * (s.pos.y + 4.5),
-            24.0,
-            hw * 2.0,
+            center,
+            s.right,
+            Vec3::Y,
+            fwd,
+            hw * 2.05,
+            (top - base_y).abs(),
+            30.0,
+            stone,
+            fid,
+        );
+        push_oriented_box(
+            mesh,
+            Vec3::new(s.pos.x, top + 0.9, s.pos.z),
+            s.right,
+            Vec3::Y,
+            fwd,
+            hw * 2.15,
+            1.8,
+            32.0,
             stone,
             fid,
         );
@@ -358,7 +372,7 @@ pub(super) fn nearest_sample(samples: &[DeckSample], target_s: f32) -> Option<De
     Some(best)
 }
 
-fn nearest_to_pos(samples: &[DeckSample], p: Vec3) -> Option<DeckSample> {
+pub(super) fn nearest_to_pos(samples: &[DeckSample], p: Vec3) -> Option<DeckSample> {
     let mut best = *samples.first()?;
     let dist_xz = |q: Vec3| (q.x - p.x).hypot(q.z - p.z);
     let mut best_d = dist_xz(best.pos);
@@ -372,6 +386,54 @@ fn nearest_to_pos(samples: &[DeckSample], p: Vec3) -> Option<DeckSample> {
     Some(best)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_oriented_box(
+    mesh: &mut BuildingMesh,
+    center: Vec3,
+    right: Vec3,
+    up: Vec3,
+    fwd: Vec3,
+    size_r: f32,
+    size_u: f32,
+    size_f: f32,
+    rgba: [u8; 4],
+    fid: u32,
+) {
+    let hr = right.normalize_or_zero() * (size_r * 0.5);
+    let hu = up.normalize_or_zero() * (size_u * 0.5);
+    let hf = fwd.normalize_or_zero() * (size_f * 0.5);
+    let bot = [
+        center - hr - hf - hu,
+        center + hr - hf - hu,
+        center + hr + hf - hu,
+        center - hr + hf - hu,
+    ];
+    let top = [
+        center - hr - hf + hu,
+        center + hr - hf + hu,
+        center + hr + hf + hu,
+        center - hr + hf + hu,
+    ];
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    for i in 0_usize..4 {
+        let next = if i == 3 { 0 } else { i.wrapping_add(1) };
+        if let (Some(&a0), Some(&a1), Some(&b1), Some(&b0)) =
+            (bot.get(i), bot.get(next), top.get(next), top.get(i))
+        {
+            push_quad(mesh, [a0, a1, b1, b0], uv, rgba, MeshSurfaceKind::Wall, fid);
+        }
+    }
+    push_quad(mesh, top, uv, rgba, MeshSurfaceKind::Roof, fid);
+    push_quad(
+        mesh,
+        [bot[3], bot[2], bot[1], bot[0]],
+        uv,
+        rgba,
+        MeshSurfaceKind::Wall,
+        fid,
+    );
+}
+
 pub(super) fn push_prism(
     mesh: &mut BuildingMesh,
     a: Vec3,
@@ -382,45 +444,18 @@ pub(super) fn push_prism(
     fid: u32,
 ) {
     let axis = b - a;
-    if axis.length_squared() < 1e-4 {
+    let len = axis.length();
+    if len < 0.05 {
         return;
     }
-    let dir = axis.normalize();
+    let dir = axis / len;
     let ref_up = if dir.y.abs() > 0.92 { Vec3::X } else { Vec3::Y };
-    let u_ax = dir.cross(ref_up).normalize() * (wx * 0.5);
-    let v_ax = dir.cross(u_ax.normalize()).normalize() * (wz * 0.5);
-
-    let corners_a = [
-        a - u_ax - v_ax,
-        a + u_ax - v_ax,
-        a + u_ax + v_ax,
-        a - u_ax + v_ax,
-    ];
-    let corners_b = [
-        b - u_ax - v_ax,
-        b + u_ax - v_ax,
-        b + u_ax + v_ax,
-        b - u_ax + v_ax,
-    ];
-    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-
-    for i in 0_usize..4 {
-        let next = if i == 3 { 0 } else { i.wrapping_add(1) };
-        if let (Some(&a0), Some(&a1), Some(&b1), Some(&b0)) = (
-            corners_a.get(i),
-            corners_a.get(next),
-            corners_b.get(next),
-            corners_b.get(i),
-        ) {
-            push_quad(mesh, [a0, a1, b1, b0], uv, rgba, MeshSurfaceKind::Wall, fid);
-        }
-    }
-    push_quad(mesh, corners_b, uv, rgba, MeshSurfaceKind::Wall, fid);
-    let rev_a = [corners_a[3], corners_a[2], corners_a[1], corners_a[0]];
-    push_quad(mesh, rev_a, uv, rgba, MeshSurfaceKind::Wall, fid);
+    let r_ax = dir.cross(ref_up).normalize_or_zero();
+    let f_ax = r_ax.cross(dir).normalize_or_zero();
+    push_oriented_box(mesh, (a + b) * 0.5, r_ax, dir, f_ax, wx, len, wz, rgba, fid);
 }
 
-pub(super) fn push_quad(
+pub(crate) fn push_quad(
     mesh: &mut BuildingMesh,
     q: [Vec3; 4],
     uvs: [[f32; 2]; 4],

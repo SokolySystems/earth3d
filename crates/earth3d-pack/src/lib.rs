@@ -17,5 +17,5 @@ pub use mvt::{
 pub use pmtiles_out::{PmtilesBuildConfig, PmtilesBuildStats, build_pmtiles_archive};
 pub use tiles3d::{
     Tiles3dBuildConfig, Tiles3dBuildStats, build_3dtiles_bundle, build_3dtiles_bundle_full,
-    build_3dtiles_bundle_with_bridges,
+    build_3dtiles_bundle_with_bridges, build_3dtiles_bundle_with_tunnels,
 };

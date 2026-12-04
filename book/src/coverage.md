@@ -7,19 +7,19 @@ earth3d coverage
 earth3d coverage --format json
 ```
 
-## 1. Interactive Global Coverage Map
+## 1. Interactive `maplibre-rs-experimental` EFB Globe & Offline Pack Store
 
-Filter by readiness tier (`L0`–`L4`), hover markers for source summaries, or click any city to inspect its license, open datasets, and ready-to-run build command.
+Fly the live **WASM 3D Globe (`maplibre-rs-experimental`)**, filter by readiness tier (`L0`–`L4`), inspect SHA-256 digests and sizes from `data/catalog.json`, or download verified regional packs into browser offline storage (`earth3d-offline-v2`).
 
 <div class="example-map">
   <iframe
     src="./coverage-map.html"
-    title="earth3d Global Open-Data Readiness Coverage Map"
+    title="earth3d Global Open-Data Readiness Globe & Offline Pack Store"
     loading="lazy">
   </iframe>
 </div>
 <p class="map-caption">
-  Self-contained global readiness atlas backed by <code>GLOBAL_COVERAGE_CATALOG</code> ·
+  Live <code>maplibre-rs-experimental</code> WASM Globe + S3/R2 <code>catalog.json</code> Offline Sync (<code>earth3d export-catalog</code> / <code>download-pack</code>) ·
   <a href="./coverage-map.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
 </p>
 

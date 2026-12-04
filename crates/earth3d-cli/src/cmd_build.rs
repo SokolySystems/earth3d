@@ -6,7 +6,7 @@ use std::path::Path;
 
 use earth3d_core::{
     ArtifactKind, ArtifactRecord, BridgeSpec, RegionManifest, RegionStats, SourceProvenance,
-    WaterPolygon,
+    TunnelPortalSpec, WaterPolygon,
 };
 use earth3d_geom::{
     apply_airport_clearance, clearance::load_exclusions_geojson, fuse_buildings,
@@ -14,8 +14,8 @@ use earth3d_geom::{
 };
 use earth3d_ingest::{TreeTuple, load_dataset};
 use earth3d_pack::{
-    PmtilesBuildConfig, Tiles3dBuildConfig, build_3dtiles_bundle, build_3dtiles_bundle_full,
-    build_pmtiles_archive, export_ml_ground_truth,
+    PmtilesBuildConfig, Tiles3dBuildConfig, build_3dtiles_bundle,
+    build_3dtiles_bundle_with_tunnels, build_pmtiles_archive, export_ml_ground_truth,
 };
 use earth3d_publish::write_manifest_and_sidecars;
 use time::OffsetDateTime;
@@ -147,6 +147,8 @@ pub fn run_build_region(
         &mut fused,
         &mut dataset.sources,
     )?;
+    let tunnels =
+        filters::maybe_fetch_tunnels(sources_csv, cache_dir, resolved_bbox, &mut dataset.sources)?;
     let waters = maybe_fetch_water(sources_csv, cache_dir, resolved_bbox, &mut dataset.sources)?;
     let trees = maybe_fetch_trees(
         sources_csv,
@@ -164,6 +166,7 @@ pub fn run_build_region(
         dataset.sources,
         &fused,
         &bridges,
+        &tunnels,
         &waters,
         &trees,
         airport_clipped,
@@ -180,6 +183,7 @@ fn compile_region_artifacts(
     sources: Vec<SourceProvenance>,
     fused: &[earth3d_core::BuildingRecord],
     bridges: &[BridgeSpec],
+    tunnels: &[TunnelPortalSpec],
     waters: &[WaterPolygon],
     trees: &[TreeTuple],
     airport_clipped: usize,
@@ -203,9 +207,10 @@ fn compile_region_artifacts(
     } else {
         (2, 2)
     };
-    let tz_stats = build_3dtiles_bundle_full(
+    let tz_stats = build_3dtiles_bundle_with_tunnels(
         fused,
         bridges,
+        tunnels,
         waters,
         water_grid,
         resolved_bbox,

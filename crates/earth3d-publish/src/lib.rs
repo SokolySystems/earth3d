@@ -1,10 +1,14 @@
 //! Manifest verification, deterministic Kubo IPFS pinning, and Cloudflare R2 SigV4 publishing.
 
+pub mod catalog;
+pub mod download;
 pub mod error;
 pub mod ipfs;
 pub mod manifest;
 pub mod r2;
 
+pub use catalog::{build_global_catalog, write_catalog_bundle};
+pub use download::download_and_verify_pack;
 pub use error::PublishError;
 pub use ipfs::{compute_or_pin_cid, verify_gateway_range};
 pub use manifest::{hash_file_sha256, verify_dist_manifest, write_manifest_and_sidecars};

@@ -77,6 +77,14 @@ pub fn plan_r2_uploads(
     append_tiles3d_glbs(dist_dir, &join_key, &mut items);
     append_file_if_present(
         dist_dir,
+        "trees.json",
+        "application/json",
+        "public, max-age=300",
+        &join_key,
+        &mut items,
+    );
+    append_file_if_present(
+        dist_dir,
         "viewer.html",
         "text/html; charset=utf-8",
         "public, max-age=300",
@@ -87,6 +95,22 @@ pub fn plan_r2_uploads(
         dist_dir,
         "manifest.json",
         "application/json",
+        "public, max-age=60",
+        &join_key,
+        &mut items,
+    );
+    append_file_if_present(
+        dist_dir,
+        "data/catalog.json",
+        "application/json",
+        "public, max-age=60",
+        &join_key,
+        &mut items,
+    );
+    append_file_if_present(
+        dist_dir,
+        "data/coverage_regions.geojson",
+        "application/geo+json",
         "public, max-age=60",
         &join_key,
         &mut items,

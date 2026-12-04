@@ -119,39 +119,13 @@ fn bridge_from_polygon(
     target_bbox: GeoBbox,
 ) -> Option<BridgeSpec> {
     let b = poly.bbox()?;
-    if !b.intersects(&target_bbox) {
+    if !b.intersects(&target_bbox) || poly.exterior.len() < 3 {
         return None;
     }
-    let w_m = b.width_m();
-    let h_m = b.height_m();
-    if w_m.max(h_m) < 120.0 {
+    let (p0, p1, span_m, deck_width) = extract_pca_span(&poly.exterior)?;
+    if span_m < 120.0 {
         return None;
     }
-    let (p0, p1, deck_width) = if w_m >= h_m {
-        (
-            LonLat {
-                lon: b.min_lon,
-                lat: 0.5 * (b.min_lat + b.max_lat),
-            },
-            LonLat {
-                lon: b.max_lon,
-                lat: 0.5 * (b.min_lat + b.max_lat),
-            },
-            (h_m * 0.85).clamp(10.0, 28.0) as f32,
-        )
-    } else {
-        (
-            LonLat {
-                lon: 0.5 * (b.min_lon + b.max_lon),
-                lat: b.min_lat,
-            },
-            LonLat {
-                lon: 0.5 * (b.min_lon + b.max_lon),
-                lat: b.max_lat,
-            },
-            (w_m * 0.85).clamp(10.0, 28.0) as f32,
-        )
-    };
     Some(BridgeSpec {
         id: format!("ov-bridge-{id}"),
         name: "Viaduct Bridge".to_string(),
@@ -173,4 +147,45 @@ fn bridge_from_polygon(
         cable_sag_m: 0.0,
         structure_rgb_override: None,
     })
+}
+
+fn extract_pca_span(ring: &[LonLat]) -> Option<(LonLat, LonLat, f64, f32)> {
+    let n = ring.len() as f64;
+    let c_lon = ring.iter().map(|p| p.lon).sum::<f64>() / n;
+    let c_lat = ring.iter().map(|p| p.lat).sum::<f64>() / n;
+    let m_lon = 111_320.0 * c_lat.to_radians().cos().abs().max(0.1);
+    let m_lat = 110_574.0;
+    let (mut cxx, mut cxy, mut cyy) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for p in ring {
+        let x = (p.lon - c_lon) * m_lon;
+        let y = (p.lat - c_lat) * m_lat;
+        cxx += x * x;
+        cxy += x * y;
+        cyy += y * y;
+    }
+    let theta = 0.5 * (2.0 * cxy).atan2(cxx - cyy);
+    let (ux, uy) = (theta.cos(), theta.sin());
+    let (mut min_u, mut max_u) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_v, mut max_v) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in ring {
+        let x = (p.lon - c_lon) * m_lon;
+        let y = (p.lat - c_lat) * m_lat;
+        let u = x * ux + y * uy;
+        let v = -x * uy + y * ux;
+        min_u = min_u.min(u);
+        max_u = max_u.max(u);
+        min_v = min_v.min(v);
+        max_v = max_v.max(v);
+    }
+    let span = max_u - min_u;
+    let width = ((max_v - min_v) * 0.85).clamp(10.0, 28.0) as f32;
+    let p0 = LonLat {
+        lon: c_lon + (ux * min_u) / m_lon,
+        lat: c_lat + (uy * min_u) / m_lat,
+    };
+    let p1 = LonLat {
+        lon: c_lon + (ux * max_u) / m_lon,
+        lat: c_lat + (uy * max_u) / m_lat,
+    };
+    Some((p0, p1, span, width))
 }

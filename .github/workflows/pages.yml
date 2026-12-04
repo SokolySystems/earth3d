@@ -47,12 +47,12 @@ jobs:
             earth3d-pages-nyc-lo2-
             earth3d-pages-nyc-harbor-
 
-      - name: Build Whole Manhattan LoD2+Water+Trees+Bridges & NYC Harbor PMTiles
+      - name: Build Whole Manhattan LoD2+Water+Trees+Bridges+Tunnels & NYC Harbor PMTiles
         run: |
           ./target/release/earth3d build-region \
             --region nyc-manhattan \
             --clip-polygon manhattan-corridor \
-            --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,dem,imagery \
+            --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,tunnels,dem,imagery \
             --cache-dir cache \
             --out-dir dist/nyc-manhattan
           ./target/release/earth3d build-region \
@@ -83,6 +83,11 @@ jobs:
           cp dist/nyc-harbor/buildings.pmtiles.sha256 _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json.sha256 _site/data/nyc-harbor/
+          ./target/release/earth3d export-catalog \
+            --dist _site/data \
+            --out-dir _site \
+            --base-url https://luofang34.github.io/earth3d \
+            --pack-prefix data
           cp -r target/doc/. _site/api/
           touch _site/.nojekyll
 

@@ -1,7 +1,7 @@
 //! Multi-typology 3D bridge mesh generator (`GothicSuspension`, `BeauxArtsSuspension`, `LatticeSuspension`, `CantileverTruss`, `SteelArch`, `Viaduct`).
 
 mod cables;
-mod towers;
+pub(crate) mod towers;
 mod truss;
 
 use earth3d_core::{
@@ -11,7 +11,7 @@ use glam::Vec3;
 
 use crate::mesh::BuildingMesh;
 use cables::append_suspension_cables;
-use towers::{append_anchorages, append_bridge_towers, push_prism, push_quad};
+use towers::{append_anchorages, append_bridge_towers, push_oriented_box, push_prism, push_quad};
 use truss::{append_arch_ribs, append_cantilever_truss, append_open_deck_truss};
 
 /// Vertex alpha marker for paved bridge roadway asphalt surfaces (`COLOR_0.a == 8`).
@@ -124,15 +124,7 @@ fn append_single_bridge(
         | BridgeStyle::LatticeSuspension
         | BridgeStyle::CableStayed => {
             append_open_deck_truss(br, &samples, trim_rgba, fid, mesh);
-            append_suspension_cables(
-                br,
-                &samples,
-                &tower_locs,
-                struct_rgb,
-                origin.2 as f32,
-                fid,
-                mesh,
-            );
+            append_suspension_cables(br, &samples, &tower_locs, struct_rgb, origin, fid, mesh);
         }
         BridgeStyle::CantileverTruss => {
             append_open_deck_truss(br, &samples, trim_rgba, fid, mesh);
@@ -268,14 +260,18 @@ fn append_approach_piers(
         if deck_bot <= base_y + 1.5 {
             continue;
         }
+        let fwd = Vec3::Y.cross(s.right).normalize_or_zero();
         for sgn in [-1.0_f32, 1.0_f32] {
-            let c = Vec3::new(s.pos.x, 0.0, s.pos.z) + s.right * (sgn * hw);
-            push_prism(
+            let c = Vec3::new(s.pos.x, 0.5 * (base_y + deck_bot), s.pos.z) + s.right * (sgn * hw);
+            push_oriented_box(
                 mesh,
-                Vec3::new(c.x, base_y, c.z),
-                Vec3::new(c.x, deck_bot, c.z),
-                2.5,
-                2.5,
+                c,
+                s.right,
+                Vec3::Y,
+                fwd,
+                2.6,
+                (deck_bot - base_y).abs(),
+                2.6,
                 pier_rgba,
                 fid,
             );

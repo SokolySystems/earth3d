@@ -2,13 +2,13 @@
 
 ## 1. Photorealistic Whole Manhattan OGC 3D Tiles 1.1 (`nyc-manhattan` + `--clip-polygon manhattan-corridor`)
 
-Streams **`nyc-manhattan`** OGC 3D Tiles 1.1 (`tileset.json` + `522` quantized `.glb` payloads including `8` vector `water_*.glb` leaves and multi-typology `tiles/bridges.glb`, `63,605` deduplicated fused buildings combining **NYC CityGML `DA12–DA14` LoD2** + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center):
+Streams **`nyc-manhattan`** OGC 3D Tiles 1.1 (`tileset.json` + `523` quantized `.glb` payloads including `8` vector `water_*.glb` leaves, multi-typology `tiles/bridges.glb`, and 3D tunnel portals `tiles/tunnels.glb`, `63,597` deduplicated fused buildings combining **NYC CityGML `DA12–DA14` LoD2** + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center):
 
-- **Vector Water (`overture-maps-water` -> `water_*.glb`)**: `2,731` true shorelines, piers, and Central Park reservoirs from Overture `base/water` clipped cleanly via `i_overlay` (`earcutr` triangulated) with view-space multi-octave wave normals, Fresnel sky reflections, and sunlit specular glints.
-- **7 Multi-Typology 3D Manhattan Bridges (`bridges.glb`)**: Sculpted Gothic pointed stone towers & fans (`Brooklyn`), Beaux-Arts arched steel portals (`Manhattan`), X-braced lattice spans (`Williamsburg`, `George Washington`), curved cantilever trusses (`Ed Koch Queensboro`), viaduct (`RFK`), and parabolic steel arches (`High Bridge`), fused with global Overture `base/infrastructure` spans while suppressing overlapping municipal bridge towers.
-- **Photorealistic LoD2 Architecture & 14,000 Park/Forest Canopies (`trees.json`)**: Normal-mapped facade mullions and limestone courses fading cleanly via `fwidth()`, NYC 2024 6-inch Orthophotography + USGS imagery over a `3×6` Terrarium DEM terrain grid, ACES Filmic tone mapping, camera-tracking `PCFSoftShadowMap` sunlight, and `14,000` Overture `land_cover` multi-lobe instanced trees across Battery Park, Central Park, and riverside greenways.
+- **Vector Water (`overture-maps-water` -> `water_*.glb`)**: `2,731` true shorelines, piers, and Central Park reservoirs from Overture `base/water` clipped cleanly via `i_overlay` (`earcutr` triangulated) with view-space multi-octave wave normals, Fresnel sky reflections, `rawH <= 90 m` riverbed carving (preventing East River DEM spikes), and sunlit specular glints.
+- **71 Bridges & 7 3D Tunnel Portals (`bridges.glb` + `tunnels.glb`)**: Bridge-tangent-aligned Gothic pointed stone arches (`Brooklyn`), Beaux-Arts `#8eb4d2` blue steel towers (`Manhattan`), X-braced lattice spans (`Williamsburg`, `George Washington`), curved cantilever trusses (`Ed Koch Queensboro`), viaduct (`RFK`), parabolic arches (`High Bridge`), and 2D PCA-oriented Overture viaducts—plus sunken highway approaches, granite/concrete portal headwalls, dark matte recessed bores, and ventilation towers (`Hugh L. Carey`, `Battery Park Underpass`, `Holland`, `Lincoln`, `Queens-Midtown`, `Park Ave`).
+- **EPS-1 LoD2 Architecture, Rooftop Superstructures & 14,000 Trees (`trees.json`)**: Procedural rooftop penthouses, coping caps, HVAC chillers, and cedar water tanks on flat mid/high-rise buildings (`>= 32 m`), `PMREMGenerator` sky IBL reflections on curtain walls, 4-quadrant procedural architectural PBR facade atlases fading cleanly via `fwidth()`, NYC 2024 6-inch Orthophotography + USGS imagery over a `3×6` Terrarium DEM terrain grid, ACES Filmic tone mapping, camera-tracking `PCFSoftShadowMap` sunlight, S3 frustum/SSE LRU streaming (`MAX_LOADED_TILES = 220`), Cache-First offline playback, and `14,000` Overture `land_cover` multi-lobe instanced trees.
 
-Also see the [**Global Coverage & Readiness Atlas (`L0`–`L4`)**](./coverage.md), [**Global Rollout Workflow**](./global-workflow.md), and [**`maplibre-rs-experimental` Photorealism Audit**](./maplibre-rs-audit.md).
+Also see the [**EPS-1 Photorealism Standard**](./photorealism-standard.md), [**Global Coverage & Readiness Atlas (`L0`–`L4`)**](./coverage.md), [**Global Rollout Workflow**](./global-workflow.md), and [**`maplibre-rs-experimental` Photorealism Audit**](./maplibre-rs-audit.md).
 
 <div class="example-map">
   <iframe
@@ -19,7 +19,7 @@ Also see the [**Global Coverage & Readiness Atlas (`L0`–`L4`)**](./coverage.md
   </iframe>
 </div>
 <p class="map-caption">
-  Interactive Three.js WebGL2 PBR + OGC 3D Tiles 1.1 Whole Manhattan Viewer (Lower Manhattan, Bridges, Midtown, Central Park, GWB) ·
+  Interactive Three.js WebGL2 PBR + S3/Cache-First OGC 3D Tiles 1.1 Whole Manhattan Viewer (Lower Manhattan, Bridges, Tunnels &amp; Battery, Midtown, Central Park, GWB) ·
   <a href="./photoreal-viewer.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
 </p>
 

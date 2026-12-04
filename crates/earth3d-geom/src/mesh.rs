@@ -7,6 +7,7 @@ use earth3d_core::{
 use glam::Vec3;
 
 use crate::roof::append_roof_geometry;
+use crate::roof_details::append_rooftop_superstructures;
 
 /// Vertex alpha marker for sunlit Art Deco / Landmark sloped crowns and spires (`COLOR_0.a == 11`).
 pub const SPIRE_ACCENT_ALPHA: u8 = 11;
@@ -64,6 +65,9 @@ fn append_explicit_lod2(
     let base_y_local = rec.ground_elev_m - (origin.2 as f32);
     let mut vert_cache: std::collections::HashMap<Lod2VertKey, u32> =
         std::collections::HashMap::new();
+    let mut flat_top_y = f32::NEG_INFINITY;
+    let mut flat_sum_xz = [0.0_f32; 2];
+    let mut flat_count = 0_u32;
 
     for (tri, &kind) in lod2.triangles.iter().zip(lod2.surface_kinds.iter()) {
         if kind == MeshSurfaceKind::Ground {
@@ -89,27 +93,16 @@ fn append_explicit_lod2(
         } else {
             [normal.x, normal.y, normal.z]
         };
+        if kind == MeshSurfaceKind::Roof && normal.y > 0.92 {
+            track_flat_roof(
+                &mut flat_top_y,
+                &mut flat_sum_xz,
+                &mut flat_count,
+                [p0, p1, p2],
+            );
+        }
         let is_wall = kind == MeshSurfaceKind::Wall || normal.y.abs() < 0.52;
-        let is_spire = kind == MeshSurfaceKind::Roof
-            && rec.height_m >= 90.0
-            && rec.facade_style_id == FACADE_STYLE_LANDMARK_STONE
-            && normal.y > 0.25
-            && normal.y < 0.82;
-        let (rgb, alpha) = match kind {
-            MeshSurfaceKind::Roof if is_spire => ([168, 176, 174], SPIRE_ACCENT_ALPHA),
-            MeshSurfaceKind::Roof => (rec.roof_rgb, 0_u8),
-            MeshSurfaceKind::Skirt => ([68, 66, 64], 7_u8),
-            MeshSurfaceKind::Wall | MeshSurfaceKind::Other | MeshSurfaceKind::Ground => {
-                (facade, wall_alpha)
-            }
-        };
-        let rgba = [rgb[0], rgb[1], rgb[2], alpha];
-        let tangent = if is_wall {
-            let t = Vec3::Y.cross(normal).normalize_or_zero();
-            if t == Vec3::ZERO { Vec3::X } else { t }
-        } else {
-            Vec3::X
-        };
+        let (rgba, tangent) = lod2_surface_style(rec, facade, wall_alpha, kind, normal, is_wall);
         push_lod2_tri(
             &mut vert_cache,
             mesh,
@@ -123,6 +116,56 @@ fn append_explicit_lod2(
             kind,
         );
     }
+    if flat_count > 0 && flat_top_y > base_y_local + 20.0 {
+        let cx = flat_sum_xz[0] / (flat_count as f32);
+        let cz = flat_sum_xz[1] / (flat_count as f32);
+        append_rooftop_superstructures(rec, origin, flat_top_y, Some([cx, cz]), feature_id, mesh);
+    }
+}
+
+fn track_flat_roof(flat_top_y: &mut f32, sum_xz: &mut [f32; 2], count: &mut u32, pts: [Vec3; 3]) {
+    let tri_y = (pts[0].y + pts[1].y + pts[2].y) / 3.0;
+    let cx = (pts[0].x + pts[1].x + pts[2].x) / 3.0;
+    let cz = (pts[0].z + pts[1].z + pts[2].z) / 3.0;
+    if tri_y > *flat_top_y + 0.5 {
+        *flat_top_y = tri_y;
+        *sum_xz = [cx, cz];
+        *count = 1;
+    } else if (tri_y - *flat_top_y).abs() <= 0.5 {
+        sum_xz[0] += cx;
+        sum_xz[1] += cz;
+        *count = count.wrapping_add(1);
+    }
+}
+
+fn lod2_surface_style(
+    rec: &BuildingRecord,
+    facade: [u8; 3],
+    wall_alpha: u8,
+    kind: MeshSurfaceKind,
+    normal: Vec3,
+    is_wall: bool,
+) -> ([u8; 4], Vec3) {
+    let is_spire = kind == MeshSurfaceKind::Roof
+        && rec.height_m >= 90.0
+        && rec.facade_style_id == FACADE_STYLE_LANDMARK_STONE
+        && normal.y > 0.25
+        && normal.y < 0.82;
+    let (rgb, alpha) = match kind {
+        MeshSurfaceKind::Roof if is_spire => ([168, 176, 174], SPIRE_ACCENT_ALPHA),
+        MeshSurfaceKind::Roof => (rec.roof_rgb, 0_u8),
+        MeshSurfaceKind::Skirt => ([68, 66, 64], 7_u8),
+        MeshSurfaceKind::Wall | MeshSurfaceKind::Other | MeshSurfaceKind::Ground => {
+            (facade, wall_alpha)
+        }
+    };
+    let tangent = if is_wall {
+        let t = Vec3::Y.cross(normal).normalize_or_zero();
+        if t == Vec3::ZERO { Vec3::X } else { t }
+    } else {
+        Vec3::X
+    };
+    ([rgb[0], rgb[1], rgb[2], alpha], tangent)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -233,12 +276,17 @@ fn append_procedural_building(
     let base_y = ground_y + rec.min_height_m;
     let top_y = ground_y + rec.height_m;
     let eave_y = (top_y - rec.roof_height_m).max(base_y + 0.5);
-    let base_facade = rec
-        .facade_rgb
-        .unwrap_or_else(|| default_facade_rgb(rec.facade_style_id));
-    let facade_rgb = vary_rgb(base_facade, feature_id);
-    let wall_alpha = u8::try_from(rec.facade_style_id.clamp(1, 6)).unwrap_or(1);
-    let wall_rgba = [facade_rgb[0], facade_rgb[1], facade_rgb[2], wall_alpha];
+    let facade_rgb = vary_rgb(
+        rec.facade_rgb
+            .unwrap_or_else(|| default_facade_rgb(rec.facade_style_id)),
+        feature_id,
+    );
+    let wall_rgba = [
+        facade_rgb[0],
+        facade_rgb[1],
+        facade_rgb[2],
+        u8::try_from(rec.facade_style_id.clamp(1, 6)).unwrap_or(1),
+    ];
     let roof_rgba = [
         rec.roof_rgb[0],
         rec.roof_rgb[1],
@@ -246,39 +294,9 @@ fn append_procedural_building(
         procedural_roof_alpha(rec),
     ];
 
-    if rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1 {
-        let skirt_bot = ground_y - rec.skirt_depth_m;
-        append_wall_ring(
-            &ext_en,
-            skirt_bot,
-            ground_y,
-            [68, 66, 64, 7],
-            MeshSurfaceKind::Skirt,
-            feature_id,
-            mesh,
-        );
-    }
-    append_wall_ring(
-        &ext_en,
-        base_y,
-        eave_y,
-        wall_rgba,
-        MeshSurfaceKind::Wall,
-        feature_id,
-        mesh,
+    append_skirt_and_walls(
+        rec, &ext_en, &holes_en, ground_y, base_y, eave_y, wall_rgba, feature_id, mesh,
     );
-    for hole in &holes_en {
-        append_wall_ring(
-            hole,
-            base_y,
-            eave_y,
-            wall_rgba,
-            MeshSurfaceKind::Wall,
-            feature_id,
-            mesh,
-        );
-    }
-
     append_roof_geometry(
         &ext_en,
         &holes_en,
@@ -290,6 +308,52 @@ fn append_procedural_building(
         feature_id,
         mesh,
     );
+    append_rooftop_superstructures(rec, origin, top_y, None, feature_id, mesh);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_skirt_and_walls(
+    rec: &BuildingRecord,
+    ext_en: &[[f32; 2]],
+    holes_en: &[Vec<[f32; 2]>],
+    ground_y: f32,
+    base_y: f32,
+    eave_y: f32,
+    wall_rgba: [u8; 4],
+    feature_id: u32,
+    mesh: &mut BuildingMesh,
+) {
+    if rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1 {
+        append_wall_ring(
+            ext_en,
+            ground_y - rec.skirt_depth_m,
+            ground_y,
+            [68, 66, 64, 7],
+            MeshSurfaceKind::Skirt,
+            feature_id,
+            mesh,
+        );
+    }
+    append_wall_ring(
+        ext_en,
+        base_y,
+        eave_y,
+        wall_rgba,
+        MeshSurfaceKind::Wall,
+        feature_id,
+        mesh,
+    );
+    for hole in holes_en {
+        append_wall_ring(
+            hole,
+            base_y,
+            eave_y,
+            wall_rgba,
+            MeshSurfaceKind::Wall,
+            feature_id,
+            mesh,
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

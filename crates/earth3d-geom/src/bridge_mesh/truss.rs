@@ -18,14 +18,15 @@ pub(super) fn append_open_deck_truss(
     let h = br.deck_thickness_m.max(3.5);
     let chord_w = 0.55;
     let web_w = 0.36;
+    let top_off = if br.deck_levels >= 2 { 1.9 } else { 1.4 };
 
     for (idx, pair) in samples.windows(2).enumerate() {
         let [a, b] = pair else { continue };
         for sgn in [-1.0_f32, 1.0_f32] {
             let a_bot = a.pos + a.right * (sgn * off) - Vec3::Y * h;
             let b_bot = b.pos + b.right * (sgn * off) - Vec3::Y * h;
-            let a_top = a.pos + a.right * (sgn * off) + Vec3::Y * 1.4;
-            let b_top = b.pos + b.right * (sgn * off) + Vec3::Y * 1.4;
+            let a_top = a.pos + a.right * (sgn * off) + Vec3::Y * top_off;
+            let b_top = b.pos + b.right * (sgn * off) + Vec3::Y * top_off;
 
             push_prism(mesh, a_bot, b_bot, chord_w, chord_w, trim_rgba, fid);
             push_prism(mesh, a_top, b_top, chord_w, chord_w, trim_rgba, fid);
@@ -35,6 +36,11 @@ pub(super) fn append_open_deck_truss(
             } else {
                 push_prism(mesh, a_top, b_bot, web_w, web_w, trim_rgba, fid);
             }
+        }
+        if br.deck_levels >= 2 && idx % 3 == 0 {
+            let l_ov = a.pos - a.right * off + Vec3::Y * (top_off + 1.2);
+            let r_ov = a.pos + a.right * off + Vec3::Y * (top_off + 1.2);
+            push_prism(mesh, l_ov, r_ov, 0.45, 0.45, trim_rgba, fid);
         }
     }
 }

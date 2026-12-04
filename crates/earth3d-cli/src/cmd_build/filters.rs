@@ -3,12 +3,13 @@
 use std::path::Path;
 
 use earth3d_core::{
-    BridgeSpec, BuildingRecord, GeoBbox, SourceProvenance, WaterPolygon, find_clip_corridor,
+    BridgeSpec, BuildingRecord, GeoBbox, SourceProvenance, TunnelPortalSpec, WaterPolygon,
+    find_clip_corridor,
 };
 use earth3d_geom::{EnrichOptions, enrich_buildings, suppress_buildings_overlapping_bridges};
 use earth3d_ingest::{
     AerialRoofSampler, DEFAULT_OVERTURE_STAC_URL, HttpCache, TerrariumDemSampler, TreeTuple,
-    fetch_bridges_in_bbox, fetch_overture_trees, fetch_overture_water,
+    fetch_bridges_in_bbox, fetch_overture_trees, fetch_overture_water, fetch_tunnels_in_bbox,
 };
 
 use crate::error::CliError;
@@ -124,6 +125,30 @@ pub(super) fn maybe_fetch_bridges(
     );
     sources.push(prov);
     Ok(bridges)
+}
+
+pub(super) fn maybe_fetch_tunnels(
+    sources_csv: &str,
+    cache_dir: &Path,
+    bbox: GeoBbox,
+    sources: &mut Vec<SourceProvenance>,
+) -> Result<Vec<TunnelPortalSpec>, CliError> {
+    let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
+    if !requested.contains(&"tunnels") {
+        return Ok(Vec::new());
+    }
+    let cache = HttpCache::new(cache_dir)?;
+    let dem = requested
+        .contains(&"dem")
+        .then(|| TerrariumDemSampler::new(cache, 12));
+    let (tunnels, prov) = fetch_tunnels_in_bbox(bbox, dem.as_ref());
+    println!(
+        "ingested {} 3D tunnel portals from {}",
+        tunnels.len(),
+        prov.source
+    );
+    sources.push(prov);
+    Ok(tunnels)
 }
 
 pub(super) fn maybe_fetch_water(

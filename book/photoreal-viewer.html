@@ -71,6 +71,26 @@
       font-size: 11px;
       color: #93acc7;
       font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .stream-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      background: rgba(0, 255, 255, 0.14);
+      color: #00ffff;
+      border: 1px solid rgba(0, 255, 255, 0.35);
+    }
+    .stream-pill.offline {
+      background: rgba(72, 206, 136, 0.16);
+      color: #48ce88;
+      border-color: rgba(72, 206, 136, 0.45);
     }
     body.embed #hud {
       max-width: 410px;
@@ -93,15 +113,16 @@
   <div id="app"></div>
   <div id="hud">
     <h1>earth3d · Whole Manhattan Photorealistic 3D</h1>
-    <p>NYC 2024 Orthos + USGS Aerial · AWS Terrarium DEM · Overture Vector Water &amp; Canopy · Multi-Typology 3D Bridges · LoD2+PBR Architecture</p>
+    <p>NYC 2024 Orthos + USGS Aerial · AWS Terrarium DEM · Overture Water &amp; Canopy · 3D Bridges &amp; Tunnels · EPS-1 LoD2+IBL</p>
     <div class="presets">
       <button data-view="manhattan" class="active">Lower Manhattan</button>
       <button data-view="bridges">Bridges</button>
+      <button data-view="tunnels">Tunnels &amp; Battery</button>
       <button data-view="midtown">Midtown</button>
       <button data-view="centralpark">Central Park</button>
       <button data-view="gwb">George Washington Bridge</button>
     </div>
-    <div id="stats">Initializing WebGL scene…</div>
+    <div id="stats"><span id="mode-pill" class="stream-pill">S3 STREAMING</span><span id="stats-text">Initializing WebGL scene…</span></div>
   </div>
 
   <script type="module">
@@ -114,8 +135,44 @@
       document.body.classList.add("embed");
     }
 
-    const TILESET_URL = params.get("tileset") || "./data/nyc-manhattan/3dtiles/tileset.json";
-    const statsEl = document.getElementById("stats");
+    const CATALOG_URL = params.get("catalog") || "./data/catalog.json";
+    const REGION_PARAM = params.get("region") || "";
+    let activeTilesetUrl = params.get("tileset") || (
+      REGION_PARAM ? `./data/${REGION_PARAM}/3dtiles/tileset.json` : "./data/nyc-manhattan/3dtiles/tileset.json"
+    );
+    const statsEl = document.getElementById("stats-text");
+    const modePillEl = document.getElementById("mode-pill");
+    const OFFLINE_CACHE_NAME = "earth3d-offline-v2";
+    const MAX_LOADED_TILES = 220;
+    let offlineCacheHits = 0;
+
+    function setStatsText(txt) {
+      statsEl.textContent = txt;
+      if (offlineCacheHits > 0) {
+        modePillEl.textContent = "OFFLINE VERIFIED";
+        modePillEl.classList.add("offline");
+      } else {
+        modePillEl.textContent = "S3 STREAMING";
+        modePillEl.classList.remove("offline");
+      }
+    }
+
+    async function cacheFirstFetch(url) {
+      const absUrl = new URL(url, window.location.href).href;
+      if ("caches" in window) {
+        try {
+          const cache = await caches.open(OFFLINE_CACHE_NAME);
+          const hit = await cache.match(absUrl) || await cache.match(url);
+          if (hit) {
+            offlineCacheHits++;
+            return hit;
+          }
+        } catch (_) {
+          // Cache Storage unavailable
+        }
+      }
+      return fetch(absUrl);
+    }
 
     // Whole Manhattan + immediate river waterfront terrain domain
     const TERRAIN_BOUNDS = {
@@ -258,6 +315,34 @@
     });
     scene.add(new THREE.Mesh(skyGeo, skyMat));
 
+    // Procedural Sky IBL via PMREMGenerator for crisp glass curtain-wall & water specular reflections
+    {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const envGeo = new THREE.SphereGeometry(60, 24, 16);
+      const envMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+        fragmentShader: `varying vec3 vD;
+          void main() {
+            float y = vD.y;
+            vec3 ground = vec3(0.16, 0.18, 0.21);
+            vec3 horizon = vec3(0.84, 0.90, 0.96);
+            vec3 zenith = vec3(0.24, 0.46, 0.78);
+            vec3 c = y >= 0.0 ? mix(horizon, zenith, pow(y, 0.52)) : mix(horizon * 0.55, ground, clamp(-y * 2.5, 0.0, 1.0));
+            float sunDot = max(dot(normalize(vD), normalize(vec3(-0.62, 0.68, 0.39))), 0.0);
+            c += vec3(1.0, 0.92, 0.78) * pow(sunDot, 28.0) * 1.4;
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      });
+      envScene.add(new THREE.Mesh(envGeo, envMat));
+      scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+      scene.environmentIntensity = 0.72;
+      envGeo.dispose();
+      envMat.dispose();
+      pmrem.dispose();
+    }
+
     // Sun + Hemisphere Lighting with target tracking
     const SUN_DIR = new THREE.Vector3(-0.62, 0.68, 0.39).normalize();
     const hemiLight = new THREE.HemisphereLight(0xc2d8ee, 0x46413b, 0.82);
@@ -308,6 +393,62 @@
     const roofAtlasTex = new THREE.CanvasTexture(roofAtlasCanvas);
     roofAtlasTex.colorSpace = THREE.SRGBColorSpace;
     roofAtlasTex.anisotropy = 4;
+
+    // Procedural 4-quadrant architectural facade atlas (glass curtain, brick, limestone piers, concrete)
+    const facadeAtlasCanvas = document.createElement("canvas");
+    facadeAtlasCanvas.width = 512;
+    facadeAtlasCanvas.height = 512;
+    {
+      const fctx = facadeAtlasCanvas.getContext("2d");
+      // Quadrant (0,0): Curtain-wall glass mullions + spandrels
+      fctx.fillStyle = "#335470";
+      fctx.fillRect(0, 0, 256, 256);
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const lit = ((r * 13 + c * 7) % 11) > 8;
+          fctx.fillStyle = lit ? "#8cb0cb" : ((r + c) % 2 === 0 ? "#2f4e68" : "#3a5c79");
+          fctx.fillRect(c * 32 + 3, r * 32 + 5, 26, 22);
+        }
+        fctx.fillStyle = "#223446";
+        fctx.fillRect(0, r * 32, 256, 4);
+      }
+      // Quadrant (256,0): Warm NYC brick masonry + recessed dark sash windows
+      fctx.fillStyle = "#8a523c";
+      fctx.fillRect(256, 0, 256, 256);
+      for (let y = 0; y < 256; y += 8) {
+        fctx.fillStyle = "rgba(220,200,185,0.16)";
+        fctx.fillRect(256, y, 256, 1);
+      }
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          fctx.fillStyle = "#cbbba8";
+          fctx.fillRect(256 + c * 32 + 5, r * 32 + 5, 22, 3);
+          fctx.fillStyle = ((r * 5 + c * 9) % 7 === 0) ? "#787058" : "#242c34";
+          fctx.fillRect(256 + c * 32 + 6, r * 32 + 8, 20, 18);
+        }
+      }
+      // Quadrant (0,256): Limestone piers + bronze mullion bays
+      fctx.fillStyle = "#b9b0a1";
+      fctx.fillRect(0, 256, 256, 256);
+      for (let r = 0; r < 8; r++) {
+        fctx.fillStyle = "#9d9384";
+        fctx.fillRect(0, 256 + r * 32, 256, 3);
+        for (let c = 0; c < 8; c++) {
+          fctx.fillStyle = "#2c3640";
+          fctx.fillRect(c * 32 + 7, 256 + r * 32 + 6, 18, 20);
+        }
+      }
+      // Quadrant (256,256): Architectural precast concrete + mechanical louvers
+      fctx.fillStyle = "#7a7e84";
+      fctx.fillRect(256, 256, 256, 256);
+      for (let y = 256; y < 512; y += 16) {
+        fctx.fillStyle = "rgba(30,34,40,0.28)";
+        fctx.fillRect(256, y, 256, 2);
+      }
+    }
+    const facadeAtlasTex = new THREE.CanvasTexture(facadeAtlasCanvas);
+    facadeAtlasTex.colorSpace = THREE.SRGBColorSpace;
+    facadeAtlasTex.anisotropy = 4;
 
     const uSharedTime = { value: 0.0 };
     const uRoofAerialBounds = {
@@ -434,6 +575,7 @@
     });
     cityMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uRoofAerialTex = { value: roofAtlasTex };
+      shader.uniforms.uFacadeAtlasTex = { value: facadeAtlasTex };
       shader.uniforms.uAerialBounds = uRoofAerialBounds;
       shader.uniforms.uMetersPerDeg = uMetersPerDeg;
       shader.uniforms.uOriginGeo = { value: new THREE.Vector2(originLon, originLat) };
@@ -467,6 +609,7 @@
           "#include <common>",
           `#include <common>
            uniform sampler2D uRoofAerialTex;
+           uniform sampler2D uFacadeAtlasTex;
            uniform vec4 uAerialBounds;
            uniform vec2 uMetersPerDeg;
            uniform vec2 uOriginGeo;
@@ -519,9 +662,11 @@
              bool isGlassTower = (styleId < 1.5);
              bool isRetailBand = (vWorldPos.y < 5.2);
              if (isGlassTower) {
+               vec2 qUv = vec2(fract(wallU / (bayW * 8.0)) * 0.48 + 0.01, fract(max(vWorldPos.y, 0.0) / (floorH * 8.0)) * 0.48 + 0.51);
+               vec3 atlasCol = texture2D(uFacadeAtlasTex, qUv).rgb;
                float mullion = step(fx, 0.09) + step(fy, 0.22);
-               vec3 glassPane = mix(diffuseColor.rgb * 0.72, vec3(0.28, 0.44, 0.58), 0.42);
-               glassPane = mix(glassPane, vec3(0.76, 0.72, 0.58), step(0.83, cellRand) * 0.32);
+               vec3 glassPane = mix(diffuseColor.rgb * 0.72, atlasCol, 0.45);
+               glassPane = mix(glassPane, vec3(0.76, 0.72, 0.58), step(0.83, cellRand) * 0.28);
                vec3 detailedCol = mix(glassPane, diffuseColor.rgb * 0.55 + vec3(0.10), clamp(mullion, 0.0, 1.0));
                vec3 farCol = mix(diffuseColor.rgb * 0.80, vec3(0.26, 0.41, 0.54), 0.38);
                diffuseColor.rgb = mix(farCol, detailedCol, aaFade);
@@ -531,12 +676,15 @@
                diffuseColor.rgb = mix(diffuseColor.rgb * 0.82, vec3(0.14, 0.18, 0.22), storeGlass * 0.85 * aaFade);
                facadeRelief = ((storeGlass > 0.5) ? -0.15 : 0.12) * aaFade;
              } else {
+               vec2 qOff = (styleId < 2.5) ? vec2(0.51, 0.51) : ((styleId > 5.5) ? vec2(0.01, 0.01) : vec2(0.51, 0.01));
+               vec2 qUv = vec2(fract(wallU / (bayW * 8.0)) * 0.48, fract(max(vWorldPos.y, 0.0) / (floorH * 8.0)) * 0.48) + qOff;
+               vec3 atlasCol = texture2D(uFacadeAtlasTex, qUv).rgb;
                float winMask = step(0.22, fx) * step(fx, 0.78) * step(0.27, fy) * step(fy, 0.82);
                vec3 winCol = mix(vec3(0.14, 0.19, 0.24), vec3(0.62, 0.58, 0.48), step(0.86, cellRand) * 0.42);
                float stoneBand = step(fy, 0.12);
-               vec3 wallCol = mix(diffuseColor.rgb, diffuseColor.rgb * 0.88, stoneBand * 0.4);
+               vec3 wallCol = mix(mix(diffuseColor.rgb, atlasCol, 0.35), diffuseColor.rgb * 0.88, stoneBand * 0.4);
                vec3 detailedW = mix(wallCol, winCol, winMask * 0.90);
-               diffuseColor.rgb = mix(mix(diffuseColor.rgb * 0.90, vec3(0.32, 0.34, 0.37), 0.22), detailedW, aaFade);
+               diffuseColor.rgb = mix(mix(diffuseColor.rgb * 0.90, atlasCol, 0.24), detailedW, aaFade);
                facadeRelief = mix(0.14, -0.22, winMask) * aaFade;
              }
              // Base street-canyon ambient occlusion
@@ -558,11 +706,15 @@
              float isStone = step(0.42, diffuseColor.r);
              diffuseColor.rgb *= mix(1.0, 0.82, clamp(course, 0.0, 1.0) * isStone * 0.55);
              facadeRelief = course * isStone * 0.18;
-           } else if (styleId > 10.5) {
+           } else if (styleId > 10.5 && styleId < 11.5) {
              // Art Deco / Landmark sloped crowns & spires (styleId == 11)
              float rib = abs(sin(wallU * 1.4)) * 0.08;
              diffuseColor.rgb = diffuseColor.rgb * (1.06 + rib);
              facadeRelief = (sin(wallU * 1.4) > 0.0) ? 0.14 : -0.10;
+           } else if (styleId > 11.5) {
+             // Tunnel bore dark interior (TUNNEL_BORE_ALPHA == 12)
+             diffuseColor.rgb = vec3(0.035, 0.04, 0.055);
+             facadeRelief = 0.0;
            }`
         )
         .replace(
@@ -573,8 +725,10 @@
              roughnessFactor = mix(0.45, 0.14, glassOnly);
            } else if (styleId > 7.5 && styleId < 9.5) {
              roughnessFactor = 0.56;
-           } else if (styleId > 10.5) {
+           } else if (styleId > 10.5 && styleId < 11.5) {
              roughnessFactor = 0.24;
+           } else if (styleId > 11.5) {
+             roughnessFactor = 0.94;
            } else {
              roughnessFactor = 0.80;
            }`
@@ -587,8 +741,10 @@
              metalnessFactor = mix(0.22, 0.45, glassOnlyM);
            } else if (styleId > 8.5 && styleId < 9.5) {
              metalnessFactor = 0.32;
-           } else if (styleId > 10.5) {
+           } else if (styleId > 10.5 && styleId < 11.5) {
              metalnessFactor = 0.72;
+           } else if (styleId > 11.5) {
+             metalnessFactor = 0.02;
            } else {
              metalnessFactor = 0.04;
            }`
@@ -751,7 +907,7 @@
           const rawH = chunk.demArr ? chunk.demArr[i] : 1.0;
           const inRiver = isInWaterMask(chunk.sceneX0[i], chunk.sceneZ0[i]);
           let elev;
-          if (inRiver && rawH <= 28.0) {
+          if (inRiver && rawH <= 90.0) {
             elev = -1.35;
           } else if (chunk.demArr) {
             elev = Math.max(rawH - 0.05, inRiver ? rawH - 0.05 : 0.32);
@@ -1060,7 +1216,7 @@
     async function loadVectorTrees(tilesetAbsUrl) {
       const treesUrl = new URL("../trees.json", tilesetAbsUrl).href;
       try {
-        const res = await fetch(treesUrl);
+        const res = await cacheFirstFetch(treesUrl);
         if (!res.ok) return;
         const rows = await res.json();
         if (!Array.isArray(rows) || rows.length === 0) return;
@@ -1102,17 +1258,188 @@
       }
     }
 
-    // Progressive 3D Tiles 1.1 Streamer
+    // Progressive S3/SSE 3D Tiles 1.1 Streamer with Frustum Priority & LRU Eviction
     const gltfLoader = new GLTFLoader();
     let totalTileLeaves = 0;
     let loadedTileLeaves = 0;
     let loadedWaterTiles = 0;
     let loadedBridgeTiles = 0;
+    let loadedTunnelTiles = 0;
+    let allLeaves = [];
+    let tilesetAbsUrlGlobal = "";
+    let streamTick = 0;
+    let activeWorkers = 0;
+    let streamScheduled = false;
+    const pinnedGroups = new Map();
+    const loadedBuildingTiles = new Map();
+    const loadingTileUris = new Set();
 
     function updateStatusLine(phase = "Ready") {
-      statsEl.textContent =
-        `${phase} · 3D Tiles: ${loadedTileLeaves}/${totalTileLeaves} ` +
-        `(water ${loadedWaterTiles}, bridges ${loadedBridgeTiles}) · Trees: ${loadedTreeCount.toLocaleString()}`;
+      const activeCount = pinnedGroups.size + loadedBuildingTiles.size;
+      setStatsText(
+        `${phase} · Active Tiles: ${activeCount}/${totalTileLeaves} (cache ${loadedTileLeaves}, ` +
+        `water ${loadedWaterTiles}, bridges ${loadedBridgeTiles}, tunnels ${loadedTunnelTiles}) · Trees: ${loadedTreeCount.toLocaleString()}`
+      );
+    }
+
+    function disposeObjectGroup(group) {
+      scene.remove(group);
+      group.traverse((obj) => {
+        if (obj.isMesh && obj.geometry) {
+          obj.geometry.dispose();
+        }
+      });
+    }
+
+    function scoreLeafSse(leaf, frustum) {
+      const isPinned = leaf.uri.includes("water_") || leaf.uri.includes("bridges") || leaf.uri.includes("tunnels");
+      if (isPinned) return -1e18;
+      const distSq = leaf.sortPos.distanceToSquared(controls.target);
+      const inFrustum = frustum.containsPoint(leaf.sortPos) || distSq < 1800 * 1800;
+      return (inFrustum ? 0.0 : 5e8) + distSq;
+    }
+
+    async function loadSingleLeaf(leaf) {
+      const isWater = leaf.uri.includes("water_");
+      const isBridge = leaf.uri.includes("bridges");
+      const isTunnel = leaf.uri.includes("tunnels");
+      const isPinned = isWater || isBridge || isTunnel;
+      try {
+        const res = await cacheFirstFetch(leaf.absUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const gltf = await gltfLoader.parseAsync(buf, leaf.absUrl);
+        const rootGroup = gltf.scene;
+        const tileSceneMatrix = sceneEcefToYup
+          .clone()
+          .multiply(leaf.tileTransform)
+          .multiply(GLTF_YUP_TO_ENU_ZUP);
+        rootGroup.matrixAutoUpdate = false;
+        rootGroup.matrix.copy(tileSceneMatrix);
+        rootGroup.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.material = isWater ? waterMaterial : cityMaterial;
+            obj.castShadow = !isWater;
+            obj.receiveShadow = true;
+          }
+        });
+        scene.add(rootGroup);
+        if (isPinned) {
+          pinnedGroups.set(leaf.uri, rootGroup);
+        } else {
+          loadedBuildingTiles.set(leaf.uri, { group: rootGroup, lastUsedTick: ++streamTick });
+        }
+        if (isWater) {
+          loadedWaterTiles++;
+          rasterizeWaterMeshGroup(rootGroup);
+          applyDemAndWaterMask();
+        }
+        if (isBridge) loadedBridgeTiles++;
+        if (isTunnel) loadedTunnelTiles++;
+        loadedTileLeaves++;
+      } catch (err) {
+        console.warn("Tile load error:", leaf.uri, err);
+      }
+    }
+
+    function evictExcessBuildingTiles(keepSet) {
+      if (loadedBuildingTiles.size <= MAX_LOADED_TILES) return;
+      const evictCandidates = Array.from(loadedBuildingTiles.entries())
+        .filter(([uri]) => !keepSet.has(uri))
+        .sort((a, b) => a[1].lastUsedTick - b[1].lastUsedTick);
+      while (loadedBuildingTiles.size > MAX_LOADED_TILES && evictCandidates.length > 0) {
+        const [uri, entry] = evictCandidates.shift();
+        loadedBuildingTiles.delete(uri);
+        disposeObjectGroup(entry.group);
+      }
+    }
+
+    async function pumpSseStream() {
+      if (allLeaves.length === 0) return;
+      streamTick++;
+      camera.updateMatrixWorld();
+      const projScreen = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const frustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
+
+      const scored = allLeaves.map((leaf) => ({ leaf, score: scoreLeafSse(leaf, frustum) }));
+      scored.sort((a, b) => a.score - b.score);
+
+      const wanted = [];
+      const keepSet = new Set();
+      let bCount = 0;
+      for (const item of scored) {
+        const isPinned = item.score < -1e12;
+        if (isPinned) {
+          wanted.push(item.leaf);
+          continue;
+        }
+        if (bCount < MAX_LOADED_TILES) {
+          bCount++;
+          keepSet.add(item.leaf.uri);
+          const cached = loadedBuildingTiles.get(item.leaf.uri);
+          if (cached) {
+            cached.lastUsedTick = streamTick;
+          } else if (!loadingTileUris.has(item.leaf.uri)) {
+            wanted.push(item.leaf);
+          }
+        }
+      }
+      evictExcessBuildingTiles(keepSet);
+
+      const queue = wanted.filter((leaf) => {
+        const isPinned = leaf.uri.includes("water_") || leaf.uri.includes("bridges") || leaf.uri.includes("tunnels");
+        if (isPinned && pinnedGroups.has(leaf.uri)) return false;
+        return !loadingTileUris.has(leaf.uri);
+      });
+      if (queue.length === 0) {
+        updateStatusLine("Ready");
+        return;
+      }
+
+      let cursor = 0;
+      async function worker() {
+        activeWorkers++;
+        try {
+          while (cursor < queue.length) {
+            const leaf = queue[cursor++];
+            if (loadingTileUris.has(leaf.uri)) continue;
+            loadingTileUris.add(leaf.uri);
+            await loadSingleLeaf(leaf);
+            loadingTileUris.delete(leaf.uri);
+            updateStatusLine(cursor < queue.length ? "Streaming 3D Tiles" : "Ready");
+          }
+        } finally {
+          activeWorkers--;
+        }
+      }
+      const workers = Array.from({ length: Math.min(8, queue.length) }, worker);
+      await Promise.all(workers);
+      updateStatusLine("Ready");
+    }
+
+    function scheduleStreamUpdate() {
+      if (streamScheduled || allLeaves.length === 0) return;
+      streamScheduled = true;
+      setTimeout(() => {
+        streamScheduled = false;
+        void pumpSseStream();
+      }, 90);
+    }
+
+    async function resolveCatalogTilesetUrl() {
+      if (params.get("tileset") || !REGION_PARAM) return activeTilesetUrl;
+      try {
+        const res = await cacheFirstFetch(CATALOG_URL);
+        if (!res.ok) return activeTilesetUrl;
+        const catalog = await res.json();
+        const entry = Array.isArray(catalog.entries) ? catalog.entries.find((e) => e.id === REGION_PARAM) : null;
+        if (entry?.urls?.tileset_3d) {
+          return entry.urls.tileset_3d;
+        }
+      } catch (_) {
+        // Fall back to default region path
+      }
+      return activeTilesetUrl;
     }
 
     function collectTileLeaves(node, baseUrl, parentTransform, out) {
@@ -1145,81 +1472,38 @@
     }
 
     async function load3dTileset() {
-      const tilesetAbsUrl = new URL(TILESET_URL, window.location.href).href;
+      activeTilesetUrl = await resolveCatalogTilesetUrl();
+      const tilesetAbsUrl = new URL(activeTilesetUrl, window.location.href).href;
+      tilesetAbsUrlGlobal = tilesetAbsUrl;
       updateStatusLine("Fetching tileset.json");
-      const res = await fetch(tilesetAbsUrl);
+      const res = await cacheFirstFetch(tilesetAbsUrl);
       if (!res.ok) {
-        statsEl.textContent = `Failed to load tileset (${res.status})`;
+        setStatsText(`Failed to load tileset (${res.status})`);
         return;
       }
       const tileset = await res.json();
 
-      const leaves = [];
-      collectTileLeaves(tileset.root, tilesetAbsUrl, null, leaves);
-      totalTileLeaves = leaves.length;
-
-      // Load water & bridges first, then building tiles nearest to active camera target
-      leaves.sort((a, b) => {
-        const aPrio = a.uri.includes("water_") || a.uri.includes("bridges") ? -1e18 : 0;
-        const bPrio = b.uri.includes("water_") || b.uri.includes("bridges") ? -1e18 : 0;
-        const da = aPrio + a.sortPos.distanceToSquared(controls.target);
-        const db = bPrio + b.sortPos.distanceToSquared(controls.target);
-        return da - db;
-      });
+      allLeaves = [];
+      collectTileLeaves(tileset.root, tilesetAbsUrl, null, allLeaves);
+      totalTileLeaves = allLeaves.length;
 
       void loadVectorTrees(tilesetAbsUrl);
-
-      let cursor = 0;
-      async function worker() {
-        while (cursor < leaves.length) {
-          const leaf = leaves[cursor++];
-          const isWater = leaf.uri.includes("water_");
-          const isBridge = leaf.uri.includes("bridges");
-          try {
-            const gltf = await gltfLoader.loadAsync(leaf.absUrl);
-            const rootGroup = gltf.scene;
-            const tileSceneMatrix = sceneEcefToYup
-              .clone()
-              .multiply(leaf.tileTransform)
-              .multiply(GLTF_YUP_TO_ENU_ZUP);
-            rootGroup.matrixAutoUpdate = false;
-            rootGroup.matrix.copy(tileSceneMatrix);
-            rootGroup.traverse((obj) => {
-              if (obj.isMesh) {
-                obj.material = isWater ? waterMaterial : cityMaterial;
-                obj.castShadow = !isWater;
-                obj.receiveShadow = true;
-              }
-            });
-            scene.add(rootGroup);
-            if (isWater) {
-              loadedWaterTiles++;
-              rasterizeWaterMeshGroup(rootGroup);
-              applyDemAndWaterMask();
-            }
-            if (isBridge) loadedBridgeTiles++;
-          } catch (err) {
-            console.warn("Tile load error:", leaf.uri, err);
-          } finally {
-            loadedTileLeaves++;
-            updateStatusLine(loadedTileLeaves < totalTileLeaves ? "Streaming 3D Tiles" : "Ready");
-          }
-        }
-      }
-
-      await Promise.all(Array.from({ length: Math.min(8, leaves.length) }, worker));
-      updateStatusLine("Ready");
+      await pumpSseStream();
     }
 
-    // 5 Whole Manhattan Camera Presets
+    // 6 Whole Manhattan Camera Presets
     const VIEW_PRESETS = {
       manhattan: {
         target: [-74.0095, 40.7085, 45],
         camera: [-74.0225, 40.6925, 780],
       },
       bridges: {
-        target: [-73.9895, 40.7092, 32],
-        camera: [-74.0055, 40.6982, 540],
+        target: [-73.9935, 40.7068, 35],
+        camera: [-74.0038, 40.6978, 390],
+      },
+      tunnels: {
+        target: [-74.0151, 40.7052, 8],
+        camera: [-74.0205, 40.7025, 165],
       },
       midtown: {
         target: [-73.9857, 40.7484, 85],
@@ -1248,10 +1532,13 @@
       camera.position.copy(cam);
       controls.update();
       syncSunShadowFrustum();
+      scheduleStreamUpdate();
       document.querySelectorAll(".presets button").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.view === key);
       });
     }
+
+    controls.addEventListener("end", scheduleStreamUpdate);
 
     document.querySelectorAll(".presets button").forEach((btn) => {
       btn.addEventListener("click", () => applyPreset(btn.dataset.view));

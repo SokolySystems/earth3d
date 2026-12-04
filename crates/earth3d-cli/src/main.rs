@@ -1,6 +1,7 @@
 //! `earth3d` CLI binary entry point.
 
 mod cmd_build;
+mod cmd_catalog;
 mod cmd_ingest;
 mod cmd_inspect;
 mod cmd_publish;
@@ -41,6 +42,8 @@ fn build_cli() -> Command {
         .subcommand(cmd_inspect_def())
         .subcommand(cmd_publish_def())
         .subcommand(cmd_serve_def())
+        .subcommand(cmd_export_catalog_def())
+        .subcommand(cmd_download_pack_def())
 }
 
 fn cmd_ingest_def() -> Command {
@@ -159,6 +162,27 @@ fn cmd_serve_def() -> Command {
         .arg(Arg::new("port").long("port").default_value("8765"))
 }
 
+fn cmd_export_catalog_def() -> Command {
+    Command::new("export-catalog")
+        .about("Generate S3/R2 catalog.json, coverage_regions.geojson, and coverage_globe.json")
+        .arg(Arg::new("dist").long("dist").required(true))
+        .arg(Arg::new("out-dir").long("out-dir").required(true))
+        .arg(Arg::new("base-url").long("base-url").default_value("."))
+        .arg(
+            Arg::new("pack-prefix")
+                .long("pack-prefix")
+                .default_value("data"),
+        )
+}
+
+fn cmd_download_pack_def() -> Command {
+    Command::new("download-pack")
+        .about("Download and SHA-256 verify a regional pack from an S3/R2/Pages catalog.json")
+        .arg(Arg::new("catalog").long("catalog").required(true))
+        .arg(Arg::new("region").long("region").required(true))
+        .arg(Arg::new("out-dir").long("out-dir").required(true))
+}
+
 fn main() -> ExitCode {
     let matches = build_cli().get_matches();
     if let Err(err) = dispatch(&matches) {
@@ -217,6 +241,17 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             m.get_flag("verify"),
         ),
         Some(("serve", m)) => cmd_serve::run_serve(&req_path(m, "dist")?, parse_u16(m, "port")?),
+        Some(("export-catalog", m)) => cmd_catalog::run_export_catalog(
+            &req_path(m, "dist")?,
+            &req_path(m, "out-dir")?,
+            opt_str(m, "base-url").unwrap_or("."),
+            opt_str(m, "pack-prefix").unwrap_or("data"),
+        ),
+        Some(("download-pack", m)) => cmd_catalog::run_download_pack(
+            opt_str(m, "catalog").unwrap_or_default(),
+            opt_str(m, "region").unwrap_or_default(),
+            &req_path(m, "out-dir")?,
+        ),
         _ => Err(CliError::Arg("unknown subcommand".to_string())),
     }
 }
