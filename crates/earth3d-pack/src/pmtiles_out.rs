@@ -176,6 +176,10 @@ fn building_attributes(rec: &BuildingRecord) -> Vec<(String, AttributeValue)> {
         "#{:02x}{:02x}{:02x}",
         rec.roof_rgb[0], rec.roof_rgb[1], rec.roof_rgb[2]
     );
+    let f_rgb = rec
+        .facade_rgb
+        .unwrap_or_else(|| earth3d_core::style::default_facade_rgb(rec.facade_style_id));
+    let facade_hex = format!("#{:02x}{:02x}{:02x}", f_rgb[0], f_rgb[1], f_rgb[2]);
     let s = |k: &str, v: String| (k.to_string(), AttributeValue::String(v));
     let f = |k: &str, v: f32| (k.to_string(), AttributeValue::Double(f64::from(v)));
     let i = |k: &str, v: i64| (k.to_string(), AttributeValue::Int(v));
@@ -189,6 +193,7 @@ fn building_attributes(rec: &BuildingRecord) -> Vec<(String, AttributeValue)> {
         s("roof_shape", rec.roof_shape.as_tag().to_string()),
         f("roof_height", rec.roof_height_m),
         s("roof_rgb", roof_hex),
+        s("facade_rgb", facade_hex),
         i("style_id", i64::from(rec.facade_style_id)),
         f("floor_h", rec.floor_height_m),
         s("class", rec.class.as_tag().to_string()),
@@ -364,7 +369,8 @@ fn write_pmtiles_file(
                 "id": "String", "tier": "Number", "height": "Number",
                 "min_height": "Number", "base_elev": "Number", "skirt_m": "Number",
                 "roof_shape": "String", "roof_height": "Number", "roof_rgb": "String",
-                "style_id": "Number", "floor_h": "Number", "class": "String"
+                "facade_rgb": "String", "style_id": "Number", "floor_h": "Number",
+                "class": "String"
             }
         }]
     });
@@ -389,7 +395,7 @@ fn write_pmtiles_file(
         })?;
     for (tid, payload) in tiles {
         writer
-            .add_tile(TileCoord::from(*tid), payload)
+            .add_raw_tile(TileCoord::from(*tid), payload)
             .map_err(|err| PackError::Pmtiles {
                 path: part_path.clone(),
                 reason: err.to_string(),
@@ -418,6 +424,7 @@ mod tests {
 
     #[test]
     fn builds_and_reads_pmtiles_v3() {
+        let p = |lon, lat| LonLat { lon, lat };
         let rec = BuildingRecord {
             id: "ov_test".to_string(),
             parent_id: None,
@@ -427,22 +434,10 @@ mod tests {
             source: "test".to_string(),
             footprint: FootprintPolygon {
                 exterior: vec![
-                    LonLat {
-                        lon: -73.986,
-                        lat: 40.748,
-                    },
-                    LonLat {
-                        lon: -73.985,
-                        lat: 40.748,
-                    },
-                    LonLat {
-                        lon: -73.985,
-                        lat: 40.749,
-                    },
-                    LonLat {
-                        lon: -73.986,
-                        lat: 40.749,
-                    },
+                    p(-73.986, 40.748),
+                    p(-73.985, 40.748),
+                    p(-73.985, 40.749),
+                    p(-73.986, 40.749),
                 ],
                 interiors: Vec::new(),
             },
@@ -473,8 +468,23 @@ mod tests {
         assert!(stats.tile_count >= 3);
         assert!(stats.size_bytes > 127);
         let bytes = fs::read(&tmp).expect("read pmtiles");
-        assert_eq!(&bytes[..7], b"PMTiles");
-        assert_eq!(bytes[7], 3);
+        assert_eq!(bytes.get(..7), Some(b"PMTiles".as_slice()));
+        assert_eq!(bytes.get(7).copied(), Some(3));
+        let off_bytes: [u8; 8] = bytes
+            .get(56..64)
+            .expect("data_offset")
+            .try_into()
+            .expect("8 bytes");
+        let data_off = usize::try_from(u64::from_le_bytes(off_bytes)).expect("usize");
+        let tile_slice = bytes.get(data_off..).expect("tile data slice");
+        assert_eq!(tile_slice.get(..2), Some([0x1f_u8, 0x8b].as_slice()));
+        let mut gz = flate2::read::GzDecoder::new(tile_slice);
+        let mut mvt = Vec::new();
+        std::io::Read::read_to_end(&mut gz, &mut mvt).expect("gunzip single MVT");
+        assert_ne!(mvt.get(..2), Some([0x1f_u8, 0x8b].as_slice()));
+        assert!(mvt.windows(9).any(|w| w == b"buildings"));
+        assert!(mvt.windows(8).any(|w| w == b"roof_rgb"));
+        assert!(mvt.windows(10).any(|w| w == b"facade_rgb"));
         drop(fs::remove_file(&tmp));
     }
 }

@@ -1,0 +1,39 @@
+# Credits & Attribution
+
+`earth3d` is built completely from open geospatial datasets, open standards, and free/copyleft open-source software. Every derived artifact (`buildings.pmtiles`, `.3tz`, OGC 3D Tiles `.glb`, ML ground-truth datasets, and live interactive maps) preserves upstream attributions.
+
+## 1. Open Geospatial Data Providers
+
+| Source | License | Role in `earth3d` | Attribution |
+|---|---|---|---|
+| **[Overture Maps Foundation](https://overturemaps.org/)** (Buildings Theme) | `ODbL-1.0` | Global `building` footprints, stepped `building_part` CBD massing, heights, floors, roof shapes | `© Overture Maps Foundation, © OpenStreetMap contributors, Microsoft Building Footprints, Google Open Buildings, Esri` |
+| **[OpenStreetMap](https://www.openstreetmap.org/)** | `ODbL-1.0` | Direct `.osm.pbf` `building` / `building:part` tags, landmark height/material overrides, basemap references | `© OpenStreetMap contributors` |
+| **[NYC Office of Technology and Innovation (OTI)](https://opendata.cityofnewyork.us/)** | NYC Open Data Terms of Use | Photogrammetric roof heights (`height_roof`) and NAVD88 ground elevations (`5zhs-2jue` & `DA_WISE_GML.zip`) | `City of New York, Office of Technology and Innovation (NYC Open Data)` |
+| **[USGS The National Map](https://apps.nationalmap.gov/)** | Public Domain (`CC0`) | High-resolution aerial orthophoto imagery (`USGSImageryOnly`) for basemap & `roof_rgb` color sampling | `U.S. Geological Survey (USGS), The National Map` |
+| **[Mapzen / AWS Open Data Elevation Tiles](https://registry.opendata.aws/terrain-tiles/)** | Open Terrain Compilation (SRTM, USGS NED, global open DEMs) | Terrarium DEM tiles (`256×256` RGB) for `ground_elev_m`, slope-aware subsurface skirts, and 3D terrain mesh | `Mapzen / Registry of Open Data on AWS (Terrarium DEM)` |
+
+### Supported Tier 0–2 Open Sources
+
+- **[TU Delft / 3DGI `roofer`](https://github.com/3DBAG/roofer)**: Open-source automated LoD2.2 roof reconstruction from airborne LiDAR point clouds and footprints (`CityJSONSequence`).
+- **[Netherlands 3DBAG](https://3dbag.nl/)** (`CC BY 4.0`): Detailed LoD2.2 roof geometry across the Netherlands (`© 3DBAG / TU Delft / 3DGI`).
+- **[Japan MLIT Project PLATEAU](https://www.mlit.go.jp/plateau/)** (`CC BY 4.0` compatible): Authoritative CityGML / 3D city models across Japan.
+- **[FlightGear Scenery Models](https://scenery.flightgear.org/)** (`GPL-2.0-or-later`): Community 3D landmarks and aviation corridor models (`© FlightGear contributors`).
+
+## 2. 3D Rendering Engines & Open Standards
+
+- **[`maplibre-rs-experimental`](https://github.com/luofang34/maplibre-rs-experimental)**: Pure-Rust WebGPU / WebGL2 WASM vector/raster/terrain rendering engine used in the live showcase and native desktop streaming (`maplibre-demo`).
+- **[MapLibre GL JS](https://maplibre.org/)** (`BSD-3-Clause`): WebGL interactive map engine powering `photoreal-viewer.html` and local `earth3d serve` inspections with custom architectural facade textures.
+- **[Protomaps PMTiles v3](https://github.com/protomaps/PMTiles)** (`BSD-3-Clause`): Cloud-native single-file Hilbert-curve pyramid archive supporting HTTP Range streaming without a tile server.
+- **[Mapbox Vector Tile (MVT) 2.1](https://github.com/mapbox/vector-tile-spec)** (`CC BY 3.0`): Compact protobuf vector geometry and attribute encoding inside `.pmtiles`.
+- **[OGC 3D Tiles 1.1](https://www.ogc.org/standard/3dtiles/)** & **Khronos glTF 2.0** (`KHR_mesh_quantization`): Explicit LoD2.2 3D building meshes (`.glb` / `.3tz`) with pitched roofs, subsurface terrain skirts, and per-vertex feature IDs (`_FEATURE_ID_0`).
+
+## 3. Open-Source Rust Crates & Build Infrastructure
+
+- **Geospatial & Geometry**: [`i_overlay`](https://crates.io/crates/i_overlay), [`earcutr`](https://crates.io/crates/earcutr), [`glam`](https://crates.io/crates/glam), [`libm`](https://crates.io/crates/libm).
+- **Columnar & Binary Formats**: [`apache/arrow-rs`](https://crates.io/crates/parquet) (`parquet` / `arrow`), [`pmtiles`](https://crates.io/crates/pmtiles), [`quick-xml`](https://crates.io/crates/quick-xml), [`osmpbf`](https://crates.io/crates/osmpbf), [`gltf`](https://crates.io/crates/gltf), [`zip`](https://crates.io/crates/zip), [`image`](https://crates.io/crates/image), [`flate2`](https://crates.io/crates/flate2), [`protobuf`](https://crates.io/crates/protobuf).
+- **Runtime, Publishing & Documentation**: [`tokio`](https://crates.io/crates/tokio), [`reqwest`](https://crates.io/crates/reqwest), [`rayon`](https://crates.io/crates/rayon), [`serde`](https://crates.io/crates/serde), [`clap`](https://crates.io/crates/clap), [`sha2`](https://crates.io/crates/sha2), [`hmac`](https://crates.io/crates/hmac), [`mdBook`](https://rust-lang.github.io/mdBook/), **GitHub Actions**, **GitHub Pages**, **Cloudflare R2**, and **Kubo / IPFS**.
+
+## 4. `earth3d` Copyleft License
+
+- **`earth3d` Source Code**: Licensed under **GNU AGPL-3.0-or-later** ([`LICENSE`](https://github.com/luofang34/earth3d/blob/main/LICENSE)).
+- **Machine-Readable Provenance**: Every generated region bundle embeds full source URLs, upstream licenses, feature counts, and SHA-256 checksums inside [`manifest.json`](https://github.com/luofang34/earth3d/blob/main/ATTRIBUTION.md).

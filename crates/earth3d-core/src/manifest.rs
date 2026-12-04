@@ -30,6 +30,16 @@ pub const REGION_PRESETS: &[RegionPreset] = &[
         },
     },
     RegionPreset {
+        id: "nyc-harbor",
+        description: "Lower & Midtown Manhattan + Hoboken, Jersey City & East River Bridges",
+        bbox: GeoBbox {
+            min_lon: -74.048,
+            min_lat: 40.696,
+            max_lon: -73.952,
+            max_lat: 40.772,
+        },
+    },
+    RegionPreset {
         id: "nyc-manhattan",
         description: "Manhattan Island (Battery Park / One WTC to Inwood + Hudson/East River shores)",
         bbox: GeoBbox {

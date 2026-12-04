@@ -12,3 +12,5 @@ Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML g
 | **USGS The National Map** | Public Domain (`CC0`) | Aerial orthophoto imagery (`USGSImageryOnly`) & 3DEP elevation |
 | **Mapzen / AWS Open Data Elevation Tiles** | Open Terrain Compilation | Terrarium DEM PNG tiles |
 | **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, Japan MLIT PLATEAU, FlightGear Scenery Models |
+
+For complete credits covering upstream datasets, rendering engines (`maplibre-rs-experimental`, MapLibre GL JS), open specifications (`PMTiles`, MVT 2.1, OGC 3D Tiles 1.1), and Rust crates, see [Credits & Attribution](./credits.md).

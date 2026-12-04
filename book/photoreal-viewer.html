@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>earth3d — Photorealistic 3D Aerial &amp; Architectural Facade Viewer</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0d1520; font-family: system-ui, -apple-system, sans-serif; color: #f1f5f9; }
+    .hud {
+      position: absolute; top: 12px; left: 12px; z-index: 10;
+      background: rgba(13, 21, 32, 0.86); backdrop-filter: blur(8px);
+      border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px;
+      padding: 10px 12px; max-width: 340px; font-size: 12px; line-height: 1.4;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+    }
+    .hud h1 { margin: 0 0 4px; font-size: 13.5px; font-weight: 700; letter-spacing: 0.01em; color: #f8fafc; }
+    .hud p { margin: 0 0 8px; color: #cbd5e1; font-size: 11.5px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 5px; }
+    .presets button {
+      appearance: none; border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(30, 41, 59, 0.85); color: #e2e8f0;
+      border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+    }
+    .presets button:hover, .presets button[aria-pressed="true"] {
+      background: #0ea5e9; border-color: #38bdf8; color: #082f49; font-weight: 600;
+    }
+    .status { margin-top: 6px; font-size: 11px; color: #94a3b8; }
+    .maplibregl-popup-content { background: #0f172a; color: #f1f5f9; border: 1px solid #334155; font-size: 12px; border-radius: 8px; }
+    .maplibregl-popup-tip { border-top-color: #0f172a !important; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <aside class="hud" aria-label="View Controls">
+    <h1>earth3d · Photorealistic NYC 3D</h1>
+    <p>USGS Aerial Imagery + AWS Terrarium DEM + Procedural Architectural Facades + Aerial Roof Caps</p>
+    <div class="presets">
+      <button type="button" data-cam="harbor" aria-pressed="true">Lower Manhattan &amp; Bridges</button>
+      <button type="button" data-cam="wtc">One WTC</button>
+      <button type="button" data-cam="midtown">Midtown Skyline</button>
+      <button type="button" data-cam="hoboken">Hoboken</button>
+    </div>
+    <div id="status" class="status">Streaming 65,052 buildings from buildings.pmtiles…</div>
+  </aside>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const pmtilesUrl = params.get("pmtiles") || "./data/nyc-harbor/buildings.pmtiles";
+    const cameras = {
+      harbor:  { center: [-74.0020, 40.7225], zoom: 14.3, pitch: 60, bearing: -26 },
+      wtc:     { center: [-74.0115, 40.7118], zoom: 16.0, pitch: 64, bearing: 28 },
+      midtown: { center: [-73.9840, 40.7549], zoom: 15.2, pitch: 62, bearing: -28 },
+      hoboken: { center: [-74.0285, 40.7425], zoom: 15.1, pitch: 58, bearing: 52 }
+    };
+    const initCam = cameras[params.get("cam")] || {
+      center: [parseFloat(params.get("lon") || "-74.0020"), parseFloat(params.get("lat") || "40.7225")],
+      zoom: parseFloat(params.get("zoom") || "14.3"),
+      pitch: parseFloat(params.get("pitch") || "60"),
+      bearing: parseFloat(params.get("bearing") || "-26")
+    };
+
+    function makeFacadeTexture(kind) {
+      const size = 128;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+
+      const palettes = {
+        glass:       { base: "#2f4d68", frame: "#6b8ba4", paneA: "#7ec4e8", paneB: "#3e6f96", lit: "#cbe7f5", cols: 8, rows: 6 },
+        brick:       { base: "#7a3b2e", frame: "#5e2b21", paneA: "#1e293b", paneB: "#334155", lit: "#d9b98c", cols: 6, rows: 6 },
+        concrete:    { base: "#949aa3", frame: "#6f7680", paneA: "#27374d", paneB: "#3b526b", lit: "#9fb8cc", cols: 6, rows: 8 },
+        industrial:  { base: "#5b6470", frame: "#424a54", paneA: "#222b36", paneB: "#2f3b49", lit: "#8ca0b3", cols: 4, rows: 4 },
+        residential: { base: "#a68a6d", frame: "#7c634b", paneA: "#243040", paneB: "#344659", lit: "#ebd2a9", cols: 6, rows: 6 },
+        stone:       { base: "#b7afa2", frame: "#8d8475", paneA: "#243140", paneB: "#36485e", lit: "#d8cbb5", cols: 6, rows: 6 }
+      };
+      const p = palettes[kind];
+      ctx.fillStyle = p.base;
+      ctx.fillRect(0, 0, size, size);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, size);
+      grad.addColorStop(0, "rgba(255,255,255,0.12)");
+      grad.addColorStop(0.5, "rgba(255,255,255,0.0)");
+      grad.addColorStop(1, "rgba(0,0,0,0.16)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+
+      const cw = size / p.cols;
+      const rh = size / p.rows;
+      for (let r = 0; r < p.rows; r++) {
+        ctx.fillStyle = p.frame;
+        ctx.fillRect(0, r * rh, size, 2.5);
+        for (let c = 0; c < p.cols; c++) {
+          const h = ((r * 31 + c * 17 + kind.length * 13) % 19);
+          ctx.fillStyle = h === 0 ? p.lit : (h % 3 === 0 ? p.paneA : p.paneB);
+          ctx.fillRect(c * cw + 2.5, r * rh + 3.5, cw - 5, rh - 6);
+          if (kind === "stone" || kind === "brick") {
+            ctx.fillStyle = "rgba(255,255,255,0.16)";
+            ctx.fillRect(c * cw + 2, r * rh + rh - 2.5, cw - 4, 1.5);
+          } else if (kind === "glass") {
+            ctx.fillStyle = "rgba(255,255,255,0.18)";
+            ctx.fillRect(c * cw + 3, r * rh + 4, 2, rh - 8);
+          }
+        }
+      }
+      return ctx.getImageData(0, 0, size, size);
+    }
+
+    const protocol = new pmtiles.Protocol();
+    maplibregl.addProtocol("pmtiles", protocol.tile);
+
+    const map = new maplibregl.Map({
+      container: "map",
+      center: initCam.center,
+      zoom: initCam.zoom,
+      pitch: initCam.pitch,
+      bearing: initCam.bearing,
+      maxPitch: 80,
+      antialias: true,
+      style: {
+        version: 8,
+        sources: {
+          aerial: {
+            type: "raster",
+            tiles: ["https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            maxzoom: 16,
+            attribution: "USGS The National Map"
+          },
+          terrainSource: {
+            type: "raster-dem",
+            encoding: "terrarium",
+            tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+            tileSize: 256,
+            maxzoom: 12
+          },
+          buildings: {
+            type: "vector",
+            url: `pmtiles://${pmtilesUrl}`,
+            attribution: "© Overture Maps Foundation, © OpenStreetMap contributors, NYC Open Data, USGS"
+          }
+        },
+        terrain: { source: "terrainSource", exaggeration: 1.0 },
+        sky: {
+          "sky-color": "#6aa8e2",
+          "horizon-color": "#dbe9f6",
+          "fog-color": "#c8d9e8",
+          "fog-ground-blend": 0.65,
+          "horizon-fog-blend": 0.85,
+          "sky-horizon-blend": 0.7,
+          "atmosphere-blend": 0.75
+        },
+        light: {
+          anchor: "map",
+          color: "#fff5e4",
+          intensity: 0.48,
+          position: [1.35, 215, 36]
+        },
+        layers: [
+          { id: "bg", type: "background", paint: { "background-color": "#162231" } },
+          { id: "aerial", type: "raster", source: "aerial", paint: { "raster-opacity": 1.0 } },
+          {
+            id: "earth3d-walls",
+            type: "fill-extrusion",
+            source: "buildings",
+            "source-layer": "buildings",
+            minzoom: 10,
+            paint: {
+              "fill-extrusion-pattern": [
+                "match",
+                ["get", "style_id"],
+                1, "facade-glass",
+                2, "facade-brick",
+                3, "facade-concrete",
+                4, "facade-industrial",
+                5, "facade-residential",
+                6, "facade-stone",
+                "facade-concrete"
+              ],
+              "fill-extrusion-vertical-gradient": true,
+              "fill-extrusion-height": ["max", 0.5, ["-", ["coalesce", ["get", "height"], 10], 0.35]],
+              "fill-extrusion-base": ["coalesce", ["get", "min_height"], 0],
+              "fill-extrusion-opacity": 1.0
+            }
+          },
+          {
+            id: "earth3d-roofs",
+            type: "fill-extrusion",
+            source: "buildings",
+            "source-layer": "buildings",
+            minzoom: 10,
+            paint: {
+              "fill-extrusion-color": ["to-color", ["get", "roof_rgb"], "#8a9199"],
+              "fill-extrusion-height": ["coalesce", ["get", "height"], 10],
+              "fill-extrusion-base": [
+                "max",
+                ["coalesce", ["get", "min_height"], 0],
+                ["-", ["coalesce", ["get", "height"], 10], 0.45]
+              ],
+              "fill-extrusion-opacity": 1.0
+            }
+          }
+        ]
+      }
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+
+    map.on("style.load", () => {
+      for (const [id, kind] of [
+        ["facade-glass", "glass"],
+        ["facade-brick", "brick"],
+        ["facade-concrete", "concrete"],
+        ["facade-industrial", "industrial"],
+        ["facade-residential", "residential"],
+        ["facade-stone", "stone"]
+      ]) {
+        if (!map.hasImage(id)) {
+          map.addImage(id, makeFacadeTexture(kind));
+        }
+      }
+    });
+
+    map.on("idle", () => {
+      const rendered = map.queryRenderedFeatures({ layers: ["earth3d-walls"] }).length;
+      const el = document.getElementById("status");
+      if (el) el.textContent = `Visible 3D extruded volumes in viewport: ${rendered.toLocaleString()}`;
+    });
+
+    map.on("click", "earth3d-walls", (e) => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const box = document.createElement("div");
+      const rows = [
+        ["Class", `${p.class || "building"} (tier ${p.tier ?? "?"})`],
+        ["Height", `${Number(p.height || 0).toFixed(1)} m (base ${Number(p.min_height || 0).toFixed(1)} m)`],
+        ["Ground Elev", `${Number(p.base_elev || 0).toFixed(1)} m (skirt ${Number(p.skirt_m || 0).toFixed(1)} m)`],
+        ["Roof", `${p.roof_shape || "flat"} · ${p.roof_rgb || ""}`],
+        ["Facade Style", `style_id=${p.style_id ?? "?"} · ${p.facade_rgb || ""}`]
+      ];
+      for (const [k, v] of rows) {
+        const line = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = `${k}: `;
+        line.appendChild(strong);
+        line.appendChild(document.createTextNode(v));
+        box.appendChild(line);
+      }
+      new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+    });
+
+    const buttons = document.querySelectorAll(".presets button[data-cam]");
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cam = cameras[btn.dataset.cam];
+        if (!cam) return;
+        buttons.forEach((b) => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+        map.flyTo({ ...cam, duration: 1100 });
+      });
+    });
+  </script>
+</body>
+</html>
