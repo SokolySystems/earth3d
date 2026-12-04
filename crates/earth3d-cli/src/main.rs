@@ -119,6 +119,7 @@ fn cmd_build_region_def() -> Command {
         .arg(Arg::new("exclusions").long("exclusions"))
         .arg(Arg::new("exclude-bbox").long("exclude-bbox").value_name("W,S,E,N").allow_hyphen_values(true))
         .arg(Arg::new("min-height").long("min-height").default_value("0"))
+        .arg(Arg::new("clip-polygon").long("clip-polygon").value_name("SLUG_OR_GEOJSON"))
 }
 
 fn cmd_inspect_def() -> Command {
@@ -270,6 +271,7 @@ fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
         opt_path(m, "exclusions").as_deref(),
         opt_str(m, "exclude-bbox"),
         parse_f32(m, "min-height")?,
+        opt_str(m, "clip-polygon"),
     )
 }
 

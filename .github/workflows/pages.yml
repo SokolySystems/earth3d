@@ -37,29 +37,24 @@ jobs:
           RUSTDOCFLAGS="-D missing_docs -D rustdoc::broken_intra_doc_links" \
             cargo doc --workspace --all-features --no-deps
 
-      - name: Restore NYC Harbor open-data cache
+      - name: Restore NYC Manhattan & Harbor open-data cache
         uses: actions/cache@v4
         with:
           path: cache
-          key: earth3d-pages-nyc-lo2-${{ github.run_id }}
+          key: earth3d-pages-nyc-manhattan-${{ github.run_id }}
           restore-keys: |
+            earth3d-pages-nyc-manhattan-
             earth3d-pages-nyc-lo2-
             earth3d-pages-nyc-harbor-
 
-      - name: Build NYC Lower LoD2+Bridges, Far-Field Context & NYC Harbor PMTiles
+      - name: Build Whole Manhattan LoD2+Water+Trees+Bridges & NYC Harbor PMTiles
         run: |
           ./target/release/earth3d build-region \
-            --region nyc-lower \
-            --sources overture,nyc-opendata,nyc-citygml,bridges,dem,imagery \
+            --region nyc-manhattan \
+            --clip-polygon manhattan-corridor \
+            --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,dem,imagery \
             --cache-dir cache \
-            --out-dir dist/nyc-lower
-          ./target/release/earth3d build-region \
-            --region nyc-harbor \
-            --exclude-bbox -74.022,40.698,-73.988,40.730 \
-            --min-height 16 \
-            --sources overture,nyc-opendata,dem,imagery \
-            --cache-dir cache \
-            --out-dir dist/nyc-context
+            --out-dir dist/nyc-manhattan
           ./target/release/earth3d build-region \
             --region nyc-harbor \
             --sources overture,nyc-opendata,bridges,dem,imagery \
@@ -73,17 +68,17 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf _site
-          mkdir -p _site/styles _site/data/nyc-lower _site/data/nyc-context _site/data/nyc-harbor _site/api
+          mkdir -p _site/styles _site/data/nyc-manhattan _site/data/nyc-harbor _site/api
           cp -r book/build/. _site/
           cp book/photoreal-viewer.html _site/photoreal-viewer.html
           cp book/coverage-map.html _site/coverage-map.html
           cp styles/*.json _site/styles/
-          cp dist/nyc-lower/buildings.pmtiles _site/data/nyc-lower/
-          cp dist/nyc-lower/buildings.pmtiles.sha256 _site/data/nyc-lower/
-          cp dist/nyc-lower/manifest.json _site/data/nyc-lower/
-          cp dist/nyc-lower/manifest.json.sha256 _site/data/nyc-lower/
-          cp -r dist/nyc-lower/3dtiles _site/data/nyc-lower/
-          cp -r dist/nyc-context/3dtiles _site/data/nyc-context/
+          cp dist/nyc-manhattan/trees.json _site/data/nyc-manhattan/
+          cp dist/nyc-manhattan/buildings.pmtiles _site/data/nyc-manhattan/
+          cp dist/nyc-manhattan/buildings.pmtiles.sha256 _site/data/nyc-manhattan/
+          cp dist/nyc-manhattan/manifest.json _site/data/nyc-manhattan/
+          cp dist/nyc-manhattan/manifest.json.sha256 _site/data/nyc-manhattan/
+          cp -r dist/nyc-manhattan/3dtiles _site/data/nyc-manhattan/
           cp dist/nyc-harbor/buildings.pmtiles _site/data/nyc-harbor/
           cp dist/nyc-harbor/buildings.pmtiles.sha256 _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json _site/data/nyc-harbor/

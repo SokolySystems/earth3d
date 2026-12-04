@@ -20,14 +20,14 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 
 ## Live Published Artifacts & Links
 
-- **Live NYC 3D Showcase (LoD2 PBR + 3D Bridges + `maplibre-rs` Views):** [NYC Harbor & Midtown 3D Showcase](./nyc-showcase.md)
+- **Live NYC 3D Showcase (Whole Manhattan LoD2 PBR + 7 Bridges + `maplibre-rs` Views):** [Whole Manhattan & Harbor 3D Showcase](./nyc-showcase.md)
 - **Global Coverage & Readiness Atlas (`L0`–`L4`):** [Global Coverage Map](./coverage.md) · [Interactive Atlas](./coverage-map.html)
 - **Mechanic Global Rollout Workflow:** [Expanding Worldwide](./global-workflow.md)
 - **`maplibre-rs-experimental` Engineering Audit:** [Shadows, Textures & PBR Audit](./maplibre-rs-audit.md)
-- **Interactive Lower Manhattan LoD2 PBR Viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
-- **Live Lower Manhattan LoD2 Tileset:** [`data/nyc-lower/3dtiles/tileset.json`](https://luofang34.github.io/earth3d/data/nyc-lower/3dtiles/tileset.json)
+- **Interactive Whole Manhattan LoD2 PBR Viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
+- **Live Whole Manhattan LoD2 Tileset:** [`data/nyc-manhattan/3dtiles/tileset.json`](https://luofang34.github.io/earth3d/data/nyc-manhattan/3dtiles/tileset.json)
 - **Live Harbor PMTiles Archive:** `pmtiles://https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles` ([download](https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles))
-- **Schema-v2 Build Manifests:** [`nyc-lower`](https://luofang34.github.io/earth3d/data/nyc-lower/manifest.json) · [`nyc-harbor`](https://luofang34.github.io/earth3d/data/nyc-harbor/manifest.json)
+- **Schema-v2 Build Manifests:** [`nyc-manhattan`](https://luofang34.github.io/earth3d/data/nyc-manhattan/manifest.json) · [`nyc-harbor`](https://luofang34.github.io/earth3d/data/nyc-harbor/manifest.json)
 - **Rust API Documentation:** [`earth3d` Crate Docs](https://luofang34.github.io/earth3d/api/earth3d/index.html)
 - **Credits & Open Data Attribution:** [Credits & Attribution](./credits.md)
 - **Source Repository:** [`luofang34/earth3d`](https://github.com/luofang34/earth3d)
@@ -38,10 +38,11 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 # List built-in test regions & global L0-L4 coverage catalog
 cargo run --release -p earth3d-cli -- coverage
 
-# Build Lower & Midtown Manhattan + Hoboken end-to-end from live open data
+# Build Whole Manhattan end-to-end with CityGML LoD2, vector water, trees & 7 bridges
 cargo run --release -p earth3d-cli -- build-region \
-  --region nyc-harbor \
+  --region nyc-manhattan \
+  --clip-polygon manhattan-corridor \
   --cache-dir cache \
-  --out-dir dist/nyc-harbor \
-  --sources overture,nyc-opendata,dem,imagery
+  --out-dir dist/nyc-manhattan \
+  --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,dem,imagery
 ```

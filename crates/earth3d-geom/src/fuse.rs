@@ -207,6 +207,9 @@ fn copy_semantic_attrs_into_lod2(src: &BuildingRecord, dst: &mut BuildingRecord)
     if dst.facade_rgb.is_none() && src.facade_rgb.is_some() {
         dst.facade_rgb = src.facade_rgb;
     }
+    if src.roof_rgb != [128, 128, 132] && src.roof_rgb != [255, 255, 255] {
+        dst.roof_rgb = src.roof_rgb;
+    }
     if dst.class == BuildingClass::Unknown && src.class != BuildingClass::Unknown {
         dst.class = src.class;
     }

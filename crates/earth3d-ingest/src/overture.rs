@@ -1,6 +1,6 @@
 //! Overture Maps STAC discovery and GeoParquet building/building_part reader over HTTPS Range.
 
-mod arrow_cols;
+pub(crate) mod arrow_cols;
 
 use std::collections::HashMap;
 
@@ -100,7 +100,7 @@ pub fn fetch_overture_buildings(
     Ok((records, provenance))
 }
 
-fn resolve_latest_release_catalog(
+pub(crate) fn resolve_latest_release_catalog(
     cache: &HttpCache,
     stac_url: &str,
 ) -> Result<String, IngestError> {
@@ -123,12 +123,11 @@ fn resolve_latest_release_catalog(
         })
 }
 
-fn fetch_collection_type(
+pub(crate) fn intersecting_collection_assets(
     cache: &HttpCache,
     col_url: &str,
     target_bbox: GeoBbox,
-    is_part: bool,
-) -> Result<Vec<BuildingRecord>, IngestError> {
+) -> Result<Vec<(String, Option<u64>)>, IngestError> {
     let col: StacCollection = cache.get_json(col_url)?;
     let items: Vec<&StacLink> = col.links.iter().filter(|l| l.rel == "item").collect();
     let bboxes = &col.extent.spatial.bbox;
@@ -157,7 +156,21 @@ fn fetch_collection_type(
                 context: link.href.clone(),
                 reason: "STAC item has no assets".to_string(),
             })?;
-        let chunk = read_parquet_bbox(cache, &asset.href, asset.file_size, target_bbox, is_part)?;
+        out.push((asset.href.clone(), asset.file_size));
+    }
+    Ok(out)
+}
+
+fn fetch_collection_type(
+    cache: &HttpCache,
+    col_url: &str,
+    target_bbox: GeoBbox,
+    is_part: bool,
+) -> Result<Vec<BuildingRecord>, IngestError> {
+    let assets = intersecting_collection_assets(cache, col_url, target_bbox)?;
+    let mut out = Vec::new();
+    for (href, file_size) in assets {
+        let chunk = read_parquet_bbox(cache, &href, file_size, target_bbox, is_part)?;
         out.extend(chunk);
     }
     Ok(out)
@@ -218,7 +231,10 @@ fn read_parquet_bbox(
     Ok(out)
 }
 
-fn select_intersecting_row_groups(meta: &ParquetMetaData, target: GeoBbox) -> Vec<usize> {
+pub(crate) fn select_intersecting_row_groups(
+    meta: &ParquetMetaData,
+    target: GeoBbox,
+) -> Vec<usize> {
     let descr = meta.file_metadata().schema_descr();
     let mut xmin_col = None;
     let mut xmax_col = None;
@@ -277,6 +293,19 @@ fn stat_max_f64(stats: Option<&Statistics>) -> Option<f64> {
     }
 }
 
+pub(crate) fn build_projection_mask_for(
+    schema: &parquet::schema::types::SchemaDescriptor,
+    wanted: &[&str],
+) -> ProjectionMask {
+    let mut root_indices = Vec::new();
+    for (idx, field) in schema.root_schema().get_fields().iter().enumerate() {
+        if wanted.contains(&field.name()) {
+            root_indices.push(idx);
+        }
+    }
+    ProjectionMask::roots(schema, root_indices)
+}
+
 fn build_projection_mask(schema: &parquet::schema::types::SchemaDescriptor) -> ProjectionMask {
     const WANTED: &[&str] = &[
         "id",
@@ -298,13 +327,7 @@ fn build_projection_mask(schema: &parquet::schema::types::SchemaDescriptor) -> P
         "building_id",
         "bbox",
     ];
-    let mut root_indices = Vec::new();
-    for (idx, field) in schema.root_schema().get_fields().iter().enumerate() {
-        if WANTED.contains(&field.name()) {
-            root_indices.push(idx);
-        }
-    }
-    ProjectionMask::roots(schema, root_indices)
+    build_projection_mask_for(schema, WANTED)
 }
 
 fn decode_batch(

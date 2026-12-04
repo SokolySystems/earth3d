@@ -11,6 +11,7 @@ pub mod coverage;
 pub mod geo;
 pub mod manifest;
 pub mod style;
+pub mod water;
 
 pub use archive::{BoundingVolume, TileContent, TilesetAsset, TilesetJson, TilesetTile};
 pub use bridge::{BridgeMaterial, BridgeSpec, BridgeStyle};
@@ -25,10 +26,11 @@ pub use geo::{
 };
 pub use manifest::{
     ArtifactKind, ArtifactRecord, REGION_PRESETS, RegionManifest, RegionPreset, RegionStats,
-    SourceProvenance, find_region_preset,
+    SourceProvenance, find_clip_corridor, find_region_preset,
 };
 pub use style::{
     FACADE_STYLE_COMMERCIAL_GLASS, FACADE_STYLE_CONCRETE_MIDRISE, FACADE_STYLE_INDUSTRIAL,
     FACADE_STYLE_LANDMARK_STONE, FACADE_STYLE_RESIDENTIAL_BRICK, FACADE_STYLE_SUBURBAN_SIDING,
     FacadeStyleId, RegionArchetype, assign_facade_style, parse_color_hex_or_name,
 };
+pub use water::{WaterClass, WaterPolygon};

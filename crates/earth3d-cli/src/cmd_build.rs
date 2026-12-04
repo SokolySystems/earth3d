@@ -1,21 +1,21 @@
 //! Build subcommands: `build-pmtiles`, `build-3dtiles`, `build-ml`, and `build-region`.
 
+mod filters;
+
 use std::path::Path;
 
 use earth3d_core::{
-    ArtifactKind, ArtifactRecord, BridgeSpec, GeoBbox, RegionManifest, RegionStats,
-    SourceProvenance,
+    ArtifactKind, ArtifactRecord, BridgeSpec, RegionManifest, RegionStats, SourceProvenance,
+    WaterPolygon,
 };
 use earth3d_geom::{
-    EnrichOptions, apply_airport_clearance, clearance::load_exclusions_geojson, enrich_buildings,
-    fuse_buildings, nyc_metro_runway_exclusions, suppress_buildings_overlapping_bridges,
+    apply_airport_clearance, clearance::load_exclusions_geojson, fuse_buildings,
+    nyc_metro_runway_exclusions,
 };
-use earth3d_ingest::{
-    AerialRoofSampler, HttpCache, TerrariumDemSampler, fetch_bridges_in_bbox, load_dataset,
-};
+use earth3d_ingest::{TreeTuple, load_dataset};
 use earth3d_pack::{
-    PmtilesBuildConfig, Tiles3dBuildConfig, build_3dtiles_bundle,
-    build_3dtiles_bundle_with_bridges, build_pmtiles_archive, export_ml_ground_truth,
+    PmtilesBuildConfig, Tiles3dBuildConfig, build_3dtiles_bundle, build_3dtiles_bundle_full,
+    build_pmtiles_archive, export_ml_ground_truth,
 };
 use earth3d_publish::write_manifest_and_sidecars;
 use time::OffsetDateTime;
@@ -24,6 +24,10 @@ use time::format_description::well_known::Rfc3339;
 use crate::cmd_ingest::{ingest_into_dataset, resolve_region};
 use crate::error::CliError;
 use crate::viewer::write_viewer_html;
+use filters::{
+    apply_region_filters, enrich_region_rasters, maybe_fetch_bridges, maybe_fetch_trees,
+    maybe_fetch_water, parse_optional_bbox, resolve_clip_ring,
+};
 
 /// Builds a `PMTiles` archive from an ingested dataset directory.
 pub fn run_build_pmtiles(
@@ -104,9 +108,11 @@ pub fn run_build_region(
     exclusions_path: Option<&Path>,
     exclude_bbox_csv: Option<&str>,
     min_height_m: f32,
+    clip_polygon_arg: Option<&str>,
 ) -> Result<(), CliError> {
     let (region_id, resolved_bbox) = resolve_region(region, bbox)?;
     let exclude_box = parse_optional_bbox(exclude_bbox_csv)?;
+    let clip_ring = resolve_clip_ring(clip_polygon_arg)?;
     let mut dataset = ingest_into_dataset(
         &region_id,
         resolved_bbox,
@@ -125,7 +131,7 @@ pub fn run_build_region(
         fusion_report.suppressed_parents,
         fusion_report.municipal_merged
     );
-    apply_region_filters(&mut fused, exclude_box, min_height_m);
+    apply_region_filters(&mut fused, exclude_box, min_height_m, clip_ring.as_deref());
 
     let exclusions = match exclusions_path {
         Some(p) => load_exclusions_geojson(p)?,
@@ -141,6 +147,15 @@ pub fn run_build_region(
         &mut fused,
         &mut dataset.sources,
     )?;
+    let waters = maybe_fetch_water(sources_csv, cache_dir, resolved_bbox, &mut dataset.sources)?;
+    let trees = maybe_fetch_trees(
+        sources_csv,
+        cache_dir,
+        resolved_bbox,
+        &fused,
+        &waters,
+        &mut dataset.sources,
+    )?;
 
     enrich_region_rasters(sources_csv, cache_dir, &mut fused, &mut dataset.sources)?;
     compile_region_artifacts(
@@ -149,71 +164,13 @@ pub fn run_build_region(
         dataset.sources,
         &fused,
         &bridges,
+        &waters,
+        &trees,
         airport_clipped,
         out_dir,
         min_zoom,
         max_zoom,
     )
-}
-
-fn parse_optional_bbox(csv: Option<&str>) -> Result<Option<GeoBbox>, CliError> {
-    let Some(raw) = csv else {
-        return Ok(None);
-    };
-    let parsed = GeoBbox::parse_csv(raw)
-        .ok_or_else(|| CliError::Arg(format!("invalid --exclude-bbox '{raw}'")))?;
-    Ok(Some(parsed))
-}
-
-fn apply_region_filters(
-    fused: &mut Vec<earth3d_core::BuildingRecord>,
-    exclude_box: Option<GeoBbox>,
-    min_height_m: f32,
-) {
-    if exclude_box.is_none() && min_height_m <= 0.0 {
-        return;
-    }
-    let before = fused.len();
-    fused.retain(|rec| {
-        if min_height_m > 0.0 && rec.height_m < min_height_m {
-            return false;
-        }
-        if let Some(ex) = exclude_box
-            && let Some(c) = rec.footprint.centroid()
-            && ex.contains_point(c.lon, c.lat)
-        {
-            return false;
-        }
-        true
-    });
-    println!(
-        "region filters retained {}/{} buildings",
-        fused.len(),
-        before
-    );
-}
-
-fn maybe_fetch_bridges(
-    sources_csv: &str,
-    cache_dir: &Path,
-    bbox: GeoBbox,
-    fused: &mut Vec<earth3d_core::BuildingRecord>,
-    sources: &mut Vec<SourceProvenance>,
-) -> Result<Vec<BridgeSpec>, CliError> {
-    let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
-    if !requested.contains(&"bridges") {
-        return Ok(Vec::new());
-    }
-    let cache = HttpCache::new(cache_dir)?;
-    let (bridges, prov) = fetch_bridges_in_bbox(&cache, bbox);
-    let removed = suppress_buildings_overlapping_bridges(fused, &bridges);
-    println!(
-        "ingested {} 3D bridges from {} (suppressed {removed} overlapping bridge-tower footprints)",
-        bridges.len(),
-        prov.source
-    );
-    sources.push(prov);
-    Ok(bridges)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -223,6 +180,8 @@ fn compile_region_artifacts(
     sources: Vec<SourceProvenance>,
     fused: &[earth3d_core::BuildingRecord],
     bridges: &[BridgeSpec],
+    waters: &[WaterPolygon],
+    trees: &[TreeTuple],
     airport_clipped: usize,
     out_dir: &Path,
     min_zoom: u8,
@@ -239,14 +198,27 @@ fn compile_region_artifacts(
         ..PmtilesBuildConfig::default()
     };
     let pm_stats = build_pmtiles_archive(fused, resolved_bbox, &pm_cfg, &pmtiles_path)?;
-    let tz_stats = build_3dtiles_bundle_with_bridges(
+    let water_grid = if resolved_bbox.max_lat - resolved_bbox.min_lat > 0.06 {
+        (2, 4)
+    } else {
+        (2, 2)
+    };
+    let tz_stats = build_3dtiles_bundle_full(
         fused,
         bridges,
+        waters,
+        water_grid,
         resolved_bbox,
         &Tiles3dBuildConfig::default(),
         &out_dir.join("3dtiles"),
         &out_dir.join("buildings.3tz"),
     )?;
+    if !trees.is_empty() {
+        let json = serde_json::to_string(trees)
+            .map_err(|err| CliError::Arg(format!("trees serialize error: {err}")))?;
+        std::fs::write(out_dir.join("trees.json"), json)
+            .map_err(|err| CliError::Arg(format!("write trees.json: {err}")))?;
+    }
     let (_, ml_size, ml_sha) =
         export_ml_ground_truth(fused, &out_dir.join("ml_ground_truth.jsonl"))?;
 
@@ -340,50 +312,4 @@ fn build_region_manifest(
             tiles3d_glb_count: tz_stats.glb_count,
         },
     }
-}
-
-fn enrich_region_rasters(
-    sources_csv: &str,
-    cache_dir: &Path,
-    fused: &mut [earth3d_core::BuildingRecord],
-    sources: &mut Vec<SourceProvenance>,
-) -> Result<(), CliError> {
-    let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
-    let enable_dem = requested.contains(&"dem");
-    let enable_imagery = requested.contains(&"imagery");
-    if !enable_dem && !enable_imagery {
-        return Ok(());
-    }
-    let cache = HttpCache::new(cache_dir)?;
-    let dem = enable_dem.then(|| TerrariumDemSampler::new(cache.clone(), 12));
-    let aerial = enable_imagery.then(|| AerialRoofSampler::new(cache, 15));
-    enrich_buildings(
-        fused,
-        dem.as_ref(),
-        aerial.as_ref(),
-        EnrichOptions {
-            enable_dem,
-            enable_imagery,
-        },
-    );
-    if enable_dem {
-        sources.push(SourceProvenance {
-            source: "aws-terrarium-dem-z12".to_string(),
-            license: "Open Terrain / Public".to_string(),
-            reference: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-                .to_string(),
-            feature_count: fused.len(),
-        });
-    }
-    if enable_imagery {
-        sources.push(SourceProvenance {
-            source: "usgs-imagery-only-z15".to_string(),
-            license: "Public Domain / CC0".to_string(),
-            reference:
-                "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer"
-                    .to_string(),
-            feature_count: fused.len(),
-        });
-    }
-    Ok(())
 }

@@ -1,11 +1,17 @@
 //! Local-ENU 3D building mesh generator (Y-up glTF convention: `[east, up, -north]`).
 
 use earth3d_core::{
-    BuildingRecord, LonLat, MeshSurfaceKind, geodetic_to_enu, style::default_facade_rgb,
+    BuildingRecord, FACADE_STYLE_LANDMARK_STONE, LonLat, MeshSurfaceKind, geodetic_to_enu,
+    style::default_facade_rgb,
 };
 use glam::Vec3;
 
 use crate::roof::append_roof_geometry;
+
+/// Vertex alpha marker for sunlit Art Deco / Landmark sloped crowns and spires (`COLOR_0.a == 11`).
+pub const SPIRE_ACCENT_ALPHA: u8 = 11;
+
+type Lod2VertKey = ([i32; 3], [i8; 3], [u8; 4]);
 
 /// Combined triangulated 3D mesh for one spatial tile in local glTF Y-up ENU coordinates.
 #[derive(Clone, Debug, Default)]
@@ -56,6 +62,8 @@ fn append_explicit_lod2(
     let facade = vary_rgb(base_facade, feature_id);
     let wall_alpha = u8::try_from(rec.facade_style_id.clamp(1, 6)).unwrap_or(1);
     let base_y_local = rec.ground_elev_m - (origin.2 as f32);
+    let mut vert_cache: std::collections::HashMap<Lod2VertKey, u32> =
+        std::collections::HashMap::new();
 
     for (tri, &kind) in lod2.triangles.iter().zip(lod2.surface_kinds.iter()) {
         if kind == MeshSurfaceKind::Ground {
@@ -82,47 +90,125 @@ fn append_explicit_lod2(
             [normal.x, normal.y, normal.z]
         };
         let is_wall = kind == MeshSurfaceKind::Wall || normal.y.abs() < 0.52;
+        let is_spire = kind == MeshSurfaceKind::Roof
+            && rec.height_m >= 90.0
+            && rec.facade_style_id == FACADE_STYLE_LANDMARK_STONE
+            && normal.y > 0.25
+            && normal.y < 0.82;
         let (rgb, alpha) = match kind {
+            MeshSurfaceKind::Roof if is_spire => ([168, 176, 174], SPIRE_ACCENT_ALPHA),
             MeshSurfaceKind::Roof => (rec.roof_rgb, 0_u8),
             MeshSurfaceKind::Skirt => ([68, 66, 64], 7_u8),
             MeshSurfaceKind::Wall | MeshSurfaceKind::Other | MeshSurfaceKind::Ground => {
                 (facade, wall_alpha)
             }
         };
+        let rgba = [rgb[0], rgb[1], rgb[2], alpha];
         let tangent = if is_wall {
             let t = Vec3::Y.cross(normal).normalize_or_zero();
             if t == Vec3::ZERO { Vec3::X } else { t }
         } else {
             Vec3::X
         };
-        let Ok(base) = u32::try_from(mesh.positions.len()) else {
+        push_lod2_tri(
+            &mut vert_cache,
+            mesh,
+            [p0, p1, p2],
+            n_arr,
+            rgba,
+            is_wall,
+            tangent,
+            base_y_local,
+            feature_id,
+            kind,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_lod2_tri(
+    vert_cache: &mut std::collections::HashMap<Lod2VertKey, u32>,
+    mesh: &mut BuildingMesh,
+    pts: [Vec3; 3],
+    n_arr: [f32; 3],
+    rgba: [u8; 4],
+    is_wall: bool,
+    tangent: Vec3,
+    base_y_local: f32,
+    feature_id: u32,
+    kind: MeshSurfaceKind,
+) {
+    let mut tri_idx = [0_u32; 3];
+    for (slot, p) in tri_idx.iter_mut().zip(pts) {
+        let uv = if is_wall {
+            [p.dot(tangent), (p.y - base_y_local).max(0.0)]
+        } else {
+            [p.x, p.z]
+        };
+        let Some(vi) = push_or_reuse_lod2_vertex(vert_cache, mesh, p, n_arr, rgba, uv, feature_id)
+        else {
             return;
         };
-        for p in [p0, p1, p2] {
-            let uv = if is_wall {
-                [p.dot(tangent), (p.y - base_y_local).max(0.0)]
-            } else {
-                [p.x, p.z]
-            };
-            mesh.positions.push([p.x, p.y, p.z]);
-            mesh.normals.push(n_arr);
-            mesh.colors.push([rgb[0], rgb[1], rgb[2], alpha]);
-            mesh.uvs.push(uv);
-            mesh.feature_ids.push(feature_id);
-        }
-        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
-        mesh.surface_kinds.push(kind);
+        *slot = vi;
     }
+    mesh.indices.extend_from_slice(&tri_idx);
+    mesh.surface_kinds.push(kind);
+}
+
+fn push_or_reuse_lod2_vertex(
+    cache: &mut std::collections::HashMap<Lod2VertKey, u32>,
+    mesh: &mut BuildingMesh,
+    p: Vec3,
+    n_arr: [f32; 3],
+    rgba: [u8; 4],
+    uv: [f32; 2],
+    feature_id: u32,
+) -> Option<u32> {
+    let key = (
+        [
+            (p.x * 100.0).round() as i32,
+            (p.y * 100.0).round() as i32,
+            (p.z * 100.0).round() as i32,
+        ],
+        [
+            (n_arr[0] * 127.0).round().clamp(-127.0, 127.0) as i8,
+            (n_arr[1] * 127.0).round().clamp(-127.0, 127.0) as i8,
+            (n_arr[2] * 127.0).round().clamp(-127.0, 127.0) as i8,
+        ],
+        rgba,
+    );
+    if let Some(&existing) = cache.get(&key) {
+        return Some(existing);
+    }
+    let idx = u32::try_from(mesh.positions.len()).ok()?;
+    mesh.positions.push([p.x, p.y, p.z]);
+    mesh.normals.push(n_arr);
+    mesh.colors.push(rgba);
+    mesh.uvs.push(uv);
+    mesh.feature_ids.push(feature_id);
+    cache.insert(key, idx);
+    Some(idx)
 }
 
 fn vary_rgb(rgb: [u8; 3], seed: u32) -> [u8; 3] {
     let h = seed.wrapping_mul(2_654_435_761);
-    let dr = i16::try_from((h >> 24) % 19).unwrap_or(9) - 9;
-    let dg = i16::try_from(((h >> 16) & 0xff) % 19).unwrap_or(9) - 9;
-    let db = i16::try_from(((h >> 8) & 0xff) % 19).unwrap_or(9) - 9;
+    let dr = i16::try_from((h >> 24) % 29).unwrap_or(14) - 14;
+    let dg = i16::try_from(((h >> 16) & 0xff) % 29).unwrap_or(14) - 14;
+    let db = i16::try_from(((h >> 8) & 0xff) % 29).unwrap_or(14) - 14;
     let shift =
-        |c: u8, d: i16| -> u8 { u8::try_from((i16::from(c) + d).clamp(24, 238)).unwrap_or(c) };
+        |c: u8, d: i16| -> u8 { u8::try_from((i16::from(c) + d).clamp(22, 238)).unwrap_or(c) };
     [shift(rgb[0], dr), shift(rgb[1], dg), shift(rgb[2], db)]
+}
+
+fn procedural_roof_alpha(rec: &BuildingRecord) -> u8 {
+    if rec.height_m >= 90.0
+        && rec.facade_style_id == FACADE_STYLE_LANDMARK_STONE
+        && rec.roof_height_m > 1.5
+    {
+        SPIRE_ACCENT_ALPHA
+    } else {
+        0
+    }
 }
 
 fn append_procedural_building(
@@ -153,7 +239,12 @@ fn append_procedural_building(
     let facade_rgb = vary_rgb(base_facade, feature_id);
     let wall_alpha = u8::try_from(rec.facade_style_id.clamp(1, 6)).unwrap_or(1);
     let wall_rgba = [facade_rgb[0], facade_rgb[1], facade_rgb[2], wall_alpha];
-    let roof_rgba = [rec.roof_rgb[0], rec.roof_rgb[1], rec.roof_rgb[2], 0];
+    let roof_rgba = [
+        rec.roof_rgb[0],
+        rec.roof_rgb[1],
+        rec.roof_rgb[2],
+        procedural_roof_alpha(rec),
+    ];
 
     if rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1 {
         let skirt_bot = ground_y - rec.skirt_depth_m;

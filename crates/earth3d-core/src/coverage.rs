@@ -102,6 +102,25 @@ pub struct CoverageRegion {
 /// Global open 3D data readiness catalog spanning `L0`..`L4`.
 pub const GLOBAL_COVERAGE_CATALOG: &[CoverageRegion] = &[
     CoverageRegion {
+        id: "nyc-manhattan",
+        name: "Whole Manhattan & 7 Bridges",
+        country: "United States",
+        continent: "North America",
+        bbox: GeoBbox {
+            min_lon: -74.028,
+            min_lat: 40.692,
+            max_lon: -73.908,
+            max_lat: 40.880,
+        },
+        center: [-73.968, 40.786],
+        level: ReadinessLevel::L4PhotorealLod2,
+        building_sources: "NYC CityGML DA12-DA14 LoD2 + Overture + NYC 5zhs-2jue + Overture Canopy",
+        aerial_source: "NYC OTI 2024 6-in Orthophotos + USGS ImageryOnly + Terrarium DEM",
+        bridge_source: "7 Manhattan Bridges (Brooklyn/Manhattan/Williamsburg/Queensboro/RFK/High/GWB) + Overture",
+        license: "NYC Open Data + ODbL-1.0 + CC0",
+        status: "Live Deployed",
+    },
+    CoverageRegion {
         id: "nyc-lower",
         name: "Lower Manhattan & Bridges",
         country: "United States",

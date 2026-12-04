@@ -1,9 +1,9 @@
-//! Sculpted bridge tower portals, catenary suspension cables, vertical suspenders, and fanned stays.
+//! Architectural bridge towers and anchorages across Gothic, Beaux-Arts, Lattice, and Cantilever styles.
 
-use earth3d_core::{BridgeMaterial, BridgeSpec, MeshSurfaceKind};
+use earth3d_core::{BridgeSpec, BridgeStyle, MeshSurfaceKind, geodetic_to_enu};
 use glam::Vec3;
 
-use super::{BRIDGE_STRUCT_ALPHA, DeckSample};
+use super::{BRIDGE_STRUCT_ALPHA, DeckSample, to_yup};
 use crate::mesh::BuildingMesh;
 
 pub(super) struct TowerLoc {
@@ -15,71 +15,49 @@ pub(super) struct TowerLoc {
 pub(super) fn append_bridge_towers(
     br: &BridgeSpec,
     samples: &[DeckSample],
-    struct_rgb: [u8; 3],
-    origin_alt: f32,
+    origin: (f64, f64, f64),
+    rgba: [u8; 4],
     fid: u32,
     mesh: &mut BuildingMesh,
 ) -> Vec<TowerLoc> {
     let total_len = samples.last().map_or(1.0, |s| s.s_m).max(1.0);
+    let origin_alt = origin.2 as f32;
     let top_y = br.tower_height_m - origin_alt;
     let base_y = -4.0 - origin_alt;
-    let tower_rgba = [
-        struct_rgb[0],
-        struct_rgb[1],
-        struct_rgb[2],
-        BRIDGE_STRUCT_ALPHA,
-    ];
-    let hw = (br.tower_width_m * 0.42).max(br.deck_width_m * 0.48);
-    let is_stone = br.material == BridgeMaterial::GothicStone;
-    let mut locs = Vec::new();
+    let hw = (br.tower_width_m * 0.44).max(br.deck_width_m * 0.48);
+    let anchors: Vec<DeckSample> = if !br.tower_coords.is_empty() {
+        br.tower_coords
+            .iter()
+            .filter_map(|p| {
+                nearest_to_pos(
+                    samples,
+                    to_yup(geodetic_to_enu(p.lon, p.lat, origin.2, origin)),
+                )
+            })
+            .collect()
+    } else {
+        br.tower_fractions
+            .iter()
+            .filter_map(|&f| nearest_sample(samples, total_len * f.clamp(0.08, 0.92)))
+            .collect()
+    };
 
-    for &frac in &br.tower_fractions {
-        let target_s = total_len * frac.clamp(0.1, 0.9);
-        let Some(sample) = nearest_sample(samples, target_s) else {
-            continue;
-        };
-        let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
-        let pier_w = if is_stone { 9.5 } else { 6.5 };
-        let leg_w = if is_stone { 5.4 } else { 3.6 };
-
-        push_prism(
-            mesh,
-            cx + Vec3::Y * base_y,
-            cx + Vec3::Y * (br.approach_elev_m - origin_alt),
-            pier_w,
-            hw * 2.25,
-            tower_rgba,
-            fid,
-        );
-        for leg_offset in [-hw * 0.88, 0.0, hw * 0.88] {
-            if !is_stone && leg_offset == 0.0 {
-                continue;
+    let mut locs = Vec::with_capacity(anchors.len());
+    for sample in anchors {
+        match br.style {
+            BridgeStyle::GothicSuspension => {
+                append_gothic_tower(br, &sample, base_y, top_y, hw, rgba, fid, mesh)
             }
-            let p = cx + sample.right * leg_offset;
-            push_prism(
-                mesh,
-                p + Vec3::Y * base_y,
-                p + Vec3::Y * top_y,
-                leg_w,
-                leg_w * 0.88,
-                tower_rgba,
-                fid,
-            );
-        }
-        let deck_y = sample.pos.y;
-        let mid_beam_y = deck_y + (top_y - deck_y) * 0.56;
-        for beam_y in [deck_y - 2.2, mid_beam_y, top_y - 2.8] {
-            let l = cx - sample.right * (hw * 0.92) + Vec3::Y * beam_y;
-            let r = cx + sample.right * (hw * 0.92) + Vec3::Y * beam_y;
-            push_prism(
-                mesh,
-                l,
-                r,
-                leg_w * 0.85,
-                if is_stone { 5.2 } else { 3.4 },
-                tower_rgba,
-                fid,
-            );
+            BridgeStyle::BeauxArtsSuspension => {
+                append_beaux_arts_tower(&sample, base_y, top_y, hw, rgba, fid, mesh)
+            }
+            BridgeStyle::LatticeSuspension | BridgeStyle::CableStayed => {
+                append_lattice_tower(&sample, base_y, top_y, hw, rgba, fid, mesh);
+            }
+            BridgeStyle::CantileverTruss => {
+                append_cantilever_pylon(&sample, base_y, top_y, hw, rgba, fid, mesh)
+            }
+            BridgeStyle::SteelArch | BridgeStyle::Viaduct => {}
         }
         locs.push(TowerLoc {
             s_m: sample.s_m,
@@ -90,118 +68,284 @@ pub(super) fn append_bridge_towers(
     locs
 }
 
-pub(super) fn append_suspension_cables(
+#[allow(clippy::too_many_arguments)]
+fn append_gothic_tower(
+    br: &BridgeSpec,
+    sample: &DeckSample,
+    base_y: f32,
+    top_y: f32,
+    hw: f32,
+    rgba: [u8; 4],
+    fid: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
+    let deck_y = sample.pos.y;
+    let plinth_h = deck_y.min(br.approach_elev_m.max(9.0));
+    push_prism(
+        mesh,
+        cx + Vec3::Y * base_y,
+        cx + Vec3::Y * (plinth_h + 1.5),
+        11.2,
+        hw * 2.15,
+        rgba,
+        fid,
+    );
+
+    for leg_off in [-hw * 0.88, 0.0, hw * 0.88] {
+        let p = cx + sample.right * leg_off;
+        let w = if leg_off == 0.0 { 4.8 } else { 5.4 };
+        push_prism(
+            mesh,
+            p + Vec3::Y * (plinth_h - 1.0),
+            p + Vec3::Y * (top_y - 2.0),
+            w,
+            12.5,
+            rgba,
+            fid,
+        );
+    }
+    let spring_y = deck_y + (top_y - deck_y) * 0.34;
+    let apex_y = top_y - 9.5;
+    for bay in [(-hw * 0.84, -2.2_f32), (2.2_f32, hw * 0.84)] {
+        let mid_off = 0.5 * (bay.0 + bay.1);
+        let span = 0.5 * (bay.1 - bay.0);
+        for side in [-1.0_f32, 1.0_f32] {
+            let p_l = cx + sample.right * bay.0 + Vec3::Y * spring_y;
+            let p_c = cx
+                + sample.right * (mid_off - side * span * 0.38)
+                + Vec3::Y * (spring_y + (apex_y - spring_y) * 0.72);
+            let p_apex = cx + sample.right * mid_off + Vec3::Y * apex_y;
+            let p_c2 = cx
+                + sample.right * (mid_off + side * span * 0.38)
+                + Vec3::Y * (spring_y + (apex_y - spring_y) * 0.72);
+            let p_r = cx + sample.right * bay.1 + Vec3::Y * spring_y;
+            push_prism(mesh, p_l, p_c, 3.2, 10.5, rgba, fid);
+            push_prism(mesh, p_c, p_apex, 3.2, 10.5, rgba, fid);
+            push_prism(mesh, p_apex, p_c2, 3.2, 10.5, rgba, fid);
+            push_prism(mesh, p_c2, p_r, 3.2, 10.5, rgba, fid);
+        }
+    }
+    let att_bot = apex_y - 1.5;
+    push_prism(
+        mesh,
+        cx - sample.right * hw + Vec3::Y * att_bot,
+        cx + sample.right * hw + Vec3::Y * att_bot,
+        5.5,
+        11.2,
+        rgba,
+        fid,
+    );
+    push_prism(
+        mesh,
+        cx - sample.right * (hw * 1.04) + Vec3::Y * top_y,
+        cx + sample.right * (hw * 1.04) + Vec3::Y * top_y,
+        6.2,
+        13.4,
+        rgba,
+        fid,
+    );
+}
+
+fn append_beaux_arts_tower(
+    sample: &DeckSample,
+    base_y: f32,
+    top_y: f32,
+    hw: f32,
+    rgba: [u8; 4],
+    fid: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
+    let deck_y = sample.pos.y;
+    push_prism(
+        mesh,
+        cx + Vec3::Y * base_y,
+        cx + Vec3::Y * 7.5,
+        8.5,
+        hw * 2.1,
+        [132, 128, 122, BRIDGE_STRUCT_ALPHA],
+        fid,
+    );
+    for leg in [-hw * 0.90, -hw * 0.34, hw * 0.34, hw * 0.90] {
+        let p = cx + sample.right * leg;
+        push_prism(
+            mesh,
+            p + Vec3::Y * 6.5,
+            p + Vec3::Y * (top_y - 4.0),
+            3.4,
+            4.2,
+            rgba,
+            fid,
+        );
+        push_prism(
+            mesh,
+            p + Vec3::Y * (top_y - 4.0),
+            p + Vec3::Y * (top_y + 2.5),
+            2.2,
+            2.2,
+            rgba,
+            fid,
+        );
+    }
+    for frac in [0.0, 0.38, 0.70, 0.93] {
+        let y = deck_y + (top_y - deck_y) * frac;
+        push_prism(
+            mesh,
+            cx - sample.right * (hw * 0.94) + Vec3::Y * y,
+            cx + sample.right * (hw * 0.94) + Vec3::Y * y,
+            3.0,
+            3.6,
+            rgba,
+            fid,
+        );
+    }
+}
+
+fn append_lattice_tower(
+    sample: &DeckSample,
+    base_y: f32,
+    top_y: f32,
+    hw: f32,
+    rgba: [u8; 4],
+    fid: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
+    let fwd = Vec3::Y.cross(sample.right).normalize_or_zero();
+    push_prism(
+        mesh,
+        cx + Vec3::Y * base_y,
+        cx + Vec3::Y * 5.5,
+        9.0,
+        hw * 2.1,
+        [126, 124, 120, BRIDGE_STRUCT_ALPHA],
+        fid,
+    );
+    for side in [-1.0_f32, 1.0_f32] {
+        let sx = sample.right * (side * hw * 0.88);
+        for fb in [-3.2_f32, 3.2_f32] {
+            let p = cx + sx + fwd * fb;
+            push_prism(
+                mesh,
+                p + Vec3::Y * 4.5,
+                p + Vec3::Y * top_y,
+                2.2,
+                2.2,
+                rgba,
+                fid,
+            );
+        }
+    }
+    let tiers = 5_usize;
+    let y0 = 10.0_f32;
+    let dy = (top_y - y0) / (tiers as f32);
+    for t in 0..tiers {
+        let ya = y0 + dy * (t as f32);
+        let yb = ya + dy;
+        push_prism(
+            mesh,
+            cx - sample.right * (hw * 0.88) + Vec3::Y * yb,
+            cx + sample.right * (hw * 0.88) + Vec3::Y * yb,
+            1.9,
+            5.2,
+            rgba,
+            fid,
+        );
+        if (yb - sample.pos.y).abs() > 14.0 || ya > sample.pos.y + 8.0 {
+            let l_bot = cx - sample.right * (hw * 0.86) + Vec3::Y * ya;
+            let r_bot = cx + sample.right * (hw * 0.86) + Vec3::Y * ya;
+            let l_top = cx - sample.right * (hw * 0.86) + Vec3::Y * yb;
+            let r_top = cx + sample.right * (hw * 0.86) + Vec3::Y * yb;
+            push_prism(mesh, l_bot, r_top, 1.3, 1.3, rgba, fid);
+            push_prism(mesh, r_bot, l_top, 1.3, 1.3, rgba, fid);
+        }
+    }
+}
+
+fn append_cantilever_pylon(
+    sample: &DeckSample,
+    base_y: f32,
+    top_y: f32,
+    hw: f32,
+    rgba: [u8; 4],
+    fid: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let cx = Vec3::new(sample.pos.x, 0.0, sample.pos.z);
+    let pier_rgb = [132, 128, 122, BRIDGE_STRUCT_ALPHA];
+    push_prism(
+        mesh,
+        cx + Vec3::Y * base_y,
+        cx + Vec3::Y * (sample.pos.y - 2.0),
+        8.5,
+        hw * 2.0,
+        pier_rgb,
+        fid,
+    );
+    for side in [-hw * 0.92, hw * 0.92] {
+        let p = cx + sample.right * side;
+        push_prism(
+            mesh,
+            p + Vec3::Y * (sample.pos.y - 2.0),
+            p + Vec3::Y * top_y,
+            2.8,
+            3.4,
+            rgba,
+            fid,
+        );
+        push_prism(
+            mesh,
+            p + Vec3::Y * top_y,
+            p + Vec3::Y * (top_y + 4.5),
+            1.6,
+            1.6,
+            rgba,
+            fid,
+        );
+    }
+    push_prism(
+        mesh,
+        cx - sample.right * (hw * 0.92) + Vec3::Y * (top_y - 3.0),
+        cx + sample.right * (hw * 0.92) + Vec3::Y * (top_y - 3.0),
+        2.4,
+        2.8,
+        rgba,
+        fid,
+    );
+}
+
+pub(super) fn append_anchorages(
     br: &BridgeSpec,
     samples: &[DeckSample],
-    towers: &[TowerLoc],
-    struct_rgb: [u8; 3],
-    origin_alt: f32,
+    origin: (f64, f64, f64),
     fid: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let (Some(t0), Some(t1)) = (towers.first(), towers.get(1)) else {
-        return;
-    };
-    if samples.len() < 3 {
-        return;
-    }
-    let cable_rgb = if br.material == BridgeMaterial::GothicStone {
-        [156, 152, 144]
-    } else {
-        struct_rgb
-    };
-    let cable_rgba = [
-        cable_rgb[0],
-        cable_rgb[1],
-        cable_rgb[2],
-        BRIDGE_STRUCT_ALPHA,
-    ];
-    let hw = br.deck_width_m * 0.44;
-    let sag_y = br.cable_sag_m - origin_alt;
-    let total_len = samples.last().map_or(1.0, |s| s.s_m).max(1.0);
-    let offsets: &[f32] = if br.material == BridgeMaterial::GothicStone {
-        &[-hw, 0.0, hw]
-    } else {
-        &[-hw, hw]
-    };
-
-    for &lat_off in offsets {
-        let pts: Vec<Vec3> = samples
-            .iter()
-            .map(|s| {
-                let y = cable_elevation(s.s_m, total_len, t0, t1, sag_y, s.pos.y);
-                Vec3::new(s.pos.x, y, s.pos.z) + s.right * lat_off
-            })
-            .collect();
-        for win in pts.windows(2) {
-            let [a, b] = win else { continue };
-            push_prism(mesh, *a, *b, 0.72, 0.72, cable_rgba, fid);
-        }
-        for (idx, s) in samples.iter().enumerate() {
-            if let Some(&cp) = pts.get(idx)
-                && cp.y > s.pos.y + 1.5
-            {
-                let dp = s.pos + s.right * lat_off;
-                push_prism(mesh, dp, cp, 0.24, 0.24, cable_rgba, fid);
-            }
-        }
-    }
-
-    if br.material == BridgeMaterial::GothicStone {
-        append_diagonal_stays(samples, towers, hw, cable_rgba, fid, mesh);
+    let stone = [142, 134, 122, BRIDGE_STRUCT_ALPHA];
+    let origin_alt = origin.2 as f32;
+    let hw = (br.deck_width_m * 0.65).max(16.0);
+    for &ac in &br.anchorage_coords {
+        let Some(s) = nearest_to_pos(
+            samples,
+            to_yup(geodetic_to_enu(ac.lon, ac.lat, origin.2, origin)),
+        ) else {
+            continue;
+        };
+        let cx = Vec3::new(s.pos.x, 0.0, s.pos.z);
+        push_prism(
+            mesh,
+            cx + Vec3::Y * (-4.0 - origin_alt),
+            cx + Vec3::Y * (s.pos.y + 4.5),
+            24.0,
+            hw * 2.0,
+            stone,
+            fid,
+        );
     }
 }
 
-fn append_diagonal_stays(
-    samples: &[DeckSample],
-    towers: &[TowerLoc],
-    hw: f32,
-    cable_rgba: [u8; 4],
-    fid: u32,
-    mesh: &mut BuildingMesh,
-) {
-    for tw in towers {
-        let top_base = Vec3::new(tw.sample.pos.x, tw.top_y - 3.0, tw.sample.pos.z);
-        for (idx, s) in samples.iter().enumerate() {
-            if idx % 2 != 0 {
-                continue;
-            }
-            let dist = (s.s_m - tw.s_m).abs();
-            if !(24.0..=180.0).contains(&dist) {
-                continue;
-            }
-            for sgn in [-hw, hw] {
-                let anchor_top = top_base + tw.sample.right * sgn;
-                let deck_pt = s.pos + s.right * sgn;
-                push_prism(mesh, anchor_top, deck_pt, 0.20, 0.20, cable_rgba, fid);
-            }
-        }
-    }
-}
-
-fn cable_elevation(
-    s: f32,
-    total_len: f32,
-    t0: &TowerLoc,
-    t1: &TowerLoc,
-    sag_y: f32,
-    deck_y: f32,
-) -> f32 {
-    if s <= t0.s_m {
-        let u = (s / t0.s_m.max(1.0)).clamp(0.0, 1.0);
-        deck_y + (t0.top_y - deck_y) * (u * u)
-    } else if s >= t1.s_m {
-        let u = ((total_len - s) / (total_len - t1.s_m).max(1.0)).clamp(0.0, 1.0);
-        deck_y + (t1.top_y - deck_y) * (u * u)
-    } else {
-        let u = ((s - t0.s_m) / (t1.s_m - t0.s_m).max(1.0)).clamp(0.0, 1.0);
-        let top = t0.top_y + (t1.top_y - t0.top_y) * u;
-        let arch = 4.0 * u * (1.0 - u);
-        top - (top - sag_y) * arch
-    }
-}
-
-fn nearest_sample(samples: &[DeckSample], target_s: f32) -> Option<DeckSample> {
+pub(super) fn nearest_sample(samples: &[DeckSample], target_s: f32) -> Option<DeckSample> {
     let mut best = *samples.first()?;
     let mut best_err = (best.s_m - target_s).abs();
     for &s in samples {
@@ -209,6 +353,20 @@ fn nearest_sample(samples: &[DeckSample], target_s: f32) -> Option<DeckSample> {
         if err < best_err {
             best = s;
             best_err = err;
+        }
+    }
+    Some(best)
+}
+
+fn nearest_to_pos(samples: &[DeckSample], p: Vec3) -> Option<DeckSample> {
+    let mut best = *samples.first()?;
+    let dist_xz = |q: Vec3| (q.x - p.x).hypot(q.z - p.z);
+    let mut best_d = dist_xz(best.pos);
+    for &s in samples {
+        let d = dist_xz(s.pos);
+        if d < best_d {
+            best = s;
+            best_d = d;
         }
     }
     Some(best)

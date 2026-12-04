@@ -27,17 +27,18 @@ Filter by readiness tier (`L0`–`L4`), hover markers for source summaries, or c
 
 | Level | Meaning | Building Geometry | Imagery / Elevation | Water & Bridges |
 |---|---|---|---|---|
-| **L4** | **Photorealistic LoD2 (Live)** | Municipal CityGML/CityJSON LoD2 roofs, setbacks, spires fused with Overture & municipal heights | Regional `< 1 ft` orthophotos + Terrarium DEM + ortho-projected rooftops | Animated PBR harbor water + sculpted 3D bridges + outer skyline context |
-| **L3** | **Open LoD2 Ready** | Open CityGML / CityJSON LoD2.2 or airborne LiDAR `roofer` ready (`--citygml` / `--cityjson`) | National/municipal ortho (`8 cm`–`20 cm`) + DEM | Catalog + OSM Overpass bridges |
-| **L2** | **Regional High-Res** | Fused Overture `building_part`s + municipal 2.5D LiDAR heights | National imagery (`USGSImageryOnly` / NAIP) + DEM | Catalog + OSM Overpass bridges |
-| **L1** | **Global Overture Baseline** | Global Overture GeoParquet + OSM tags everywhere on Earth | Sentinel-2 cloudless + Terrarium DEM | OSM Overpass viaducts |
+| **L4** | **Photorealistic LoD2 (Live)** | Municipal CityGML/CityJSON LoD2 roofs, setbacks, Art Deco spires fused with Overture & municipal heights + canopy trees | Regional `< 1 ft` orthophotos + Terrarium DEM + ortho-projected rooftops | Overture `base/water` vector PBR water + sculpted multi-typology 3D bridges |
+| **L3** | **Open LoD2 Ready** | Open CityGML / CityJSON LoD2.2 or airborne LiDAR `roofer` ready (`--citygml` / `--cityjson`) | National/municipal ortho (`8 cm`–`20 cm`) + DEM | Overture `base/water` + infrastructure bridges |
+| **L2** | **Regional High-Res** | Fused Overture `building_part`s + municipal 2.5D LiDAR heights | National imagery (`USGSImageryOnly` / NAIP) + DEM | Overture `base/water` + infrastructure bridges |
+| **L1** | **Global Overture Baseline** | Global Overture GeoParquet + OSM tags everywhere on Earth | Sentinel-2 cloudless + Terrarium DEM | Overture `base/water` + infrastructure viaducts |
 | **L0** | **Sparse / Height Frontier** | Incomplete footprints or missing heights; needs ML height estimation (`roofer` / stereo) | Coarse global DEM | Minimal |
 
 ## 3. Global Rollout Matrix
 
 | Slug (`--region`) | City / Metro | Readiness | Open 3D Sources | Aerial & DEM | Status |
 |---|---|---|---|---|---|
-| `nyc-lower` | Lower Manhattan, USA | **L4** | NYC CityGML `DA_WISE_GML` + Overture + `5zhs-2jue` | NYC OTI 2024 6-in Ortho + Terrarium | Live Deployed |
+| `nyc-manhattan` | Whole Manhattan & 7 Bridges, USA | **L4** | NYC CityGML `DA12–DA14` + Overture + `5zhs-2jue` + Overture `land_cover`/`water`/`infrastructure` | NYC OTI 2024 6-in Ortho + USGS + Terrarium | Live Deployed |
+| `nyc-lower` | Lower Manhattan, USA | **L4** | NYC CityGML `DA_WISE_GML` + Overture + `5zhs-2jue` | NYC OTI 2024 6-in Ortho + Terrarium | Catalog Ready |
 | `nyc-harbor` | NYC Harbor & Midtown, USA | **L2** | Overture + NYC Open Data + East River Bridges | NYC OTI 2024 + USGS ImageryOnly | Live Deployed |
 | `nl-amsterdam` | Amsterdam, Netherlands | **L3** | 3D BAG CityJSON LoD2.2 + Overture | PDOK Luchtfoto 8cm | CityJSON Ready |
 | `jp-tokyo` | Tokyo Chiyoda & Minato, Japan | **L3** | MLIT PLATEAU CityGML LoD2 + Overture | GSI Seamless Ortho + Rainbow Bridge | CityGML Ready |

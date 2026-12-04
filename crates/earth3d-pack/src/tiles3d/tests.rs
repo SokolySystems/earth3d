@@ -1,5 +1,7 @@
 use super::*;
 use earth3d_core::{BuildingClass, FootprintPolygon, LonLat, RoofShape, SourceTier};
+use md5::{Digest, Md5};
+use zip::ZipArchive;
 
 fn sample_test_building() -> BuildingRecord {
     BuildingRecord {

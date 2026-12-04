@@ -51,11 +51,11 @@ pub const REGION_PRESETS: &[RegionPreset] = &[
     },
     RegionPreset {
         id: "nyc-manhattan",
-        description: "Manhattan Island (Battery Park / One WTC to Inwood + Hudson/East River shores)",
+        description: "Whole Manhattan Island (Battery Park & Governors Island to Inwood + Hudson/East River Bridges)",
         bbox: GeoBbox {
-            min_lon: -74.025,
-            min_lat: 40.698,
-            max_lon: -73.910,
+            min_lon: -74.028,
+            min_lat: 40.692,
+            max_lon: -73.908,
             max_lat: 40.880,
         },
     },
@@ -96,6 +96,34 @@ pub const REGION_PRESETS: &[RegionPreset] = &[
 pub fn find_region_preset(id: &str) -> Option<&'static RegionPreset> {
     REGION_PRESETS.iter().find(|preset| preset.id == id)
 }
+
+/// Returns built-in `(lon, lat)` clip corridor rings by slug (e.g. `"manhattan-corridor"`).
+#[must_use]
+pub fn find_clip_corridor(id: &str) -> Option<&'static [(f64, f64)]> {
+    if id == "manhattan-corridor" {
+        return Some(MANHATTAN_CORRIDOR_RING);
+    }
+    None
+}
+
+const MANHATTAN_CORRIDOR_RING: &[(f64, f64)] = &[
+    (-74.028, 40.684),
+    (-73.992, 40.686),
+    (-73.982, 40.700),
+    (-73.963, 40.712),
+    (-73.956, 40.736),
+    (-73.938, 40.753),
+    (-73.916, 40.774),
+    (-73.912, 40.806),
+    (-73.922, 40.844),
+    (-73.910, 40.879),
+    (-73.932, 40.880),
+    (-73.965, 40.854),
+    (-73.998, 40.790),
+    (-74.026, 40.742),
+    (-74.030, 40.710),
+    (-74.028, 40.684),
+];
 
 /// Output artifact kind in a compiled region bundle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

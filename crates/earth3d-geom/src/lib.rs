@@ -8,6 +8,7 @@ pub mod fuse;
 pub mod mesh;
 pub mod roof;
 pub mod roofer;
+pub mod water_mesh;
 
 pub use bridge_mesh::{
     BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, generate_bridges_mesh,
@@ -17,5 +18,6 @@ pub use clearance::{ExclusionPolygon, apply_airport_clearance, nyc_metro_runway_
 pub use enrich::{EnrichOptions, enrich_buildings};
 pub use error::GeomError;
 pub use fuse::{FusionReport, fuse_buildings};
-pub use mesh::{BuildingMesh, generate_tile_mesh};
+pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
 pub use roofer::run_roofer_tile;
+pub use water_mesh::{WATER_SURFACE_ALPHA, generate_water_tile_meshes};

@@ -1,22 +1,21 @@
 //! OGC 3D Tiles 1.1 spatial quadtree builder (`tileset.json` + `.glb` + `.3tz` archive).
 
+mod archive;
+
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 use earth3d_core::{
     BoundingVolume, BridgeSpec, BuildingRecord, GeoBbox, TileContent, TilesetAsset, TilesetJson,
-    TilesetTile, enu_to_ecef_matrix,
+    TilesetTile, WaterPolygon, enu_to_ecef_matrix,
 };
-use earth3d_geom::{generate_bridges_mesh, generate_tile_mesh};
-use md5::{Digest, Md5};
+use earth3d_geom::{generate_bridges_mesh, generate_tile_mesh, generate_water_tile_meshes};
 use rayon::prelude::*;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::error::PackError;
 use crate::glb::encode_glb_quantized;
 use crate::hash::hash_file_sha256;
+use archive::write_3tz_archive;
 
 /// Configuration for building an OGC 3D Tiles 1.1 bundle and `.3tz` archive.
 #[derive(Clone, Debug)]
@@ -32,8 +31,8 @@ pub struct Tiles3dBuildConfig {
 impl Default for Tiles3dBuildConfig {
     fn default() -> Self {
         Self {
-            max_buildings_per_tile: 600,
-            max_depth: 6,
+            max_buildings_per_tile: 300,
+            max_depth: 7,
             tileset_version: "earth3d-0.1".to_string(),
         }
     }
@@ -88,6 +87,34 @@ pub fn build_3dtiles_bundle_with_bridges(
     exploded_dir: &Path,
     tz_path: &Path,
 ) -> Result<Tiles3dBuildStats, PackError> {
+    build_3dtiles_bundle_full(
+        buildings,
+        bridges,
+        &[],
+        (2, 2),
+        bounds,
+        cfg,
+        exploded_dir,
+        tz_path,
+    )
+}
+
+/// Compiles `buildings`, `bridges`, and `waters` into OGC 3D Tiles 1.1 (`tileset.json` + `.glb` + `.3tz`).
+///
+/// # Errors
+///
+/// Returns [`PackError`] on encoding, ZIP packaging, or I/O failures.
+#[allow(clippy::too_many_arguments)]
+pub fn build_3dtiles_bundle_full(
+    buildings: &[BuildingRecord],
+    bridges: &[BridgeSpec],
+    waters: &[WaterPolygon],
+    water_grid: (usize, usize),
+    bounds: GeoBbox,
+    cfg: &Tiles3dBuildConfig,
+    exploded_dir: &Path,
+    tz_path: &Path,
+) -> Result<Tiles3dBuildStats, PackError> {
     let mut leaves: Vec<LeafTask<'_>> = Vec::new();
     let refs: Vec<&BuildingRecord> = buildings.iter().collect();
     let mut root_tile = partition_quadtree(
@@ -118,8 +145,33 @@ pub fn build_3dtiles_bundle_with_bridges(
         glb_payloads.push((rel, glb));
         root_tile.children.push(tile);
     }
+    append_water_leaves(
+        waters,
+        water_grid,
+        bounds,
+        &mut glb_payloads,
+        &mut root_tile,
+    );
 
-    for (rel, bytes) in &glb_payloads {
+    write_tileset_and_3tz(
+        root_tile,
+        bounds,
+        &cfg.tileset_version,
+        &glb_payloads,
+        exploded_dir,
+        tz_path,
+    )
+}
+
+fn write_tileset_and_3tz(
+    root_tile: TilesetTile,
+    bounds: GeoBbox,
+    tileset_version: &str,
+    glb_payloads: &[(String, Vec<u8>)],
+    exploded_dir: &Path,
+    tz_path: &Path,
+) -> Result<Tiles3dBuildStats, PackError> {
+    for (rel, bytes) in glb_payloads {
         let path = exploded_dir.join(rel);
         fs::write(&path, bytes).map_err(|source| PackError::Io { path, source })?;
     }
@@ -127,7 +179,7 @@ pub fn build_3dtiles_bundle_with_bridges(
     let tileset = TilesetJson {
         asset: TilesetAsset {
             version: "1.1".to_string(),
-            tileset_version: Some(cfg.tileset_version.clone()),
+            tileset_version: Some(tileset_version.to_string()),
         },
         geometric_error: (bounds.width_m().max(bounds.height_m()) * 0.5).max(50.0),
         root: root_tile,
@@ -141,7 +193,7 @@ pub fn build_3dtiles_bundle_with_bridges(
     })?;
     let (tileset_size_bytes, tileset_sha256_hex) = hash_file_sha256(&tileset_path)?;
 
-    write_3tz_archive(&tileset_bytes, &glb_payloads, tz_path)?;
+    write_3tz_archive(&tileset_bytes, glb_payloads, tz_path)?;
     let (tz_size_bytes, tz_sha256_hex) = hash_file_sha256(tz_path)?;
 
     Ok(Tiles3dBuildStats {
@@ -151,6 +203,44 @@ pub fn build_3dtiles_bundle_with_bridges(
         tileset_size_bytes,
         tileset_sha256_hex,
     })
+}
+
+fn append_water_leaves(
+    waters: &[WaterPolygon],
+    water_grid: (usize, usize),
+    bounds: GeoBbox,
+    glb_payloads: &mut Vec<(String, Vec<u8>)>,
+    root_tile: &mut TilesetTile,
+) {
+    if waters.is_empty() {
+        return;
+    }
+    let clip_box = GeoBbox::new(
+        (bounds.min_lon - 0.025).max(-180.0),
+        (bounds.min_lat - 0.025).max(-85.0),
+        (bounds.max_lon + 0.025).min(180.0),
+        (bounds.max_lat + 0.025).min(85.0),
+    )
+    .unwrap_or(bounds);
+    let cells = generate_water_tile_meshes(waters, clip_box, water_grid.0, water_grid.1);
+    for (idx, (cell_box, origin, mesh)) in cells.into_iter().enumerate() {
+        let Ok((glb, _)) = encode_glb_quantized(&mesh) else {
+            continue;
+        };
+        let rel = format!("tiles/water_{idx}.glb");
+        let tile = TilesetTile {
+            bounding_volume: BoundingVolume {
+                region: bbox_to_region(cell_box, -2.0, 50.0),
+            },
+            geometric_error: 0.0,
+            refine: Some("ADD".to_string()),
+            transform: Some(enu_to_ecef_matrix(origin.0, origin.1, origin.2)),
+            content: Some(TileContent { uri: rel.clone() }),
+            children: Vec::new(),
+        };
+        glb_payloads.push((rel, glb));
+        root_tile.children.push(tile);
+    }
 }
 
 fn compile_bridges_leaf(
@@ -325,108 +415,6 @@ fn bbox_to_region(bbox: GeoBbox, min_h: f64, max_h: f64) -> [f64; 6] {
         min_h,
         max_h,
     ]
-}
-
-fn write_3tz_archive(
-    tileset_bytes: &[u8],
-    glbs: &[(String, Vec<u8>)],
-    tz_path: &Path,
-) -> Result<(), PackError> {
-    if let Some(parent) = tz_path.parent() {
-        fs::create_dir_all(parent).map_err(|source| PackError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    let mut entries: Vec<(&str, &[u8])> = Vec::with_capacity(1 + glbs.len());
-    entries.push(("tileset.json", tileset_bytes));
-    for (rel, bytes) in glbs {
-        entries.push((rel.as_str(), bytes.as_slice()));
-    }
-
-    let dummy_index = vec![0_u8; entries.len().saturating_mul(24)];
-    let pass1_bytes = write_zip_bytes(&dummy_index, &entries, tz_path)?;
-    let index_bytes = compute_3tz_index(&pass1_bytes, &entries, tz_path)?;
-    let final_bytes = write_zip_bytes(&index_bytes, &entries, tz_path)?;
-
-    let part_path = tz_path.with_extension("3tz.part");
-    fs::write(&part_path, &final_bytes).map_err(|source| PackError::Io {
-        path: part_path.clone(),
-        source,
-    })?;
-    fs::rename(&part_path, tz_path).map_err(|source| PackError::Io {
-        path: tz_path.to_path_buf(),
-        source,
-    })?;
-    Ok(())
-}
-
-fn write_zip_bytes(
-    index_bytes: &[u8],
-    entries: &[(&str, &[u8])],
-    tz_path: &Path,
-) -> Result<Vec<u8>, PackError> {
-    let cursor = std::io::Cursor::new(Vec::new());
-    let mut zw = ZipWriter::new(cursor);
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-
-    zw.start_file("@3dtilesIndex1@", opts)
-        .map_err(|err| PackError::Zip {
-            path: tz_path.to_path_buf(),
-            reason: err.to_string(),
-        })?;
-    zw.write_all(index_bytes).map_err(|source| PackError::Io {
-        path: tz_path.to_path_buf(),
-        source,
-    })?;
-
-    for &(name, data) in entries {
-        zw.start_file(name, opts).map_err(|err| PackError::Zip {
-            path: tz_path.to_path_buf(),
-            reason: err.to_string(),
-        })?;
-        zw.write_all(data).map_err(|source| PackError::Io {
-            path: tz_path.to_path_buf(),
-            source,
-        })?;
-    }
-    let finished = zw.finish().map_err(|err| PackError::Zip {
-        path: tz_path.to_path_buf(),
-        reason: err.to_string(),
-    })?;
-    Ok(finished.into_inner())
-}
-
-fn compute_3tz_index(
-    zip_bytes: &[u8],
-    entries: &[(&str, &[u8])],
-    tz_path: &Path,
-) -> Result<Vec<u8>, PackError> {
-    let mut archive =
-        ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|err| PackError::Zip {
-            path: tz_path.to_path_buf(),
-            reason: err.to_string(),
-        })?;
-    let mut rows: Vec<([u8; 16], u64)> = Vec::with_capacity(entries.len());
-    for (idx, &(name, _)) in entries.iter().enumerate() {
-        let zf = archive
-            .by_index(idx.wrapping_add(1))
-            .map_err(|err| PackError::Zip {
-                path: tz_path.to_path_buf(),
-                reason: err.to_string(),
-            })?;
-        let offset = zf.header_start();
-        let hash: [u8; 16] = Md5::digest(name.as_bytes()).into();
-        rows.push((hash, offset));
-    }
-    rows.sort_by_key(|a| a.0);
-
-    let mut table = Vec::with_capacity(rows.len().saturating_mul(24));
-    for (hash, offset) in rows {
-        table.extend_from_slice(&hash);
-        table.extend_from_slice(&offset.to_le_bytes());
-    }
-    Ok(table)
 }
 
 #[cfg(test)]

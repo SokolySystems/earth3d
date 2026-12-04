@@ -8,30 +8,31 @@ To scale `earth3d` reliably from New York City to every urban corridor on Earth 
 2. Verify upstream open data availability and copyleft/public-domain compatibility (`ODbL-1.0`, `CC-BY-4.0`, `CC0`, or municipal open terms):
    - **Buildings (`Tier 0`..`Tier 3`)**: Always start from **Overture Maps** (`overture` source via STAC GeoParquet Range requests) for global baseline footprints and `building_part`s, then add municipal LoD2 CityGML (`--citygml`) or CityJSON (`--cityjson`) if the city is `L3`.
    - **Aerial Orthophoto**: Identify the city's `{z}/{y}/{x}` or WMTS endpoint with CORS enabled (e.g. `USGSImageryOnly` for US, `PDOK Luchtfoto` for Netherlands, `GSI Ortho` for Japan, `IGN BD ORTHO` for France).
-   - **Water & Bridges**: Enable `bridges` in `--sources` to fuse curated landmark bridge geometry + live OSM Overpass viaducts (`way["bridge"="yes"]`), while automatically suppressing overlapping boxy municipal bridge-tower artifacts (`suppress_buildings_overlapping_bridges`).
+   - **Water & Bridges**: Enable `water,bridges,trees` in `--sources` to fuse Overture `base/water` vector polygons (`water_*.glb`), Overture `base/land_cover` canopy scatter (`trees.json`), curated landmark bridges, and Overture `base/infrastructure` bridge viaducts while automatically suppressing overlapping municipal bridge towers (`suppress_buildings_overlapping_bridges`).
 
 ## Stage 2 — Register Preset in `earth3d-core`
 
-Add any new recurring corridor to `GLOBAL_COVERAGE_CATALOG` in `crates/earth3d-core/src/coverage.rs` (`#![no_std]` + `alloc`). Both `earth3d coverage` and `earth3d build-region --region <slug>` read from the same canonical Rust registry.
+Add any new recurring corridor to `GLOBAL_COVERAGE_CATALOG` in `crates/earth3d-core/src/coverage.rs` (`#![no_std]` + `alloc`) and optional clipping hull in `crates/earth3d-core/src/manifest.rs`. Both `earth3d coverage` and `earth3d build-region --region <slug>` read from the same canonical Rust registry.
 
-## Stage 3 — Mechanically Build Hero Core + Far-Field Context Rings
+## Stage 3 — Mechanically Build Corridor (`--clip-polygon`) or Concentric Rings
 
-Split high-density metros into two nested OGC 3D Tiles 1.1 layers so foreground fidelity stays sharp without blowing GitHub Pages or GPU memory budgets:
+Either clip a whole island/metro cleanly with `--clip-polygon` (with `water,trees,bridges`) or split ultra-dense metros into hero + outer rings so deployed artifacts fit cleanly in GitHub Pages and GPU budgets:
 
 ```bash
-# 1. Foreground Hero Core (LoD2 + 3D Bridges + Aerial + DEM)
+# Single-command Whole Corridor build (e.g. Whole Manhattan + 7 Bridges + Vector Water + Trees)
 ./target/release/earth3d build-region \
-  --region nyc-lower \
-  --sources overture,nyc-opendata,nyc-citygml,bridges,dem,imagery \
+  --region nyc-manhattan \
+  --clip-polygon manhattan-corridor \
+  --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,dem,imagery \
   --cache-dir cache \
-  --out-dir dist/nyc-lower
+  --out-dir dist/nyc-manhattan
 
-# 2. Far-Field Skyline Context Ring (skips core hero box & short <16m clutter)
+# Alternative: Outer Skyline Context Ring (`--exclude-bbox` + `--min-height`)
 ./target/release/earth3d build-region \
   --region nyc-harbor \
   --exclude-bbox -74.022,40.698,-73.988,40.730 \
   --min-height 16 \
-  --sources overture,nyc-opendata,dem,imagery \
+  --sources overture,nyc-opendata,water,bridges,dem,imagery \
   --cache-dir cache \
   --out-dir dist/nyc-context
 ```

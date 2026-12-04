@@ -52,10 +52,7 @@ pub fn encode_glb_quantized(
     let col_len = bin.len() - col_off;
 
     let uv_off = bin.len();
-    for uv in &mesh.uvs {
-        bin.extend_from_slice(&uv[0].to_le_bytes());
-        bin.extend_from_slice(&uv[1].to_le_bytes());
-    }
+    write_quantized_uvs(&mesh.uvs, &mut bin);
     let uv_len = bin.len() - uv_off;
 
     let fid_off = bin.len();
@@ -65,8 +62,15 @@ pub fn encode_glb_quantized(
     let fid_len = bin.len() - fid_off;
 
     let idx_off = bin.len();
+    let use_u16 = v_count <= 65_535;
     for &idx in &mesh.indices {
-        bin.extend_from_slice(&idx.to_le_bytes());
+        if use_u16 {
+            let short = u16::try_from(idx)
+                .map_err(|_| PackError::Glb("index overflow for u16".to_string()))?;
+            bin.extend_from_slice(&short.to_le_bytes());
+        } else {
+            bin.extend_from_slice(&idx.to_le_bytes());
+        }
     }
     let idx_len = bin.len() - idx_off;
     pad_to_4(&mut bin, 0x00);
@@ -74,6 +78,7 @@ pub fn encode_glb_quantized(
     let json_val = build_gltf_json(
         v_count,
         mesh.indices.len(),
+        use_u16,
         bin.len(),
         &bounds,
         (qmin, qmax),
@@ -81,7 +86,7 @@ pub fn encode_glb_quantized(
             (pos_off, pos_len, 8),
             (norm_off, norm_len, 4),
             (col_off, col_len, 4),
-            (uv_off, uv_len, 8),
+            (uv_off, uv_len, 4),
             (fid_off, fid_len, 4),
             (idx_off, idx_len, 0),
         ],
@@ -160,11 +165,22 @@ fn write_quantized_normals(normals: &[[f32; 3]], bin: &mut Vec<u8>) {
     }
 }
 
+fn write_quantized_uvs(uvs: &[[f32; 2]], bin: &mut Vec<u8>) {
+    for uv in uvs {
+        let u = (uv[0] * 10.0).round().clamp(-32_767.0, 32_767.0) as i16;
+        let v = (uv[1] * 10.0).round().clamp(-32_767.0, 32_767.0) as i16;
+        bin.extend_from_slice(&u.to_le_bytes());
+        bin.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
 fn build_gltf_accessors(
     v_count: usize,
     i_count: usize,
+    use_u16: bool,
     (qmin, qmax): ([i16; 3], [i16; 3]),
 ) -> serde_json::Value {
+    let idx_comp = if use_u16 { 5123 } else { 5125 };
     serde_json::json!([
         {
             "bufferView": 0, "componentType": 5122, "count": v_count, "type": "VEC3",
@@ -178,15 +194,17 @@ fn build_gltf_accessors(
             "bufferView": 2, "componentType": 5121, "normalized": true,
             "count": v_count, "type": "VEC4"
         },
-        { "bufferView": 3, "componentType": 5126, "count": v_count, "type": "VEC2" },
+        { "bufferView": 3, "componentType": 5122, "count": v_count, "type": "VEC2" },
         { "bufferView": 4, "componentType": 5126, "count": v_count, "type": "SCALAR" },
-        { "bufferView": 5, "componentType": 5125, "count": i_count, "type": "SCALAR" }
+        { "bufferView": 5, "componentType": idx_comp, "count": i_count, "type": "SCALAR" }
     ])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_gltf_json(
     v_count: usize,
     i_count: usize,
+    use_u16: bool,
     bin_len: usize,
     bounds: &PosBounds,
     qbounds: ([i16; 3], [i16; 3]),
@@ -238,7 +256,7 @@ fn build_gltf_json(
                 "material": 0
             }]
         }],
-        "accessors": build_gltf_accessors(v_count, i_count, qbounds),
+        "accessors": build_gltf_accessors(v_count, i_count, use_u16, qbounds),
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin_len }]
     })

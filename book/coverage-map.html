@@ -86,7 +86,7 @@
     <aside>
       <div class="card" id="detail-card"></div>
       <div class="card">
-        <div class="meta-k" style="margin-bottom:6px;font-weight:600">Catalog Regions (<span id="count-label">19</span>)</div>
+        <div class="meta-k" style="margin-bottom:6px;font-weight:600">Catalog Regions (<span id="count-label">20</span>)</div>
         <div class="region-list" id="region-list"></div>
       </div>
     </aside>
@@ -102,6 +102,7 @@
     };
 
     const REGIONS = [
+      { id:"nyc-manhattan", name:"Whole Manhattan & 7 Bridges", country:"United States", level:"l4_photoreal_lod2", center:[-73.968,40.786], bbox:[-74.028,40.692,-73.908,40.880], buildings:"NYC CityGML DA12-DA14 LoD2 + Overture + NYC 5zhs-2jue + Overture Canopy", aerial:"NYC OTI 2024 6-in Orthophotos + USGS ImageryOnly + Terrarium DEM", bridges:"7 Manhattan Bridges (Brooklyn/Manhattan/Williamsburg/Queensboro/RFK/High/GWB) + Overture", license:"NYC Open Data + ODbL-1.0 + CC0", status:"Live Deployed", sources:"overture,nyc-opendata,nyc-citygml,water,trees,bridges,dem,imagery --clip-polygon manhattan-corridor" },
       { id:"nyc-lower", name:"Lower Manhattan & Bridges", country:"United States", level:"l4_photoreal_lod2", center:[-74.006,40.713], bbox:[-74.022,40.698,-73.988,40.73], buildings:"NYC CityGML DA_WISE_GML LoD2 + Overture + NYC 5zhs-2jue", aerial:"NYC OTI 2024 6-in Orthophotos + USGS NAIP", bridges:"Brooklyn & Manhattan 3D Bridges + OSM Overpass", license:"NYC Open Data + ODbL-1.0 + CC0", status:"Live Deployed", sources:"overture,nyc-opendata,nyc-citygml,bridges,dem,imagery" },
       { id:"nyc-harbor", name:"NYC Harbor, Midtown & Hoboken", country:"United States", level:"l2_regional_high_res", center:[-73.99,40.745], bbox:[-74.048,40.696,-73.952,40.772], buildings:"Overture Maps + NYC Open Data 5zhs-2jue", aerial:"NYC OTI 2024 6-in + USGS ImageryOnly", bridges:"East River 3D Bridges", license:"ODbL-1.0 + NYC Open Data + CC0", status:"Live Deployed", sources:"overture,nyc-opendata,bridges,dem,imagery" },
       { id:"nl-amsterdam", name:"Amsterdam (3D BAG)", country:"Netherlands", level:"l3_open_lod2_ready", center:[4.895,52.37], bbox:[4.865,52.35,4.93,52.39], buildings:"3D BAG CityJSON LoD2.2 (TU Delft) + Overture", aerial:"PDOK Luchtfoto 8cm Beeldmateriaal", bridges:"OSM Overpass Viaducts", license:"CC-BY-4.0 + ODbL-1.0", status:"CityJSON Ready", sources:"overture,dem,imagery --cityjson amsterdam.city.jsonl" },
