@@ -151,11 +151,19 @@
     document.getElementById("viewport").appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const SKY_DAY = new THREE.Color(0x98b7d4);
+    const SKY_DAY = new THREE.Color(0xacc2d8);
     const SKY_GOLDEN = new THREE.Color(0xdba882);
     const SKY_NIGHT = new THREE.Color(0x0b1528);
     scene.background = SKY_DAY.clone();
-    scene.fog = new THREE.FogExp2(0x98b7d4, 0.000095);
+    scene.fog = new THREE.FogExp2(0xacc2d8, 0.00018);
+
+    const outerApron = new THREE.Mesh(
+      new THREE.PlaneGeometry(45000, 45000),
+      new THREE.MeshStandardMaterial({ color: 0x263536, roughness: 0.85, metalness: 0.05 })
+    );
+    outerApron.rotation.x = -Math.PI / 2;
+    outerApron.position.y = -0.9;
+    scene.add(outerApron);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -505,11 +513,10 @@
 
     function spawnParkTrees(env) {
       const parks = [
-        { minLon: -74.0185, maxLon: -74.0125, minLat: 40.7005, maxLat: 40.7062 }, // Battery Park / Bowling Green
-        { minLon: -74.0190, maxLon: -74.0155, minLat: 40.7062, maxLat: 40.7195 }, // Wagner / Rockefeller Park
-        { minLon: -74.0095, maxLon: -74.0040, minLat: 40.7105, maxLat: 40.7155 }, // City Hall Park
-        { minLon: -74.0125, maxLon: -74.0085, minLat: 40.7095, maxLat: 40.7128 }, // WTC Memorial Plaza
-        { minLon: -74.0020, maxLon: -73.9945, minLat: 40.7075, maxLat: 40.7135 }  // Brooklyn Bridge green plazas
+        { minLon: -74.0168, maxLon: -74.0132, minLat: 40.7018, maxLat: 40.7056 }, // Battery Park / Bowling Green (strictly inland)
+        { minLon: -74.0176, maxLon: -74.0158, minLat: 40.7062, maxLat: 40.7180 }, // Wagner / Rockefeller Park seawall inland
+        { minLon: -74.0086, maxLon: -74.0046, minLat: 40.7112, maxLat: 40.7146 }, // City Hall Park
+        { minLon: -74.0124, maxLon: -74.0096, minLat: 40.7100, maxLat: 40.7126 }  // WTC Memorial Plaza
       ];
       const uctx = env.usgsCanvas.getContext("2d", { willReadFrequently: true });
       const data = uctx.getImageData(0, 0, env.usgsCanvas.width, env.usgsCanvas.height).data;
@@ -519,41 +526,42 @@
 
       const coords = [];
       for (const pk of parks) {
-        const stepsLon = 46, stepsLat = 46;
+        const stepsLon = 36, stepsLat = 36;
         for (let i = 0; i < stepsLon; i++) {
           for (let j = 0; j < stepsLat; j++) {
             const lon = pk.minLon + (pk.maxLon - pk.minLon) * ((i + ((j * 37) % 10) * 0.08) / stepsLon);
             const lat = pk.minLat + (pk.maxLat - pk.minLat) * ((j + ((i * 23) % 10) * 0.08) / stepsLat);
+            const elev = sampleDemElev(env, lon, lat);
+            if (elev < 1.1) continue;
             const [mx, my] = lonLatToMercNorm(lon, lat);
             const px = Math.floor(((mx - mx0) / (mx1 - mx0)) * w);
             const py = Math.floor(((my - my0) / (my1 - my0)) * h);
             if (px < 0 || py < 0 || px >= w || py >= h) continue;
             const idx = (py * w + px) * 4;
             const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-            if (g > r * 1.05 && g > b * 1.09 && g > 42 && g < 185) {
-              const elev = sampleDemElev(env, lon, lat);
+            if (g > r * 1.07 && g > b * 1.12 && g > 42 && g < 165) {
               const ec = geodeticToEcef(lon, lat, elev);
               const enu = new THREE.Vector3(ec[0], ec[1], ec[2]).applyMatrix4(invOrigin);
-              coords.push([enu.x, enu.z, -enu.y, 4.4 + ((i * 13 + j * 7) % 5) * 0.9, g]);
+              coords.push([enu.x, enu.z, -enu.y, 3.8 + ((i * 13 + j * 7) % 5) * 0.75, g]);
             }
           }
         }
       }
       if (!coords.length) return 0;
       const crownGeo = new THREE.IcosahedronGeometry(1.0, 1);
-      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.0 });
+      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0.0 });
       const inst = new THREE.InstancedMesh(crownGeo, crownMat, coords.length);
       inst.castShadow = true;
       inst.receiveShadow = true;
       const dummy = new THREE.Object3D();
       const col = new THREE.Color();
       coords.forEach(([x, y, z, s, g], idx) => {
-        dummy.position.set(x, y + s * 0.85, z);
-        dummy.scale.set(s * 0.88, s * 1.05, s * 0.88);
+        dummy.position.set(x, y + s * 0.75, z);
+        dummy.scale.set(s * 0.92, s * 0.95, s * 0.92);
         dummy.rotation.y = (idx * 1.7) % Math.PI;
         dummy.updateMatrix();
         inst.setMatrixAt(idx, dummy.matrix);
-        col.setRGB(0.11 + ((idx % 5) * 0.015), 0.22 + (g / 255) * 0.16, 0.09);
+        col.setRGB(0.055 + ((idx % 4) * 0.012), 0.115 + (g / 255) * 0.09, 0.045 + ((idx % 3) * 0.01));
         inst.setColorAt(idx, col);
       });
       inst.instanceMatrix.needsUpdate = true;
