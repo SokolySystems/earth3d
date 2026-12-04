@@ -2,6 +2,9 @@
 
 - [Introduction & Live NYC Map](./introduction.md)
 - [NYC Midtown 3D Showcase](./nyc-showcase.md)
+- [Global Coverage & Data Readiness](./coverage.md)
+- [Global Rollout Workflow](./global-workflow.md)
+- [`maplibre-rs` Photorealism Audit](./maplibre-rs-audit.md)
 - [Architecture & Crate Design](./architecture.md)
 - [Open Data & Geometry Pipeline](./data-pipeline.md)
 - [GitHub Actions CI/CD & Cloudflare R2](./ci-and-r2.md)

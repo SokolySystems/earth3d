@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>earth3d — Global Open 3D Coverage &amp; Readiness Map</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #09111d; color: #e2e8f0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .app { display: grid; grid-template-columns: 1fr 330px; grid-template-rows: auto 1fr; width: 100%; height: 100%; }
+    header {
+      grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 14px; background: rgba(15, 23, 42, 0.94);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    header h1 { margin: 0; font-size: 14px; font-weight: 700; color: #f8fafc; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .pill {
+      appearance: none; border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(30, 41, 59, 0.85); color: #cbd5e1;
+      border-radius: 999px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .pill[aria-pressed="true"] { border-color: #38bdf8; background: rgba(14, 165, 233, 0.22); color: #f8fafc; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .map-wrap { position: relative; overflow: hidden; background: radial-gradient(circle at 50% 45%, #102033 0%, #070e18 100%); }
+    canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    .tooltip {
+      position: absolute; pointer-events: none; display: none; z-index: 6;
+      background: rgba(10, 17, 28, 0.92); border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 8px; padding: 6px 9px; font-size: 11px; max-width: 240px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+    }
+    aside {
+      background: #0d1624; border-left: 1px solid rgba(148, 163, 184, 0.2);
+      padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; font-size: 12px;
+    }
+    .card {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 8px; padding: 10px;
+    }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 10.5px; font-weight: 700; color: #06131f; margin-bottom: 6px;
+    }
+    .meta-row { margin: 5px 0; line-height: 1.4; }
+    .meta-k { color: #94a3b8; font-size: 11px; }
+    .meta-v { color: #f1f5f9; }
+    pre {
+      background: #060b14; border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 8px; font-size: 10.5px; overflow-x: auto; color: #7dd3fc; margin: 6px 0;
+    }
+    .copy-btn {
+      appearance: none; border: 1px solid #38bdf8; background: rgba(14, 165, 233, 0.16);
+      color: #e0f2fe; border-radius: 6px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+    }
+    .region-list { display: flex; flex-direction: column; gap: 5px; }
+    .region-item {
+      appearance: none; width: 100%; text-align: left; border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(30, 41, 59, 0.55); color: #e2e8f0; border-radius: 6px; padding: 6px 8px;
+      font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .region-item.active { border-color: #38bdf8; background: rgba(14, 165, 233, 0.18); }
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 1fr; grid-template-rows: auto 52vh 1fr; }
+      aside { border-left: none; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>earth3d · Global 3D Open-Data Readiness Atlas (L0–L4)</h1>
+      <div class="filters" id="filters"></div>
+    </header>
+    <div class="map-wrap" id="map-wrap">
+      <canvas id="map"></canvas>
+      <div class="tooltip" id="tooltip"></div>
+    </div>
+    <aside>
+      <div class="card" id="detail-card"></div>
+      <div class="card">
+        <div class="meta-k" style="margin-bottom:6px;font-weight:600">Catalog Regions (<span id="count-label">19</span>)</div>
+        <div class="region-list" id="region-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const LEVELS = {
+      l4_photoreal_lod2:   { code: "L4", label: "L4 · Live Photorealistic LoD2", color: "#a855f7" },
+      l3_open_lod2_ready:  { code: "L3", label: "L3 · Open Municipal LoD2 Ready", color: "#22c55e" },
+      l2_regional_high_res:{ code: "L2", label: "L2 · Regional High-Res + Aerial", color: "#38bdf8" },
+      l1_global_baseline:  { code: "L1", label: "L1 · Global Overture Baseline", color: "#eab308" },
+      l0_sparse_unverified:{ code: "L0", label: "L0 · Sparse / ML Height Needed", color: "#94a3b8" }
+    };
+
+    const REGIONS = [
+      { id:"nyc-lower", name:"Lower Manhattan & Bridges", country:"United States", level:"l4_photoreal_lod2", center:[-74.006,40.713], bbox:[-74.022,40.698,-73.988,40.73], buildings:"NYC CityGML DA_WISE_GML LoD2 + Overture + NYC 5zhs-2jue", aerial:"NYC OTI 2024 6-in Orthophotos + USGS NAIP", bridges:"Brooklyn & Manhattan 3D Bridges + OSM Overpass", license:"NYC Open Data + ODbL-1.0 + CC0", status:"Live Deployed", sources:"overture,nyc-opendata,nyc-citygml,bridges,dem,imagery" },
+      { id:"nyc-harbor", name:"NYC Harbor, Midtown & Hoboken", country:"United States", level:"l2_regional_high_res", center:[-73.99,40.745], bbox:[-74.048,40.696,-73.952,40.772], buildings:"Overture Maps + NYC Open Data 5zhs-2jue", aerial:"NYC OTI 2024 6-in + USGS ImageryOnly", bridges:"East River 3D Bridges", license:"ODbL-1.0 + NYC Open Data + CC0", status:"Live Deployed", sources:"overture,nyc-opendata,bridges,dem,imagery" },
+      { id:"nl-amsterdam", name:"Amsterdam (3D BAG)", country:"Netherlands", level:"l3_open_lod2_ready", center:[4.895,52.37], bbox:[4.865,52.35,4.93,52.39], buildings:"3D BAG CityJSON LoD2.2 (TU Delft) + Overture", aerial:"PDOK Luchtfoto 8cm Beeldmateriaal", bridges:"OSM Overpass Viaducts", license:"CC-BY-4.0 + ODbL-1.0", status:"CityJSON Ready", sources:"overture,dem,imagery --cityjson amsterdam.city.jsonl" },
+      { id:"jp-tokyo", name:"Tokyo Chiyoda & Minato (PLATEAU)", country:"Japan", level:"l3_open_lod2_ready", center:[139.76,35.66], bbox:[139.735,35.625,139.785,35.69], buildings:"MLIT Project PLATEAU CityGML LoD2 + Overture", aerial:"GSI Seamless Ortho Photo + SENTINEL-2", bridges:"Rainbow Bridge + OSM Overpass", license:"CC-BY-4.0 / MLIT Open + ODbL-1.0", status:"CityGML Ready", sources:"overture,bridges,dem,imagery --citygml plateau.gml" },
+      { id:"ch-zurich", name:"Zurich (SwissBUILDINGS3D)", country:"Switzerland", level:"l3_open_lod2_ready", center:[8.541,47.376], bbox:[8.51,47.355,8.565,47.395], buildings:"swisstopo swissBUILDINGS3D 3.0 CityGML + Overture", aerial:"swisstopo SWISSIMAGE 10cm", bridges:"OSM Overpass", license:"swisstopo Open Data + ODbL-1.0", status:"CityGML Ready", sources:"overture,dem,imagery --citygml zurich.gml" },
+      { id:"de-berlin", name:"Berlin Mitte (FIS-Broker LoD2)", country:"Germany", level:"l3_open_lod2_ready", center:[13.388,52.518], bbox:[13.35,52.5,13.43,52.535], buildings:"Berlin Geoportal LoD2 CityGML + Overture", aerial:"Berlin DOP20 RGBI TrueOrtho", bridges:"OSM Overpass", license:"dl-de/by-2-0 + ODbL-1.0", status:"CityGML Ready", sources:"overture,dem,imagery --citygml berlin.gml" },
+      { id:"fi-helsinki", name:"Helsinki Harbor (Kalasatama)", country:"Finland", level:"l3_open_lod2_ready", center:[24.945,60.172], bbox:[24.915,60.155,24.99,60.195], buildings:"Helsinki 3D+ CityGML / CityJSON LoD2 + Overture", aerial:"MML Ortophoto + Helsinki TrueOrtho", bridges:"OSM Overpass", license:"CC-BY-4.0 + ODbL-1.0", status:"LoD2 Adapter", sources:"overture,dem,imagery" },
+      { id:"fr-paris", name:"Paris Central (IGN BD TOPO)", country:"France", level:"l3_open_lod2_ready", center:[2.342,48.858], bbox:[2.31,48.842,2.375,48.875], buildings:"IGN BD TOPO + LiDAR HD roofer + Overture", aerial:"IGN BD ORTHO 20cm", bridges:"OSM Overpass", license:"Etalab Open License 2.0 + ODbL-1.0", status:"Roofer Ready", sources:"overture,dem,imagery" },
+      { id:"ca-montreal", name:"Montreal Downtown (CityGML)", country:"Canada", level:"l3_open_lod2_ready", center:[-73.567,45.505], bbox:[-73.595,45.49,-73.545,45.525], buildings:"Ville de Montreal 3D CityGML + Overture", aerial:"NRCan / Quebec Ortho", bridges:"OSM Overpass", license:"CC-BY-4.0 + ODbL-1.0", status:"CityGML Ready", sources:"overture,dem,imagery" },
+      { id:"sg-singapore", name:"Singapore Marina Bay", country:"Singapore", level:"l3_open_lod2_ready", center:[103.856,1.284], bbox:[103.84,1.27,103.875,1.3], buildings:"Overture Maps + OSM 3D parts", aerial:"OneMap / Sentinel-2 + SLA", bridges:"OSM Overpass", license:"ODbL-1.0 + SG Open Data", status:"Intake Planned", sources:"overture,bridges,dem,imagery" },
+      { id:"us-sf", name:"San Francisco & Golden Gate", country:"United States", level:"l2_regional_high_res", center:[-122.419,37.795], bbox:[-122.49,37.78,-122.385,37.835], buildings:"Overture Maps + DataSF + USGS 3DEP", aerial:"USGS ImageryOnly / NAIP", bridges:"Golden Gate + Bay Bridge Catalog + OSM", license:"ODbL-1.0 + CC0", status:"CLI Ready", sources:"overture,bridges,dem,imagery" },
+      { id:"us-chicago", name:"Chicago Loop", country:"United States", level:"l2_regional_high_res", center:[-87.628,41.882], bbox:[-87.645,41.868,-87.61,41.895], buildings:"Overture Maps + Chicago Open Data", aerial:"USGS ImageryOnly / NAIP", bridges:"OSM Overpass River Bridges", license:"ODbL-1.0 + CC0", status:"CLI Ready", sources:"overture,bridges,dem,imagery" },
+      { id:"us-delaware", name:"Delaware / Philadelphia Approach", country:"United States", level:"l2_regional_high_res", center:[-75.55,39.74], bbox:[-75.79,39.45,-75.4,39.84], buildings:"Overture Maps + FirstMap DE LiDAR", aerial:"USGS ImageryOnly / NAIP", bridges:"OSM Overpass", license:"ODbL-1.0 + CC0", status:"CLI Ready", sources:"overture,dem,imagery" },
+      { id:"gb-london", name:"London Financial & Tower Bridge", country:"United Kingdom", level:"l2_regional_high_res", center:[-0.085,51.511], bbox:[-0.105,51.498,-0.065,51.522], buildings:"Overture Maps + OSM 3D + EA LiDAR", aerial:"DEFRA Aerial + Sentinel-2", bridges:"Tower Bridge Catalog + OSM", license:"OGL-UK-3.0 + ODbL-1.0", status:"CLI Ready", sources:"overture,bridges,dem,imagery" },
+      { id:"au-sydney", name:"Sydney CBD & Harbour", country:"Australia", level:"l2_regional_high_res", center:[151.21,-33.864], bbox:[151.195,-33.88,151.225,-33.85], buildings:"Overture Maps + ELVIS NSW LiDAR", aerial:"NSW Spatial Services SIX Maps", bridges:"OSM Overpass", license:"CC-BY-4.0 + ODbL-1.0", status:"CLI Ready", sources:"overture,bridges,dem,imagery" },
+      { id:"br-saopaulo", name:"Sao Paulo Centro", country:"Brazil", level:"l1_global_baseline", center:[-46.635,-23.55], bbox:[-46.655,-23.565,-46.615,-23.535], buildings:"Overture Maps Global Release", aerial:"Sentinel-2 Cloudless / Terrarium DEM", bridges:"OSM Overpass", license:"ODbL-1.0", status:"Global Baseline", sources:"overture,bridges,dem" },
+      { id:"in-mumbai", name:"Mumbai Nariman Point", country:"India", level:"l1_global_baseline", center:[72.828,18.932], bbox:[72.815,18.918,72.845,18.948], buildings:"Overture Maps Global Release", aerial:"Sentinel-2 Cloudless / Terrarium DEM", bridges:"OSM Overpass", license:"ODbL-1.0", status:"Global Baseline", sources:"overture,bridges,dem" },
+      { id:"za-capetown", name:"Cape Town Bowl & Waterfront", country:"South Africa", level:"l1_global_baseline", center:[18.423,-33.918], bbox:[18.405,-33.935,18.44,-33.902], buildings:"Overture Maps Global Release", aerial:"City of Cape Town Aerial / Terrarium", bridges:"OSM Overpass", license:"ODbL-1.0", status:"Global Baseline", sources:"overture,bridges,dem" },
+      { id:"gl-nuuk", name:"Nuuk Harbor (Height Frontier)", country:"Greenland", level:"l0_sparse_unverified", center:[-51.72,64.18], bbox:[-51.755,64.165,-51.685,64.195], buildings:"OSM Footprints (sparse heights -> ML needed)", aerial:"ArcticDEM + Sentinel-2", bridges:"None", license:"ODbL-1.0 + CC-BY-4.0", status:"Height Inference Gap", sources:"overture,dem" }
+    ];
+
+    // Simplified vector landmass outlines (Natural Earth generalized coordinates)
+    const LANDMASSES = [
+      [[-168,66],[-162,70],[-130,70],[-95,74],[-82,70],[-64,62],[-55,52],[-66,44],[-76,35],[-81,25],[-90,29],[-97,26],[-87,21],[-83,10],[-78,8],[-92,14],[-105,20],[-112,28],[-117,32],[-125,48],[-136,58],[-152,60],[-166,55],[-168,66]],
+      [[-52,82],[-22,82],[-18,70],[-38,60],[-53,68],[-52,82]],
+      [[-78,9],[-62,10],[-50,0],[-35,-6],[-38,-18],[-48,-28],[-58,-38],[-66,-54],[-74,-52],[-72,-35],[-70,-18],[-81,-5],[-78,9]],
+      [[-10,36],[-9,43],[-2,43],[-5,48],[2,51],[8,54],[8,58],[5,62],[18,70],[30,70],[42,66],[60,70],[60,52],[42,42],[28,41],[22,38],[16,38],[12,44],[4,43],[-5,36],[-10,36]],
+      [[-6,49],[2,51],[2,58],[-5,58],[-6,49]],
+      [[-17,15],[-13,28],[-6,36],[10,37],[32,31],[43,12],[51,12],[41,-2],[40,-16],[34,-26],[20,-35],[15,-22],[12,-6],[9,4],[-8,5],[-17,15]],
+      [[43,-12],[50,-14],[47,-25],[43,-23],[43,-12]],
+      [[28,41],[40,42],[54,46],[60,52],[60,70],[95,76],[135,71],[175,66],[162,55],[140,54],[136,44],[129,35],[121,39],[121,25],[108,20],[103,2],[98,16],[88,22],[79,8],[68,23],[58,25],[48,30],[36,28],[35,36],[28,41]],
+      [[130,32],[136,34],[141,38],[145,44],[141,45],[138,37],[130,32]],
+      [[105,6],[117,6],[117,-3],[106,-7],[100,1],[105,6]],
+      [[114,-22],[122,-17],[132,-12],[142,-11],[153,-26],[150,-37],[138,-35],[128,-32],[115,-34],[114,-22]],
+      [[166,-46],[178,-38],[174,-35],[172,-43],[166,-46]]
+    ];
+
+    let activeLevel = "ALL";
+    let selectedId = REGIONS[0].id;
+    let hoveredId = null;
+
+    const canvas = document.getElementById("map");
+    const ctx = canvas.getContext("2d");
+    const tooltip = document.getElementById("tooltip");
+    const wrap = document.getElementById("map-wrap");
+
+    function proj(lon, lat, w, h) {
+      return [((lon + 180) / 360) * w, ((90 - lat) / 180) * h];
+    }
+
+    function filteredRegions() {
+      return activeLevel === "ALL" ? REGIONS : REGIONS.filter((r) => r.level === activeLevel);
+    }
+
+    function draw() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = wrap.clientWidth, h = wrap.clientHeight;
+      canvas.width = w * dpr; canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Graticule
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+      ctx.lineWidth = 1;
+      for (let lon = -150; lon <= 150; lon += 30) {
+        const [x] = proj(lon, 0, w, h);
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      for (let lat = -60; lat <= 60; lat += 30) {
+        const [, y] = proj(0, lat, w, h);
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      // Continents
+      ctx.fillStyle = "#172536";
+      ctx.strokeStyle = "rgba(100, 116, 139, 0.35)";
+      ctx.lineWidth = 1;
+      for (const poly of LANDMASSES) {
+        ctx.beginPath();
+        poly.forEach(([lon, lat], i) => {
+          const [x, y] = proj(lon, lat, w, h);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Regions
+      for (const r of filteredRegions()) {
+        const meta = LEVELS[r.level];
+        const [x, y] = proj(r.center[0], r.center[1], w, h);
+        const isSel = r.id === selectedId;
+        const isHov = r.id === hoveredId;
+
+        if (isSel) {
+          ctx.beginPath();
+          ctx.arc(x, y, 13, 0, Math.PI * 2);
+          ctx.fillStyle = meta.color + "33";
+          ctx.fill();
+          ctx.strokeStyle = meta.color;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, isSel ? 6.5 : (isHov ? 6 : 4.8), 0, Math.PI * 2);
+        ctx.fillStyle = meta.color;
+        ctx.fill();
+        ctx.strokeStyle = "#06111c";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+    }
+
+    function renderFilters() {
+      const box = document.getElementById("filters");
+      box.innerHTML = "";
+      const allBtn = document.createElement("button");
+      allBtn.className = "pill";
+      allBtn.textContent = `All (${REGIONS.length})`;
+      allBtn.setAttribute("aria-pressed", activeLevel === "ALL" ? "true" : "false");
+      allBtn.onclick = () => { activeLevel = "ALL"; renderAll(); };
+      box.appendChild(allBtn);
+
+      for (const [k, meta] of Object.entries(LEVELS)) {
+        const count = REGIONS.filter((r) => r.level === k).length;
+        const btn = document.createElement("button");
+        btn.className = "pill";
+        btn.setAttribute("aria-pressed", activeLevel === k ? "true" : "false");
+        btn.innerHTML = `<span class="dot" style="background:${meta.color}"></span>${meta.code} (${count})`;
+        btn.onclick = () => { activeLevel = k; renderAll(); };
+        box.appendChild(btn);
+      }
+    }
+
+    function renderDetails() {
+      const r = REGIONS.find((x) => x.id === selectedId) || REGIONS[0];
+      const meta = LEVELS[r.level];
+      const cmd = `./target/release/earth3d build-region --region ${r.id} --sources ${r.sources} --cache-dir cache --out-dir dist/${r.id}`;
+      const card = document.getElementById("detail-card");
+      card.innerHTML = `
+        <span class="badge" style="background:${meta.color}">${meta.label}</span>
+        <div style="font-size:14px;font-weight:700;color:#f8fafc;margin-bottom:4px">${r.name}</div>
+        <div class="meta-row"><span class="meta-k">Region ID:</span> <code>${r.id}</code> · <span class="meta-v">${r.country} (${r.status})</span></div>
+        <div class="meta-row"><span class="meta-k">Buildings:</span> <span class="meta-v">${r.buildings}</span></div>
+        <div class="meta-row"><span class="meta-k">Aerial / DEM:</span> <span class="meta-v">${r.aerial}</span></div>
+        <div class="meta-row"><span class="meta-k">3D Bridges:</span> <span class="meta-v">${r.bridges}</span></div>
+        <div class="meta-row"><span class="meta-k">License:</span> <span class="meta-v">${r.license}</span></div>
+        <div class="meta-k" style="margin-top:8px">Mechanic Build Command:</div>
+        <pre id="cmd-pre">${cmd}</pre>
+        <button class="copy-btn" id="copy-cmd">Copy Build Command</button>
+      `;
+      document.getElementById("copy-cmd").onclick = () => {
+        navigator.clipboard?.writeText(cmd);
+        document.getElementById("copy-cmd").textContent = "Copied ✓";
+      };
+    }
+
+    function renderList() {
+      const list = document.getElementById("region-list");
+      const items = filteredRegions();
+      document.getElementById("count-label").textContent = items.length;
+      list.innerHTML = "";
+      for (const r of items) {
+        const meta = LEVELS[r.level];
+        const btn = document.createElement("button");
+        btn.className = "region-item" + (r.id === selectedId ? " active" : "");
+        btn.innerHTML = `<span><span class="dot" style="background:${meta.color};margin-right:6px"></span>${r.name}</span><span style="color:#94a3b8">${meta.code}</span>`;
+        btn.onclick = () => { selectedId = r.id; renderAll(); };
+        list.appendChild(btn);
+      }
+    }
+
+    function renderAll() {
+      renderFilters();
+      renderDetails();
+      renderList();
+      draw();
+    }
+
+    function hitTest(ev) {
+      const rect = canvas.getBoundingClientRect();
+      const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+      let best = null, bestD = 18 * 18;
+      for (const r of filteredRegions()) {
+        const [x, y] = proj(r.center[0], r.center[1], rect.width, rect.height);
+        const d2 = (mx - x) ** 2 + (my - y) ** 2;
+        if (d2 < bestD) { bestD = d2; best = r; }
+      }
+      return { best, mx, my };
+    }
+
+    canvas.addEventListener("mousemove", (ev) => {
+      const { best, mx, my } = hitTest(ev);
+      hoveredId = best ? best.id : null;
+      if (best) {
+        const meta = LEVELS[best.level];
+        tooltip.style.display = "block";
+        tooltip.style.left = `${mx + 12}px`;
+        tooltip.style.top = `${my + 12}px`;
+        tooltip.innerHTML = `<strong style="color:${meta.color}">${meta.code}</strong> · <strong>${best.name}</strong><br/><span style="color:#94a3b8">${best.buildings}</span>`;
+      } else {
+        tooltip.style.display = "none";
+      }
+      draw();
+    });
+
+    canvas.addEventListener("click", (ev) => {
+      const { best } = hitTest(ev);
+      if (best) {
+        selectedId = best.id;
+        renderAll();
+      }
+    });
+
+    window.addEventListener("resize", draw);
+    renderAll();
+  </script>
+</body>
+</html>

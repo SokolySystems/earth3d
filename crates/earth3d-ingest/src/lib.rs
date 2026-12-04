@@ -1,5 +1,6 @@
-//! Pure-Rust multi-source open 3D building and raster ingestion for `earth3d`.
+//! Pure-Rust multi-source open 3D building, bridge, and raster ingestion for `earth3d`.
 
+pub mod bridges;
 pub mod citygml;
 pub mod cityjson;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod raster;
 pub mod store;
 pub mod wkb;
 
+pub use bridges::{fetch_bridges_in_bbox, known_bridges_in_bbox};
 pub use citygml::{fetch_nyc_citygml_3d, read_citygml_file, read_citygml_zip};
 pub use cityjson::read_cityjson_file;
 pub use error::IngestError;

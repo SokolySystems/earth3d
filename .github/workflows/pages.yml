@@ -46,16 +46,23 @@ jobs:
             earth3d-pages-nyc-lo2-
             earth3d-pages-nyc-harbor-
 
-      - name: Build NYC Lower LoD2 & NYC Harbor showcase data
+      - name: Build NYC Lower LoD2+Bridges, Far-Field Context & NYC Harbor PMTiles
         run: |
           ./target/release/earth3d build-region \
             --region nyc-lower \
-            --sources overture,nyc-opendata,nyc-citygml,dem,imagery \
+            --sources overture,nyc-opendata,nyc-citygml,bridges,dem,imagery \
             --cache-dir cache \
             --out-dir dist/nyc-lower
           ./target/release/earth3d build-region \
             --region nyc-harbor \
+            --exclude-bbox -74.022,40.698,-73.988,40.730 \
+            --min-height 16 \
             --sources overture,nyc-opendata,dem,imagery \
+            --cache-dir cache \
+            --out-dir dist/nyc-context
+          ./target/release/earth3d build-region \
+            --region nyc-harbor \
+            --sources overture,nyc-opendata,bridges,dem,imagery \
             --cache-dir cache \
             --out-dir dist/nyc-harbor
 
@@ -66,15 +73,17 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf _site
-          mkdir -p _site/styles _site/data/nyc-lower _site/data/nyc-harbor _site/api
+          mkdir -p _site/styles _site/data/nyc-lower _site/data/nyc-context _site/data/nyc-harbor _site/api
           cp -r book/build/. _site/
           cp book/photoreal-viewer.html _site/photoreal-viewer.html
+          cp book/coverage-map.html _site/coverage-map.html
           cp styles/*.json _site/styles/
           cp dist/nyc-lower/buildings.pmtiles _site/data/nyc-lower/
           cp dist/nyc-lower/buildings.pmtiles.sha256 _site/data/nyc-lower/
           cp dist/nyc-lower/manifest.json _site/data/nyc-lower/
           cp dist/nyc-lower/manifest.json.sha256 _site/data/nyc-lower/
           cp -r dist/nyc-lower/3dtiles _site/data/nyc-lower/
+          cp -r dist/nyc-context/3dtiles _site/data/nyc-context/
           cp dist/nyc-harbor/buildings.pmtiles _site/data/nyc-harbor/
           cp dist/nyc-harbor/buildings.pmtiles.sha256 _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json _site/data/nyc-harbor/

@@ -1,5 +1,6 @@
-//! Multi-tier building fusion, runway clearance, DEM/aerial enrichment, and 3D mesh generation.
+//! Multi-tier building fusion, runway clearance, DEM/aerial enrichment, and 3D building & bridge meshes.
 
+pub mod bridge_mesh;
 pub mod clearance;
 pub mod enrich;
 pub mod error;
@@ -8,6 +9,10 @@ pub mod mesh;
 pub mod roof;
 pub mod roofer;
 
+pub use bridge_mesh::{
+    BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, generate_bridges_mesh,
+    suppress_buildings_overlapping_bridges,
+};
 pub use clearance::{ExclusionPolygon, apply_airport_clearance, nyc_metro_runway_exclusions};
 pub use enrich::{EnrichOptions, enrich_buildings};
 pub use error::GeomError;

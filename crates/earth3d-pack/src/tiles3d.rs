@@ -5,10 +5,10 @@ use std::io::Write;
 use std::path::Path;
 
 use earth3d_core::{
-    BoundingVolume, BuildingRecord, GeoBbox, TileContent, TilesetAsset, TilesetJson, TilesetTile,
-    enu_to_ecef_matrix,
+    BoundingVolume, BridgeSpec, BuildingRecord, GeoBbox, TileContent, TilesetAsset, TilesetJson,
+    TilesetTile, enu_to_ecef_matrix,
 };
-use earth3d_geom::generate_tile_mesh;
+use earth3d_geom::{generate_bridges_mesh, generate_tile_mesh};
 use md5::{Digest, Md5};
 use rayon::prelude::*;
 use zip::write::SimpleFileOptions;
@@ -72,9 +72,25 @@ pub fn build_3dtiles_bundle(
     exploded_dir: &Path,
     tz_path: &Path,
 ) -> Result<Tiles3dBuildStats, PackError> {
+    build_3dtiles_bundle_with_bridges(buildings, &[], bounds, cfg, exploded_dir, tz_path)
+}
+
+/// Compiles `buildings` plus structural 3D `bridges` into OGC 3D Tiles 1.1 (`tileset.json` + `.glb` + `.3tz`).
+///
+/// # Errors
+///
+/// Returns [`PackError`] on encoding, ZIP packaging, or I/O failures.
+pub fn build_3dtiles_bundle_with_bridges(
+    buildings: &[BuildingRecord],
+    bridges: &[BridgeSpec],
+    bounds: GeoBbox,
+    cfg: &Tiles3dBuildConfig,
+    exploded_dir: &Path,
+    tz_path: &Path,
+) -> Result<Tiles3dBuildStats, PackError> {
     let mut leaves: Vec<LeafTask<'_>> = Vec::new();
     let refs: Vec<&BuildingRecord> = buildings.iter().collect();
-    let root_tile = partition_quadtree(
+    let mut root_tile = partition_quadtree(
         &refs,
         bounds,
         0,
@@ -89,7 +105,7 @@ pub fn build_3dtiles_bundle(
         source,
     })?;
 
-    let glb_payloads: Vec<(String, Vec<u8>)> = leaves
+    let mut glb_payloads: Vec<(String, Vec<u8>)> = leaves
         .par_iter()
         .filter_map(|leaf| {
             let mesh = generate_tile_mesh(&leaf.buildings, leaf.origin);
@@ -97,6 +113,11 @@ pub fn build_3dtiles_bundle(
             Some((leaf.tile_rel_path.clone(), glb))
         })
         .collect();
+
+    if let Some((rel, glb, tile)) = compile_bridges_leaf(bridges, bounds)? {
+        glb_payloads.push((rel, glb));
+        root_tile.children.push(tile);
+    }
 
     for (rel, bytes) in &glb_payloads {
         let path = exploded_dir.join(rel);
@@ -130,6 +151,37 @@ pub fn build_3dtiles_bundle(
         tileset_size_bytes,
         tileset_sha256_hex,
     })
+}
+
+fn compile_bridges_leaf(
+    bridges: &[BridgeSpec],
+    bounds: GeoBbox,
+) -> Result<Option<(String, Vec<u8>, TilesetTile)>, PackError> {
+    if bridges.is_empty() {
+        return Ok(None);
+    }
+    let center = bounds.center();
+    let mesh = generate_bridges_mesh(bridges, (center.lon, center.lat, 0.0));
+    if mesh.positions.is_empty() {
+        return Ok(None);
+    }
+    let (glb, _) = encode_glb_quantized(&mesh)?;
+    let max_h = bridges
+        .iter()
+        .map(|b| f64::from(b.tower_height_m.max(b.deck_clearance_m)))
+        .fold(50.0_f64, f64::max);
+    let rel = "tiles/bridges.glb".to_string();
+    let tile = TilesetTile {
+        bounding_volume: BoundingVolume {
+            region: bbox_to_region(bounds, -5.0, max_h),
+        },
+        geometric_error: 0.0,
+        refine: Some("ADD".to_string()),
+        transform: Some(enu_to_ecef_matrix(center.lon, center.lat, 0.0)),
+        content: Some(TileContent { uri: rel.clone() }),
+        children: Vec::new(),
+    };
+    Ok(Some((rel, glb, tile)))
 }
 
 fn make_leaf_tile<'a>(
@@ -378,94 +430,4 @@ fn compute_3tz_index(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use earth3d_core::{BuildingClass, FootprintPolygon, LonLat, RoofShape, SourceTier};
-
-    fn sample_test_building() -> BuildingRecord {
-        BuildingRecord {
-            id: "test_bldg".to_string(),
-            parent_id: None,
-            is_part: false,
-            has_parts: false,
-            tier: SourceTier::Tier1MunicipalLod2,
-            source: "test".to_string(),
-            footprint: FootprintPolygon {
-                exterior: vec![
-                    LonLat {
-                        lon: -73.986,
-                        lat: 40.748,
-                    },
-                    LonLat {
-                        lon: -73.985,
-                        lat: 40.748,
-                    },
-                    LonLat {
-                        lon: -73.985,
-                        lat: 40.749,
-                    },
-                    LonLat {
-                        lon: -73.986,
-                        lat: 40.749,
-                    },
-                ],
-                interiors: Vec::new(),
-            },
-            height_m: 42.0,
-            min_height_m: 0.0,
-            ground_elev_m: 12.0,
-            skirt_depth_m: 3.0,
-            num_floors: Some(12),
-            floor_height_m: 3.5,
-            roof_shape: RoofShape::Gabled,
-            roof_height_m: 3.5,
-            roof_direction_deg: None,
-            roof_rgb: [150, 120, 110],
-            facade_rgb: None,
-            facade_style_id: 2,
-            class: BuildingClass::Commercial,
-            explicit_lod2: None,
-        }
-    }
-
-    #[test]
-    fn builds_valid_3tz_with_sorted_md5_index() {
-        let rec = sample_test_building();
-        let bounds = GeoBbox::new(-73.99, 40.74, -73.98, 40.75).expect("bounds");
-        let tmp_dir = std::env::temp_dir().join("earth3d_test_3tz");
-        drop(fs::remove_dir_all(&tmp_dir));
-        let tz_path = tmp_dir.join("out.3tz");
-        let stats = build_3dtiles_bundle(
-            &[rec],
-            bounds,
-            &Tiles3dBuildConfig::default(),
-            &tmp_dir.join("3dtiles"),
-            &tz_path,
-        )
-        .expect("build 3dtiles");
-        assert_eq!(stats.glb_count, 1);
-
-        let raw = fs::read(&tz_path).expect("read 3tz");
-        let mut archive = ZipArchive::new(std::io::Cursor::new(&raw)).expect("zip");
-        let mut idx_bytes = Vec::new();
-        {
-            use std::io::Read;
-            archive
-                .by_name("@3dtilesIndex1@")
-                .expect("index entry")
-                .read_to_end(&mut idx_bytes)
-                .expect("read index");
-        }
-        assert_eq!(idx_bytes.len(), 2 * 24);
-        let tileset_md5: [u8; 16] = Md5::digest(b"tileset.json").into();
-        let entry = idx_bytes
-            .as_chunks::<24>()
-            .0
-            .iter()
-            .find(|c| c[..16] == tileset_md5)
-            .expect("tileset entry in index");
-        let off = u64::from_le_bytes(entry[16..24].try_into().expect("8 bytes")) as usize;
-        assert_eq!(&raw[off..off + 4], b"PK\x03\x04");
-        drop(fs::remove_dir_all(&tmp_dir));
-    }
-}
+mod tests;

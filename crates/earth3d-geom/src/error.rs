@@ -8,7 +8,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum GeomError {
     /// Filesystem I/O failure.
-    #[error("I/O failed at {path}: {source}")]
+    #[error("I/O failed at {}: {source}", path.display())]
     Io {
         /// Path involved.
         path: PathBuf,

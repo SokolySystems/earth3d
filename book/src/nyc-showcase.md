@@ -1,12 +1,14 @@
 # NYC Lower & Midtown Manhattan + Hoboken 3D Showcase
 
-## 1. Photorealistic OGC 3D Tiles 1.1 LoD2 + WebGL2 PBR (`nyc-lower`)
+## 1. Photorealistic OGC 3D Tiles 1.1 LoD2 + 3D Bridges + WebGL2 PBR (`nyc-lower` + `nyc-context`)
 
-Streams **`nyc-lower`** OGC 3D Tiles 1.1 (`tileset.json` + `52` `KHR_mesh_quantization` `.glb` payloads, `12,790` fused buildings combining **NYC CityGML `DA_WISE_GML` LoD2** roofs/setbacks/spires + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center):
+Streams **`nyc-lower`** OGC 3D Tiles 1.1 (`tileset.json` + `29` `KHR_mesh_quantization` `.glb` payloads including `tiles/bridges.glb`, `6,714` deduplicated fused buildings combining **NYC CityGML `DA_WISE_GML` LoD2** roofs/setbacks/spires + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center) plus **`nyc-context`** (`93` outer-ring `.glb` payloads, `24,906` towers `>= 16 m` extending across Midtown, Brooklyn, and Jersey City):
 
-- **Real NYC 2024 6-inch Aerial Orthophotography**: Projected dynamically onto 3D LoD2 roofs and draped across AWS Terrarium DEM terrain.
-- **Anti-Aliased Metric PBR Facades**: Custom GLSL shader (`fwidth()` anti-aliased) renders curtain-wall glass reflections, Art Deco limestone setbacks, brownstone brick masonry, lobby arcades, street-canyon ambient occlusion, and Day / Golden Hour / Dusk-Night window emissives.
-- **Real-Time Shadows & Foliage**: `2048×2048` `PCFSoftShadowMap` directional sunlight, ACES Filmic tone mapping, and orthophoto-aligned instanced 3D park canopies across Battery Park, Bowling Green, WTC Plaza, and City Hall Park.
+- **3D Bridges (`bridges.glb`)**: Sculpted twin-leg Gothic stone Brooklyn Bridge & painted-steel Manhattan Bridge roadway girders, dashed asphalt decks, parabolic catenary main cables, vertical suspenders, and diagonal stays, while suppressing overlapping boxy bridge-tower footprints.
+- **Real NYC 2024 6-inch Aerial Orthophotography & Rippled Harbor Water**: Projected dynamically onto LoD2 roofs and Terrarium DEM terrain, with DEM+spectral coastal water masking driving animated olive-teal river ripples, Fresnel sky reflection, and seamless horizon feathering.
+- **Anti-Aliased Metric PBR Facades & Forest Canopies**: `fwidth()`-antialiased curtain-wall glass (with Fresnel sky sheen on supertalls), Art Deco limestone ledges, brownstone masonry, ACES Filmic tone mapping, real-time `PCFSoftShadowMap` directional sunlight, and unobstructed Battery Park multi-lobe trees.
+
+Also see the [**Global Coverage & Readiness Atlas (`L0`–`L4`)**](./coverage.md), [**Global Rollout Workflow**](./global-workflow.md), and [**`maplibre-rs-experimental` Photorealism Audit**](./maplibre-rs-audit.md).
 
 <div class="example-map">
   <iframe
@@ -103,17 +105,17 @@ Visualizes how `earth3d-geom` merges multi-source geometries without z-fighting 
   </iframe>
 </div>
 
-## Verified Build Metrics (`nyc-lower` LoD2 & `nyc-harbor`)
+## Verified Build Metrics (`nyc-lower` LoD2+Bridges, `nyc-context`, `nyc-harbor`)
 
-| Metric | `nyc-lower` (LoD2 OGC 3D Tiles) | `nyc-harbor` (Harbor & Midtown PMTiles) |
-|---|---|---|
-| Bounding box | `[-74.0220, 40.6980, -73.9880, 40.7300]` | `[-74.0480, 40.6960, -73.9520, 40.7720]` |
-| Raw ingested records | `9,720` Overture + `6,043` NYC Open Data + `6,226` NYC CityGML LoD2 | `64,533` Overture + `32,422` NYC Open Data |
-| Fused 3D geometries | `12,790` (`569` parents suppressed, `5,664` municipal merges) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
-| Max building height | `547.7 m` | `541.0 m` |
-| `buildings.pmtiles` (`z10..=z15`) | `4,017,554 bytes` (`40` MVT tiles) | `18,895,949 bytes` (`155` MVT tiles) |
-| OGC 3D Tiles 1.1 (`3dtiles/`) | `52` `.glb`s (`54 MB` exploded / `56,548,743 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
-| `ml_ground_truth.jsonl` | `6,689,972 bytes` (`12,790` rows) | `33,781,888 bytes` (`65,052` rows) |
+| Metric | `nyc-lower` (LoD2 + 3D Bridges) | `nyc-context` (Midtown/Harbor `>=16m`) | `nyc-harbor` (Harbor & Midtown PMTiles) |
+|---|---|---|---|
+| Bounding box | `[-74.0220, 40.6980, -73.9880, 40.7300]` | `[-74.0480, 40.6960, -73.9520, 40.7720]` (excl. core) | `[-74.0480, 40.6960, -73.9520, 40.7720]` |
+| Raw ingested records | `9,720` Overture + `6,043` NYC Open Data + `6,226` CityGML + `2` Bridges | `64,533` Overture + `32,422` NYC Open Data | `64,533` Overture + `32,422` NYC Open Data |
+| Fused 3D geometries | `6,714` (`569` parents suppressed, `11,759` merges, `2` bridge towers cleared) | `24,906` retained (`>= 16 m` outer ring) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
+| Max building height | `547.7 m` | `472.4 m` | `541.0 m` |
+| `buildings.pmtiles` (`z10..=z15`) | `1,947,849 bytes` (`40` MVT tiles) | `—` (`139` tiles) | `18,895,949 bytes` (`155` MVT tiles) |
+| OGC 3D Tiles 1.1 (`3dtiles/`) | `29` `.glb`s incl. `bridges.glb` (`37 MB` exploded / `38,593,493 B` `.3tz`) | `93` `.glb`s (`70 MB` exploded / `73,038,285 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
+| `ml_ground_truth.jsonl` | `3,583,320 bytes` (`6,714` rows) | `12,950,991 bytes` (`24,906` rows) | `33,781,888 bytes` (`65,052` rows) |
 
 ## Native `maplibre-rs-experimental` Streaming
 

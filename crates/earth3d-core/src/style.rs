@@ -138,12 +138,12 @@ pub fn parse_color_hex_or_name(raw: &str) -> Option<[u8; 3]> {
 #[must_use]
 pub const fn default_facade_rgb(style_id: u16) -> [u8; 3] {
     match style_id {
-        FACADE_STYLE_COMMERCIAL_GLASS => [68, 82, 94],
-        FACADE_STYLE_RESIDENTIAL_BRICK => [126, 94, 82],
-        FACADE_STYLE_CONCRETE_MIDRISE => [134, 132, 126],
-        FACADE_STYLE_INDUSTRIAL => [102, 108, 114],
-        FACADE_STYLE_SUBURBAN_SIDING => [146, 138, 128],
-        FACADE_STYLE_LANDMARK_STONE => [154, 146, 134],
-        _ => [136, 134, 130],
+        FACADE_STYLE_COMMERCIAL_GLASS => [52, 68, 82],
+        FACADE_STYLE_RESIDENTIAL_BRICK => [136, 92, 74],
+        FACADE_STYLE_CONCRETE_MIDRISE => [132, 128, 122],
+        FACADE_STYLE_INDUSTRIAL => [96, 104, 112],
+        FACADE_STYLE_SUBURBAN_SIDING => [146, 138, 126],
+        FACADE_STYLE_LANDMARK_STONE => [156, 146, 130],
+        _ => [132, 130, 126],
     }
 }

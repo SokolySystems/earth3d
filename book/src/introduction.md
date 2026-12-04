@@ -20,7 +20,10 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 
 ## Live Published Artifacts & Links
 
-- **Live NYC 3D Showcase (LoD2 PBR + `maplibre-rs` Views):** [NYC Harbor & Midtown 3D Showcase](./nyc-showcase.md)
+- **Live NYC 3D Showcase (LoD2 PBR + 3D Bridges + `maplibre-rs` Views):** [NYC Harbor & Midtown 3D Showcase](./nyc-showcase.md)
+- **Global Coverage & Readiness Atlas (`L0`–`L4`):** [Global Coverage Map](./coverage.md) · [Interactive Atlas](./coverage-map.html)
+- **Mechanic Global Rollout Workflow:** [Expanding Worldwide](./global-workflow.md)
+- **`maplibre-rs-experimental` Engineering Audit:** [Shadows, Textures & PBR Audit](./maplibre-rs-audit.md)
 - **Interactive Lower Manhattan LoD2 PBR Viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
 - **Live Lower Manhattan LoD2 Tileset:** [`data/nyc-lower/3dtiles/tileset.json`](https://luofang34.github.io/earth3d/data/nyc-lower/3dtiles/tileset.json)
 - **Live Harbor PMTiles Archive:** `pmtiles://https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles` ([download](https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles))
@@ -32,8 +35,8 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 ## Quickstart
 
 ```bash
-# List built-in test regions (nyc-harbor, nyc-midtown, nyc-manhattan, nyc-corridor, nyc-metro, us-delaware)
-cargo run --release -p earth3d-cli -- regions
+# List built-in test regions & global L0-L4 coverage catalog
+cargo run --release -p earth3d-cli -- coverage
 
 # Build Lower & Midtown Manhattan + Hoboken end-to-end from live open data
 cargo run --release -p earth3d-cli -- build-region \

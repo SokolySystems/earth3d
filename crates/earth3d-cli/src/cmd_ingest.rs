@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use earth3d_core::{BuildingRecord, GeoBbox, SourceProvenance, find_region_preset};
+use earth3d_core::{
+    BuildingRecord, GeoBbox, SourceProvenance, find_coverage_region, find_region_preset,
+};
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, HttpCache, IngestedDataset, citygml::CityGmlCrs,
     fetch_nyc_citygml_3d, fetch_nyc_footprints, fetch_overture_buildings, read_citygml_file,
@@ -17,9 +19,13 @@ pub fn resolve_region(
     bbox: Option<&str>,
 ) -> Result<(String, GeoBbox), CliError> {
     if let Some(slug) = region {
-        let preset = find_region_preset(slug)
-            .ok_or_else(|| CliError::Arg(format!("unknown region preset '{slug}'")))?;
-        return Ok((preset.id.to_string(), preset.bbox));
+        if let Some(preset) = find_region_preset(slug) {
+            return Ok((preset.id.to_string(), preset.bbox));
+        }
+        if let Some(cov) = find_coverage_region(slug) {
+            return Ok((cov.id.to_string(), cov.bbox));
+        }
+        return Err(CliError::Arg(format!("unknown region preset '{slug}'")));
     }
     if let Some(csv) = bbox {
         let parsed = GeoBbox::parse_csv(csv)

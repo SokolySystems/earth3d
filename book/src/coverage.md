@@ -1,0 +1,58 @@
+# Global Coverage & Data Readiness Levels
+
+`earth3d` tracks regional readiness across **5 explicit tiers (`L0`–`L4`)** so contributors and automated pipelines can expand coverage mechanically city by city around the globe. You can also query the live machine-readable catalog directly from the CLI:
+
+```bash
+earth3d coverage
+earth3d coverage --format json
+```
+
+## 1. Interactive Global Coverage Map
+
+Filter by readiness tier (`L0`–`L4`), hover markers for source summaries, or click any city to inspect its license, open datasets, and ready-to-run build command.
+
+<div class="example-map">
+  <iframe
+    src="./coverage-map.html"
+    title="earth3d Global Open-Data Readiness Coverage Map"
+    loading="lazy">
+  </iframe>
+</div>
+<p class="map-caption">
+  Self-contained global readiness atlas backed by <code>GLOBAL_COVERAGE_CATALOG</code> ·
+  <a href="./coverage-map.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
+</p>
+
+## 2. Data Readiness Level Definitions
+
+| Level | Meaning | Building Geometry | Imagery / Elevation | Water & Bridges |
+|---|---|---|---|---|
+| **L4** | **Photorealistic LoD2 (Live)** | Municipal CityGML/CityJSON LoD2 roofs, setbacks, spires fused with Overture & municipal heights | Regional `< 1 ft` orthophotos + Terrarium DEM + ortho-projected rooftops | Animated PBR harbor water + sculpted 3D bridges + outer skyline context |
+| **L3** | **Open LoD2 Ready** | Open CityGML / CityJSON LoD2.2 or airborne LiDAR `roofer` ready (`--citygml` / `--cityjson`) | National/municipal ortho (`8 cm`–`20 cm`) + DEM | Catalog + OSM Overpass bridges |
+| **L2** | **Regional High-Res** | Fused Overture `building_part`s + municipal 2.5D LiDAR heights | National imagery (`USGSImageryOnly` / NAIP) + DEM | Catalog + OSM Overpass bridges |
+| **L1** | **Global Overture Baseline** | Global Overture GeoParquet + OSM tags everywhere on Earth | Sentinel-2 cloudless + Terrarium DEM | OSM Overpass viaducts |
+| **L0** | **Sparse / Height Frontier** | Incomplete footprints or missing heights; needs ML height estimation (`roofer` / stereo) | Coarse global DEM | Minimal |
+
+## 3. Global Rollout Matrix
+
+| Slug (`--region`) | City / Metro | Readiness | Open 3D Sources | Aerial & DEM | Status |
+|---|---|---|---|---|---|
+| `nyc-lower` | Lower Manhattan, USA | **L4** | NYC CityGML `DA_WISE_GML` + Overture + `5zhs-2jue` | NYC OTI 2024 6-in Ortho + Terrarium | Live Deployed |
+| `nyc-harbor` | NYC Harbor & Midtown, USA | **L2** | Overture + NYC Open Data + East River Bridges | NYC OTI 2024 + USGS ImageryOnly | Live Deployed |
+| `nl-amsterdam` | Amsterdam, Netherlands | **L3** | 3D BAG CityJSON LoD2.2 + Overture | PDOK Luchtfoto 8cm | CityJSON Ready |
+| `jp-tokyo` | Tokyo Chiyoda & Minato, Japan | **L3** | MLIT PLATEAU CityGML LoD2 + Overture | GSI Seamless Ortho + Rainbow Bridge | CityGML Ready |
+| `ch-zurich` | Zurich, Switzerland | **L3** | swisstopo swissBUILDINGS3D 3.0 + Overture | swisstopo SWISSIMAGE 10cm | CityGML Ready |
+| `de-berlin` | Berlin Mitte, Germany | **L3** | Berlin Geoportal CityGML LoD2 + Overture | Berlin DOP20 TrueOrtho | CityGML Ready |
+| `fi-helsinki` | Helsinki Harbor, Finland | **L3** | Helsinki 3D+ CityGML / CityJSON + Overture | MML Ortophoto + TrueOrtho | LoD2 Adapter |
+| `fr-paris` | Paris Central, France | **L3** | IGN BD TOPO + LiDAR HD `roofer` + Overture | IGN BD ORTHO 20cm | Roofer Ready |
+| `ca-montreal` | Montreal Downtown, Canada | **L3** | Ville de Montreal 3D CityGML + Overture | NRCan / Quebec Ortho | CityGML Ready |
+| `sg-singapore` | Singapore Marina Bay | **L3** | Overture + OSM 3D parts | OneMap / SLA + Sentinel-2 | Intake Planned |
+| `us-sf` | San Francisco & Golden Gate | **L2** | Overture + DataSF + Golden Gate 3D | USGS ImageryOnly / NAIP | CLI Ready |
+| `us-chicago` | Chicago Loop | **L2** | Overture + Chicago Open Data | USGS ImageryOnly / NAIP | CLI Ready |
+| `us-delaware` | Delaware / Philadelphia Corridor | **L2** | Overture + FirstMap DE | USGS ImageryOnly / NAIP | CLI Ready |
+| `gb-london` | London & Tower Bridge | **L2** | Overture + EA LiDAR + Tower Bridge 3D | DEFRA Aerial + Sentinel-2 | CLI Ready |
+| `au-sydney` | Sydney CBD & Harbour | **L2** | Overture + ELVIS NSW LiDAR | NSW SIX Maps | CLI Ready |
+| `br-saopaulo` | Sao Paulo Centro | **L1** | Overture Maps Global Release | Terrarium DEM + Sentinel-2 | Global Baseline |
+| `in-mumbai` | Mumbai Nariman Point | **L1** | Overture Maps Global Release | Terrarium DEM + Sentinel-2 | Global Baseline |
+| `za-capetown` | Cape Town Waterfront | **L1** | Overture Maps Global Release | Cape Town Aerial / Terrarium | Global Baseline |
+| `gl-nuuk` | Nuuk Harbor (Height Frontier) | **L0** | Sparse OSM footprints | ArcticDEM + Sentinel-2 | Height Inference Gap |

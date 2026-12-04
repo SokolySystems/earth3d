@@ -2,15 +2,20 @@
 
 use std::path::Path;
 
-use earth3d_core::{ArtifactKind, ArtifactRecord, RegionManifest, RegionStats, SourceProvenance};
+use earth3d_core::{
+    ArtifactKind, ArtifactRecord, BridgeSpec, GeoBbox, RegionManifest, RegionStats,
+    SourceProvenance,
+};
 use earth3d_geom::{
     EnrichOptions, apply_airport_clearance, clearance::load_exclusions_geojson, enrich_buildings,
-    fuse_buildings, nyc_metro_runway_exclusions,
+    fuse_buildings, nyc_metro_runway_exclusions, suppress_buildings_overlapping_bridges,
 };
-use earth3d_ingest::{AerialRoofSampler, HttpCache, TerrariumDemSampler, load_dataset};
+use earth3d_ingest::{
+    AerialRoofSampler, HttpCache, TerrariumDemSampler, fetch_bridges_in_bbox, load_dataset,
+};
 use earth3d_pack::{
-    PmtilesBuildConfig, Tiles3dBuildConfig, build_3dtiles_bundle, build_pmtiles_archive,
-    export_ml_ground_truth,
+    PmtilesBuildConfig, Tiles3dBuildConfig, build_3dtiles_bundle,
+    build_3dtiles_bundle_with_bridges, build_pmtiles_archive, export_ml_ground_truth,
 };
 use earth3d_publish::write_manifest_and_sidecars;
 use time::OffsetDateTime;
@@ -97,8 +102,11 @@ pub fn run_build_region(
     min_zoom: u8,
     max_zoom: u8,
     exclusions_path: Option<&Path>,
+    exclude_bbox_csv: Option<&str>,
+    min_height_m: f32,
 ) -> Result<(), CliError> {
     let (region_id, resolved_bbox) = resolve_region(region, bbox)?;
+    let exclude_box = parse_optional_bbox(exclude_bbox_csv)?;
     let mut dataset = ingest_into_dataset(
         &region_id,
         resolved_bbox,
@@ -117,6 +125,7 @@ pub fn run_build_region(
         fusion_report.suppressed_parents,
         fusion_report.municipal_merged
     );
+    apply_region_filters(&mut fused, exclude_box, min_height_m);
 
     let exclusions = match exclusions_path {
         Some(p) => load_exclusions_geojson(p)?,
@@ -125,17 +134,86 @@ pub fn run_build_region(
     let airport_clipped = apply_airport_clearance(&mut fused, &exclusions);
     println!("airport clearance removed/clipped {airport_clipped} encroaching footprints");
 
+    let bridges = maybe_fetch_bridges(
+        sources_csv,
+        cache_dir,
+        resolved_bbox,
+        &mut fused,
+        &mut dataset.sources,
+    )?;
+
     enrich_region_rasters(sources_csv, cache_dir, &mut fused, &mut dataset.sources)?;
     compile_region_artifacts(
         &region_id,
         resolved_bbox,
         dataset.sources,
         &fused,
+        &bridges,
         airport_clipped,
         out_dir,
         min_zoom,
         max_zoom,
     )
+}
+
+fn parse_optional_bbox(csv: Option<&str>) -> Result<Option<GeoBbox>, CliError> {
+    let Some(raw) = csv else {
+        return Ok(None);
+    };
+    let parsed = GeoBbox::parse_csv(raw)
+        .ok_or_else(|| CliError::Arg(format!("invalid --exclude-bbox '{raw}'")))?;
+    Ok(Some(parsed))
+}
+
+fn apply_region_filters(
+    fused: &mut Vec<earth3d_core::BuildingRecord>,
+    exclude_box: Option<GeoBbox>,
+    min_height_m: f32,
+) {
+    if exclude_box.is_none() && min_height_m <= 0.0 {
+        return;
+    }
+    let before = fused.len();
+    fused.retain(|rec| {
+        if min_height_m > 0.0 && rec.height_m < min_height_m {
+            return false;
+        }
+        if let Some(ex) = exclude_box
+            && let Some(c) = rec.footprint.centroid()
+            && ex.contains_point(c.lon, c.lat)
+        {
+            return false;
+        }
+        true
+    });
+    println!(
+        "region filters retained {}/{} buildings",
+        fused.len(),
+        before
+    );
+}
+
+fn maybe_fetch_bridges(
+    sources_csv: &str,
+    cache_dir: &Path,
+    bbox: GeoBbox,
+    fused: &mut Vec<earth3d_core::BuildingRecord>,
+    sources: &mut Vec<SourceProvenance>,
+) -> Result<Vec<BridgeSpec>, CliError> {
+    let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
+    if !requested.contains(&"bridges") {
+        return Ok(Vec::new());
+    }
+    let cache = HttpCache::new(cache_dir)?;
+    let (bridges, prov) = fetch_bridges_in_bbox(&cache, bbox);
+    let removed = suppress_buildings_overlapping_bridges(fused, &bridges);
+    println!(
+        "ingested {} 3D bridges from {} (suppressed {removed} overlapping bridge-tower footprints)",
+        bridges.len(),
+        prov.source
+    );
+    sources.push(prov);
+    Ok(bridges)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -144,6 +222,7 @@ fn compile_region_artifacts(
     resolved_bbox: earth3d_core::GeoBbox,
     sources: Vec<SourceProvenance>,
     fused: &[earth3d_core::BuildingRecord],
+    bridges: &[BridgeSpec],
     airport_clipped: usize,
     out_dir: &Path,
     min_zoom: u8,
@@ -160,8 +239,9 @@ fn compile_region_artifacts(
         ..PmtilesBuildConfig::default()
     };
     let pm_stats = build_pmtiles_archive(fused, resolved_bbox, &pm_cfg, &pmtiles_path)?;
-    let tz_stats = build_3dtiles_bundle(
+    let tz_stats = build_3dtiles_bundle_with_bridges(
         fused,
+        bridges,
         resolved_bbox,
         &Tiles3dBuildConfig::default(),
         &out_dir.join("3dtiles"),

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use earth3d_core::REGION_PRESETS;
+use earth3d_core::{GLOBAL_COVERAGE_CATALOG, REGION_PRESETS};
 
 use crate::error::CliError;
 
@@ -23,6 +23,16 @@ fn build_cli() -> Command {
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(Command::new("regions").about("List built-in test regions and bounding boxes"))
+        .subcommand(
+            Command::new("coverage")
+                .about("Show global open 3D data readiness catalog (L0..L4)")
+                .arg(
+                    Arg::new("format")
+                        .long("format")
+                        .default_value("table")
+                        .value_parser(["table", "json"]),
+                ),
+        )
         .subcommand(cmd_ingest_def())
         .subcommand(cmd_build_pmtiles_def())
         .subcommand(cmd_build_3dtiles_def())
@@ -37,7 +47,12 @@ fn cmd_ingest_def() -> Command {
     Command::new("ingest")
         .about("Ingest open geospatial sources into intermediate JSONL")
         .arg(Arg::new("region").long("region").value_name("PRESET"))
-        .arg(Arg::new("bbox").long("bbox").value_name("W,S,E,N"))
+        .arg(
+            Arg::new("bbox")
+                .long("bbox")
+                .value_name("W,S,E,N")
+                .allow_hyphen_values(true),
+        )
         .arg(
             Arg::new("sources")
                 .long("sources")
@@ -95,13 +110,15 @@ fn cmd_build_region_def() -> Command {
     Command::new("build-region")
         .about("End-to-end pipeline (ingest -> fuse -> clearance -> enrich -> PMTiles + 3D Tiles + ML)")
         .arg(Arg::new("region").long("region"))
-        .arg(Arg::new("bbox").long("bbox"))
+        .arg(Arg::new("bbox").long("bbox").allow_hyphen_values(true))
         .arg(Arg::new("sources").long("sources").default_value("overture,nyc-opendata,dem,imagery"))
         .arg(Arg::new("cache-dir").long("cache-dir").default_value("cache"))
         .arg(Arg::new("out-dir").long("out-dir").required(true))
         .arg(Arg::new("min-zoom").long("min-zoom").default_value("10"))
         .arg(Arg::new("max-zoom").long("max-zoom").default_value("15"))
         .arg(Arg::new("exclusions").long("exclusions"))
+        .arg(Arg::new("exclude-bbox").long("exclude-bbox").value_name("W,S,E,N").allow_hyphen_values(true))
+        .arg(Arg::new("min-height").long("min-height").default_value("0"))
 }
 
 fn cmd_inspect_def() -> Command {
@@ -166,6 +183,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             }
             Ok(())
         }
+        Some(("coverage", m)) => run_coverage_cmd(opt_str(m, "format").unwrap_or("table")),
         Some(("ingest", m)) => run_ingest_cmd(m),
         Some(("build-pmtiles", m)) => cmd_build::run_build_pmtiles(
             &req_path(m, "in")?,
@@ -220,6 +238,26 @@ fn run_ingest_cmd(m: &ArgMatches) -> Result<(), CliError> {
     )
 }
 
+fn run_coverage_cmd(format: &str) -> Result<(), CliError> {
+    if format == "json" {
+        let json = serde_json::to_string_pretty(GLOBAL_COVERAGE_CATALOG)
+            .map_err(|err| CliError::Arg(format!("coverage json error: {err}")))?;
+        println!("{json}");
+        return Ok(());
+    }
+    println!("{:<15} {:<24} {:<30} STATUS", "REGION", "CITY", "READINESS");
+    for r in GLOBAL_COVERAGE_CATALOG {
+        println!(
+            "{:<15} {:<24} {:<30} {}",
+            r.id,
+            r.name,
+            r.level.label(),
+            r.status
+        );
+    }
+    Ok(())
+}
+
 fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
     cmd_build::run_build_region(
         opt_str(m, "region"),
@@ -230,6 +268,8 @@ fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
         parse_u8(m, "min-zoom")?,
         parse_u8(m, "max-zoom")?,
         opt_path(m, "exclusions").as_deref(),
+        opt_str(m, "exclude-bbox"),
+        parse_f32(m, "min-height")?,
     )
 }
 
@@ -260,5 +300,11 @@ fn parse_u16(m: &ArgMatches, k: &str) -> Result<u16, CliError> {
 fn parse_usize(m: &ArgMatches, k: &str) -> Result<usize, CliError> {
     let raw = opt_str(m, k).ok_or_else(|| CliError::Arg(format!("missing --{k}")))?;
     raw.parse::<usize>()
+        .map_err(|err| CliError::Arg(format!("invalid --{k} '{raw}': {err}")))
+}
+
+fn parse_f32(m: &ArgMatches, k: &str) -> Result<f32, CliError> {
+    let raw = opt_str(m, k).ok_or_else(|| CliError::Arg(format!("missing --{k}")))?;
+    raw.parse::<f32>()
         .map_err(|err| CliError::Arg(format!("invalid --{k} '{raw}': {err}")))
 }

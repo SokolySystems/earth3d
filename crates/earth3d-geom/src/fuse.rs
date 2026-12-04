@@ -2,7 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use earth3d_core::{BuildingClass, BuildingRecord, GeoBbox, LonLat, RoofShape, SourceTier};
+use earth3d_core::{
+    BuildingClass, BuildingRecord, FACADE_STYLE_COMMERCIAL_GLASS, FACADE_STYLE_CONCRETE_MIDRISE,
+    FACADE_STYLE_LANDMARK_STONE, FACADE_STYLE_RESIDENTIAL_BRICK, GeoBbox, LonLat, RoofShape,
+    SourceTier,
+};
 
 /// Summary metrics emitted by [`fuse_buildings`].
 #[derive(Clone, Debug, Default)]
@@ -20,6 +24,7 @@ pub struct FusionReport {
 }
 
 const GRID_DEG: f64 = 0.0004;
+const MATCH_DIST_DEG: f64 = 0.00028;
 
 /// Fuses multi-source building records (`Tier0`..`Tier3`) into a deduplicated, height-complete set.
 #[must_use]
@@ -28,37 +33,46 @@ pub fn fuse_buildings(records: Vec<BuildingRecord>) -> (Vec<BuildingRecord>, Fus
         input_count: records.len(),
         ..FusionReport::default()
     };
+    let (mut lod2, mut municipal_25d, parts, mut global_base, suppressed_parents) =
+        partition_records(records);
+    report.suppressed_parents = suppressed_parents;
 
-    let parent_ids_with_parts: HashSet<String> = records
-        .iter()
-        .filter(|r| r.is_part)
-        .filter_map(|r| r.parent_id.clone())
-        .collect();
+    let (m25_matched, lod2_superseded_m25) =
+        merge_municipal_25d_into_lod2(&mut lod2, &municipal_25d, &mut report);
+    let (global_matched, lod2_superseded_ov) =
+        merge_global_into_lod2(&mut lod2, &global_base, &lod2_superseded_m25, &mut report);
 
-    let mut tier1_municipal: Vec<BuildingRecord> = Vec::new();
-    let mut tier_other: Vec<BuildingRecord> = Vec::new();
-
-    for rec in records {
-        if !rec.is_part && (rec.has_parts && parent_ids_with_parts.contains(&rec.id)) {
-            report.suppressed_parents = report.suppressed_parents.saturating_add(1);
-            continue;
+    let mut remaining_global: Vec<BuildingRecord> = Vec::new();
+    for (idx, rec) in global_base.drain(..).enumerate() {
+        if !global_matched.get(idx).copied().unwrap_or(false) {
+            remaining_global.push(rec);
         }
-        if !rec.is_part && rec.tier == SourceTier::Tier1MunicipalLod2 {
-            tier1_municipal.push(rec);
-        } else {
-            tier_other.push(rec);
+    }
+    let mut surviving_m25: Vec<BuildingRecord> = Vec::new();
+    for (idx, rec) in municipal_25d.drain(..).enumerate() {
+        if !m25_matched.get(idx).copied().unwrap_or(false) {
+            surviving_m25.push(rec);
         }
     }
 
-    let (merged_municipal_flags, mut fused) =
-        merge_municipal_into_base(&mut tier_other, &tier1_municipal, &mut report);
+    let (m25_used_in_base, mut merged_base) =
+        merge_municipal_into_base(&mut remaining_global, &surviving_m25, &mut report);
 
-    for (idx, mrec) in tier1_municipal.into_iter().enumerate() {
-        if !merged_municipal_flags.get(idx).copied().unwrap_or(false) {
-            fused.push(mrec);
+    let mut fused: Vec<BuildingRecord> = Vec::new();
+    for (idx, rec) in lod2.into_iter().enumerate() {
+        let dead = lod2_superseded_m25.get(idx).copied().unwrap_or(false)
+            || lod2_superseded_ov.get(idx).copied().unwrap_or(false);
+        if !dead {
+            fused.push(rec);
         }
     }
-
+    for (idx, rec) in surviving_m25.into_iter().enumerate() {
+        if !m25_used_in_base.get(idx).copied().unwrap_or(false) {
+            fused.push(rec);
+        }
+    }
+    fused.append(&mut merged_base);
+    fused.extend(parts);
     fused = suppress_overlapped_parts_under_lod2(fused);
 
     for rec in &mut fused {
@@ -67,9 +81,146 @@ pub fn fuse_buildings(records: Vec<BuildingRecord>) -> (Vec<BuildingRecord>, Fus
             report.part_count = report.part_count.saturating_add(1);
         }
     }
-
     report.output_count = fused.len();
     (fused, report)
+}
+
+#[allow(clippy::type_complexity)]
+fn partition_records(
+    records: Vec<BuildingRecord>,
+) -> (
+    Vec<BuildingRecord>,
+    Vec<BuildingRecord>,
+    Vec<BuildingRecord>,
+    Vec<BuildingRecord>,
+    usize,
+) {
+    let parent_ids_with_parts: HashSet<String> = records
+        .iter()
+        .filter(|r| r.is_part)
+        .filter_map(|r| r.parent_id.clone())
+        .collect();
+    let mut lod2 = Vec::new();
+    let mut municipal_25d = Vec::new();
+    let mut parts = Vec::new();
+    let mut global_base = Vec::new();
+    let mut suppressed_parents = 0_usize;
+
+    for rec in records {
+        if !rec.is_part && rec.has_parts && parent_ids_with_parts.contains(&rec.id) {
+            suppressed_parents = suppressed_parents.saturating_add(1);
+            continue;
+        }
+        if rec.is_part {
+            parts.push(rec);
+        } else if rec.explicit_lod2.is_some() {
+            lod2.push(rec);
+        } else if rec.tier == SourceTier::Tier1MunicipalLod2 {
+            municipal_25d.push(rec);
+        } else {
+            global_base.push(rec);
+        }
+    }
+    (lod2, municipal_25d, parts, global_base, suppressed_parents)
+}
+
+fn merge_municipal_25d_into_lod2(
+    lod2: &mut [BuildingRecord],
+    municipal_25d: &[BuildingRecord],
+    report: &mut FusionReport,
+) -> (Vec<bool>, Vec<bool>) {
+    let grid = build_spatial_grid(lod2);
+    let mut m25_matched = vec![false; municipal_25d.len()];
+    let mut lod2_superseded = vec![false; lod2.len()];
+
+    for (m_idx, mrec) in municipal_25d.iter().enumerate() {
+        let Some((center, pbox)) = footprint_center_and_box(mrec) else {
+            continue;
+        };
+        let Some(l_idx) = find_best_match(center, pbox, lod2, &grid, &lod2_superseded) else {
+            continue;
+        };
+        let Some(lrec) = lod2.get_mut(l_idx) else {
+            continue;
+        };
+        report.municipal_merged = report.municipal_merged.saturating_add(1);
+        if mrec.height_m > lrec.height_m * 1.25 && mrec.height_m > 1.0 {
+            if let Some(dead) = lod2_superseded.get_mut(l_idx) {
+                *dead = true;
+            }
+        } else {
+            if let Some(flag) = m25_matched.get_mut(m_idx) {
+                *flag = true;
+            }
+            if lrec.ground_elev_m.abs() < 0.25 && mrec.ground_elev_m.abs() > 0.25 {
+                lrec.ground_elev_m = mrec.ground_elev_m;
+            }
+            if lrec.class == BuildingClass::Unknown && mrec.class != BuildingClass::Unknown {
+                lrec.class = mrec.class;
+            }
+        }
+    }
+    (m25_matched, lod2_superseded)
+}
+
+fn merge_global_into_lod2(
+    lod2: &mut [BuildingRecord],
+    global_base: &[BuildingRecord],
+    prior_superseded: &[bool],
+    report: &mut FusionReport,
+) -> (Vec<bool>, Vec<bool>) {
+    let grid = build_spatial_grid(lod2);
+    let mut global_matched = vec![false; global_base.len()];
+    let mut lod2_superseded = vec![false; lod2.len()];
+
+    for (g_idx, grec) in global_base.iter().enumerate() {
+        let Some((center, pbox)) = footprint_center_and_box(grec) else {
+            continue;
+        };
+        let excluded: Vec<bool> = prior_superseded
+            .iter()
+            .zip(lod2_superseded.iter())
+            .map(|(&a, &b)| a || b)
+            .collect();
+        let Some(l_idx) = find_best_match(center, pbox, lod2, &grid, &excluded) else {
+            continue;
+        };
+        let Some(lrec) = lod2.get_mut(l_idx) else {
+            continue;
+        };
+        report.municipal_merged = report.municipal_merged.saturating_add(1);
+        if grec.height_m > lrec.height_m * 1.35 && grec.height_m > 1.0 {
+            if let Some(dead) = lod2_superseded.get_mut(l_idx) {
+                *dead = true;
+            }
+        } else {
+            if let Some(flag) = global_matched.get_mut(g_idx) {
+                *flag = true;
+            }
+            copy_semantic_attrs_into_lod2(grec, lrec);
+        }
+    }
+    (global_matched, lod2_superseded)
+}
+
+fn copy_semantic_attrs_into_lod2(src: &BuildingRecord, dst: &mut BuildingRecord) {
+    if dst.facade_rgb.is_none() && src.facade_rgb.is_some() {
+        dst.facade_rgb = src.facade_rgb;
+    }
+    if dst.class == BuildingClass::Unknown && src.class != BuildingClass::Unknown {
+        dst.class = src.class;
+    }
+    if dst.num_floors.is_none() && src.num_floors.is_some() {
+        dst.num_floors = src.num_floors;
+    }
+    if matches!(
+        src.facade_style_id,
+        FACADE_STYLE_COMMERCIAL_GLASS
+            | FACADE_STYLE_RESIDENTIAL_BRICK
+            | FACADE_STYLE_LANDMARK_STONE
+    ) {
+        dst.facade_style_id = src.facade_style_id;
+    }
 }
 
 fn merge_municipal_into_base(
@@ -84,27 +235,15 @@ fn merge_municipal_into_base(
         if rec.is_part || rec.tier < SourceTier::Tier3GlobalBase {
             continue;
         }
-        let Some(center) = rec.footprint.centroid() else {
+        let Some((center, pbox)) = footprint_center_and_box(rec) else {
             continue;
         };
-        let Some(pbox) = rec.footprint.bbox() else {
-            continue;
-        };
-        if let Some(m_idx) = find_best_municipal_match(center, pbox, municipal, &grid, &matched)
+        if let Some(m_idx) = find_best_match(center, pbox, municipal, &grid, &matched)
             && let (Some(flag), Some(mrec)) = (matched.get_mut(m_idx), municipal.get(m_idx))
         {
             *flag = true;
             report.municipal_merged = report.municipal_merged.saturating_add(1);
-            if let Some(lod2) = &mrec.explicit_lod2 {
-                if rec.height_m <= mrec.height_m * 1.35 {
-                    rec.explicit_lod2 = Some(lod2.clone());
-                    if mrec.height_m > 0.5 {
-                        rec.height_m = mrec.height_m;
-                    }
-                }
-            } else if mrec.height_m > 0.5
-                && (rec.height_m <= 0.5 || mrec.height_m > rec.height_m * 0.7)
-            {
+            if mrec.height_m > 0.5 && (rec.height_m <= 0.5 || mrec.height_m > rec.height_m * 0.7) {
                 rec.height_m = mrec.height_m;
             }
             if mrec.ground_elev_m.abs() > 0.01 {
@@ -116,8 +255,11 @@ fn merge_municipal_into_base(
             }
         }
     }
-
     (matched, std::mem::take(base))
+}
+
+fn footprint_center_and_box(rec: &BuildingRecord) -> Option<(LonLat, GeoBbox)> {
+    Some((rec.footprint.centroid()?, rec.footprint.bbox()?))
 }
 
 fn build_spatial_grid(records: &[BuildingRecord]) -> HashMap<(i32, i32), Vec<usize>> {
@@ -126,8 +268,7 @@ fn build_spatial_grid(records: &[BuildingRecord]) -> HashMap<(i32, i32), Vec<usi
         let Some(center) = rec.footprint.centroid() else {
             continue;
         };
-        let cell = grid_cell(center);
-        grid.entry(cell).or_default().push(idx);
+        grid.entry(grid_cell(center)).or_default().push(idx);
     }
     grid
 }
@@ -139,49 +280,61 @@ fn grid_cell(pt: LonLat) -> (i32, i32) {
     )
 }
 
-fn find_best_municipal_match(
+fn find_best_match(
     center: LonLat,
     pbox: GeoBbox,
-    municipal: &[BuildingRecord],
+    targets: &[BuildingRecord],
     grid: &HashMap<(i32, i32), Vec<usize>>,
-    matched: &[bool],
+    skip: &[bool],
 ) -> Option<usize> {
     let (cx, cy) = grid_cell(center);
     let mut best_idx = None;
-    let mut best_dist_sq = 0.000_25_f64 * 0.000_25_f64;
+    let mut best_dist_sq = 0.000_65_f64 * 0.000_65_f64;
+    let max_d_sq = MATCH_DIST_DEG * MATCH_DIST_DEG;
 
     for dx in -1..=1 {
         for dy in -1..=1 {
             let Some(bucket) = grid.get(&(cx.wrapping_add(dx), cy.wrapping_add(dy))) else {
                 continue;
             };
-            for &m_idx in bucket {
-                if matched.get(m_idx).copied().unwrap_or(true) {
+            for &t_idx in bucket {
+                if skip.get(t_idx).copied().unwrap_or(true) {
                     continue;
                 }
-                let Some(mrec) = municipal.get(m_idx) else {
+                let Some(trec) = targets.get(t_idx) else {
                     continue;
                 };
-                let Some(mbox) = mrec.footprint.bbox() else {
+                let Some((tc, tbox)) = footprint_center_and_box(trec) else {
                     continue;
                 };
-                if !pbox.intersects(&mbox) {
+                if !pbox.intersects(&tbox) {
                     continue;
                 }
-                let Some(mc) = mrec.footprint.centroid() else {
-                    continue;
-                };
-                let d_lon = center.lon - mc.lon;
-                let d_lat = center.lat - mc.lat;
+                let d_lon = center.lon - tc.lon;
+                let d_lat = center.lat - tc.lat;
                 let dist_sq = d_lon * d_lon + d_lat * d_lat;
-                if dist_sq < best_dist_sq {
+                let qualifies = dist_sq < max_d_sq || bbox_overlap_ratio(pbox, tbox) >= 0.35;
+                if qualifies && dist_sq < best_dist_sq {
                     best_dist_sq = dist_sq;
-                    best_idx = Some(m_idx);
+                    best_idx = Some(t_idx);
                 }
             }
         }
     }
     best_idx
+}
+
+fn bbox_overlap_ratio(a: GeoBbox, b: GeoBbox) -> f64 {
+    let iw = (a.max_lon.min(b.max_lon) - a.min_lon.max(b.min_lon)).max(0.0);
+    let ih = (a.max_lat.min(b.max_lat) - a.min_lat.max(b.min_lat)).max(0.0);
+    let inter = iw * ih;
+    let area_a = (a.max_lon - a.min_lon).max(0.0) * (a.max_lat - a.min_lat).max(0.0);
+    let area_b = (b.max_lon - b.min_lon).max(0.0) * (b.max_lat - b.min_lat).max(0.0);
+    let min_area = area_a.min(area_b);
+    if min_area <= 1e-14 {
+        return 0.0;
+    }
+    inter / min_area
 }
 
 fn apply_height_and_roof_fallbacks(rec: &mut BuildingRecord) {
@@ -237,8 +390,9 @@ fn suppress_overlapped_parts_under_lod2(records: Vec<BuildingRecord>) -> Vec<Bui
     }
     let mut grid: HashMap<(i32, i32), Vec<(GeoBbox, f32)>> = HashMap::new();
     for &(bbox, h) in &lod2_boxes {
-        let cell = grid_cell(bbox.center());
-        grid.entry(cell).or_default().push((bbox, h));
+        grid.entry(grid_cell(bbox.center()))
+            .or_default()
+            .push((bbox, h));
     }
     records
         .into_iter()
@@ -256,7 +410,7 @@ fn suppress_overlapped_parts_under_lod2(records: Vec<BuildingRecord>) -> Vec<Bui
                         continue;
                     };
                     for &(lbox, lh) in bucket {
-                        if lbox.contains_point(center.lon, center.lat) && rec.height_m <= lh * 1.30
+                        if lbox.contains_point(center.lon, center.lat) && rec.height_m <= lh * 1.25
                         {
                             return false;
                         }
@@ -278,21 +432,39 @@ fn diversify_style(rec: &mut BuildingRecord) {
         h = h.wrapping_mul(16_777_619);
     }
     let roll = h % 100;
-    if rec.height_m >= 45.0 {
-        rec.facade_style_id = if roll < 45 {
-            1
-        } else if roll < 80 {
-            6
+    if rec.height_m >= 295.0 {
+        if !matches!(
+            rec.facade_style_id,
+            FACADE_STYLE_RESIDENTIAL_BRICK | FACADE_STYLE_LANDMARK_STONE
+        ) {
+            rec.facade_style_id = FACADE_STYLE_COMMERCIAL_GLASS;
+        }
+    } else if rec.height_m >= 120.0 {
+        rec.facade_style_id = if roll < 65 {
+            FACADE_STYLE_COMMERCIAL_GLASS
+        } else if roll < 87 {
+            FACADE_STYLE_LANDMARK_STONE
         } else {
-            3
+            FACADE_STYLE_CONCRETE_MIDRISE
         };
-    } else if rec.height_m >= 15.0 && rec.facade_style_id == 1 {
+    } else if rec.height_m >= 45.0 {
         rec.facade_style_id = if roll < 45 {
-            2
+            FACADE_STYLE_COMMERCIAL_GLASS
         } else if roll < 75 {
-            6
+            FACADE_STYLE_LANDMARK_STONE
         } else {
-            3
+            FACADE_STYLE_CONCRETE_MIDRISE
+        };
+    } else if rec.height_m >= 15.0 && rec.facade_style_id == FACADE_STYLE_COMMERCIAL_GLASS {
+        rec.facade_style_id = if roll < 45 {
+            FACADE_STYLE_RESIDENTIAL_BRICK
+        } else if roll < 75 {
+            FACADE_STYLE_LANDMARK_STONE
+        } else {
+            FACADE_STYLE_CONCRETE_MIDRISE
         };
     }
 }
+
+#[cfg(test)]
+mod tests;
