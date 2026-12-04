@@ -20,6 +20,16 @@ pub struct RegionPreset {
 /// Built-in regional presets starting with NYC and its surrounding metro area.
 pub const REGION_PRESETS: &[RegionPreset] = &[
     RegionPreset {
+        id: "nyc-lower",
+        description: "Lower Manhattan Baseline (Battery Park, One WTC, Financial District, Hudson Square, Little Italy, Brooklyn Bridge)",
+        bbox: GeoBbox {
+            min_lon: -74.022,
+            min_lat: 40.698,
+            max_lon: -73.994,
+            max_lat: 40.728,
+        },
+    },
+    RegionPreset {
         id: "nyc-midtown",
         description: "Midtown Manhattan (Empire State, Chrysler, Hudson Yards, Rockefeller)",
         bbox: GeoBbox {

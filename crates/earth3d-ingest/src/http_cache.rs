@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -136,6 +136,17 @@ impl HttpCache {
     }
 }
 
+impl HttpRangeReader {
+    /// Wraps this range reader into a sequential/seekable [`HttpRangeStream`].
+    #[must_use]
+    pub fn into_stream(self) -> HttpRangeStream {
+        HttpRangeStream {
+            reader: self,
+            pos: 0,
+        }
+    }
+}
+
 /// Parquet [`ChunkReader`] backed by 256 KiB disk-and-memory-cached HTTP `Range` blocks.
 #[derive(Clone, Debug)]
 pub struct HttpRangeReader {
@@ -233,6 +244,25 @@ impl Read for HttpRangeStream {
             .map_err(|err| std::io::Error::other(err.to_string()))?;
         self.pos = self.pos.saturating_add(n as u64);
         Ok(n)
+    }
+}
+
+impl Seek for HttpRangeStream {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let total = i128::from(self.reader.total_len);
+        let next = match pos {
+            SeekFrom::Start(off) => i128::from(off),
+            SeekFrom::Current(delta) => i128::from(self.pos).saturating_add(i128::from(delta)),
+            SeekFrom::End(delta) => total.saturating_add(i128::from(delta)),
+        };
+        if next < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "negative seek position",
+            ));
+        }
+        self.pos = u64::try_from(next).unwrap_or(u64::MAX);
+        Ok(self.pos)
     }
 }
 

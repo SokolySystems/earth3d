@@ -93,9 +93,23 @@ fn append_flat_cap(
         mesh.feature_ids.push(feature_id);
     }
     for &[t0, t1, t2] in tris.as_chunks::<3>().0 {
-        if let (Ok(a), Ok(b), Ok(c)) = (u32::try_from(t0), u32::try_from(t1), u32::try_from(t2)) {
-            mesh.indices
-                .extend_from_slice(&[base + a, base + b, base + c]);
+        if let (Ok(a), Ok(b), Ok(c)) = (u32::try_from(t0), u32::try_from(t1), u32::try_from(t2))
+            && let (Some(&va), Some(&vb), Some(&vc)) = (
+                mesh.positions.get((base + a) as usize),
+                mesh.positions.get((base + b) as usize),
+                mesh.positions.get((base + c) as usize),
+            )
+        {
+            let cross_y = (Vec3::from(vb) - Vec3::from(va))
+                .cross(Vec3::from(vc) - Vec3::from(va))
+                .y;
+            if cross_y >= 0.0 {
+                mesh.indices
+                    .extend_from_slice(&[base + a, base + b, base + c]);
+            } else {
+                mesh.indices
+                    .extend_from_slice(&[base + a, base + c, base + b]);
+            }
             mesh.surface_kinds.push(MeshSurfaceKind::Roof);
         }
     }
@@ -246,9 +260,23 @@ fn append_skillion_roof(
         mesh.feature_ids.push(feature_id);
     }
     for &[t0, t1, t2] in tris.as_chunks::<3>().0 {
-        if let (Ok(a), Ok(b), Ok(c)) = (u32::try_from(t0), u32::try_from(t1), u32::try_from(t2)) {
-            mesh.indices
-                .extend_from_slice(&[base + a, base + b, base + c]);
+        if let (Ok(a), Ok(b), Ok(c)) = (u32::try_from(t0), u32::try_from(t1), u32::try_from(t2))
+            && let (Some(&va), Some(&vb), Some(&vc)) = (
+                mesh.positions.get((base + a) as usize),
+                mesh.positions.get((base + b) as usize),
+                mesh.positions.get((base + c) as usize),
+            )
+        {
+            let cross_y = (Vec3::from(vb) - Vec3::from(va))
+                .cross(Vec3::from(vc) - Vec3::from(va))
+                .y;
+            if cross_y >= 0.0 {
+                mesh.indices
+                    .extend_from_slice(&[base + a, base + b, base + c]);
+            } else {
+                mesh.indices
+                    .extend_from_slice(&[base + a, base + c, base + b]);
+            }
             mesh.surface_kinds.push(MeshSurfaceKind::Roof);
         }
     }

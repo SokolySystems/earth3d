@@ -8,7 +8,7 @@
 |---|---|---|---|
 | **[Overture Maps Foundation](https://overturemaps.org/)** (Buildings Theme) | `ODbL-1.0` | Global `building` footprints, stepped `building_part` CBD massing, heights, floors, roof shapes | `© Overture Maps Foundation, © OpenStreetMap contributors, Microsoft Building Footprints, Google Open Buildings, Esri` |
 | **[OpenStreetMap](https://www.openstreetmap.org/)** | `ODbL-1.0` | Direct `.osm.pbf` `building` / `building:part` tags, landmark height/material overrides, basemap references | `© OpenStreetMap contributors` |
-| **[NYC Office of Technology and Innovation (OTI)](https://opendata.cityofnewyork.us/)** | NYC Open Data Terms of Use | Photogrammetric roof heights (`height_roof`) and NAVD88 ground elevations (`5zhs-2jue` & `DA_WISE_GML.zip`) | `City of New York, Office of Technology and Innovation (NYC Open Data)` |
+| **[NYC Office of Technology and Innovation (OTI)](https://opendata.cityofnewyork.us/)** | NYC Open Data Terms of Use | Photogrammetric roof heights (`height_roof`), NAVD88 ground elevations (`5zhs-2jue`), CityGML LoD2 geometry (`DA_WISE_GML.zip`), & 2024 6-inch aerial orthophotography (`maps.nyc.gov`) | `City of New York, Office of Technology and Innovation (NYC Open Data)` |
 | **[USGS The National Map](https://apps.nationalmap.gov/)** | Public Domain (`CC0`) | High-resolution aerial orthophoto imagery (`USGSImageryOnly`) for basemap & `roof_rgb` color sampling | `U.S. Geological Survey (USGS), The National Map` |
 | **[Mapzen / AWS Open Data Elevation Tiles](https://registry.opendata.aws/terrain-tiles/)** | Open Terrain Compilation (SRTM, USGS NED, global open DEMs) | Terrarium DEM tiles (`256×256` RGB) for `ground_elev_m`, slope-aware subsurface skirts, and 3D terrain mesh | `Mapzen / Registry of Open Data on AWS (Terrarium DEM)` |
 
@@ -22,7 +22,8 @@
 ## 2. 3D Rendering Engines & Open Standards
 
 - **[`maplibre-rs-experimental`](https://github.com/luofang34/maplibre-rs-experimental)**: Pure-Rust WebGPU / WebGL2 WASM vector/raster/terrain rendering engine used in the live showcase and native desktop streaming (`maplibre-demo`).
-- **[MapLibre GL JS](https://maplibre.org/)** (`BSD-3-Clause`): WebGL interactive map engine powering `photoreal-viewer.html` and local `earth3d serve` inspections with custom architectural facade textures.
+- **[Three.js](https://threejs.org/)** (`MIT`): WebGL2 PBR renderer powering `photoreal-viewer.html` for OGC 3D Tiles 1.1 LoD2 `.glb` streaming, GLSL projected 2024 rooftop orthophotos, anti-aliased metric facade shaders, and real-time `PCFSoftShadowMap` shadows.
+- **[MapLibre GL JS](https://maplibre.org/)** (`BSD-3-Clause`): WebGL interactive map engine powering local `earth3d serve` inspections (`viewer.html`).
 - **[Protomaps PMTiles v3](https://github.com/protomaps/PMTiles)** (`BSD-3-Clause`): Cloud-native single-file Hilbert-curve pyramid archive supporting HTTP Range streaming without a tile server.
 - **[Mapbox Vector Tile (MVT) 2.1](https://github.com/mapbox/vector-tile-spec)** (`CC BY 3.0`): Compact protobuf vector geometry and attribute encoding inside `.pmtiles`.
 - **[OGC 3D Tiles 1.1](https://www.ogc.org/standard/3dtiles/)** & **Khronos glTF 2.0** (`KHR_mesh_quantization`): Explicit LoD2.2 3D building meshes (`.glb` / `.3tz`) with pitched roofs, subsurface terrain skirts, and per-vertex feature IDs (`_FEATURE_ID_0`).

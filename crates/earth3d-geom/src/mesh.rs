@@ -50,10 +50,17 @@ fn append_explicit_lod2(
     feature_id: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let facade = rec
+    let base_facade = rec
         .facade_rgb
         .unwrap_or_else(|| default_facade_rgb(rec.facade_style_id));
+    let facade = vary_rgb(base_facade, feature_id);
+    let wall_alpha = u8::try_from(rec.facade_style_id.clamp(1, 6)).unwrap_or(1);
+    let base_y_local = rec.ground_elev_m - (origin.2 as f32);
+
     for (tri, &kind) in lod2.triangles.iter().zip(lod2.surface_kinds.iter()) {
+        if kind == MeshSurfaceKind::Ground {
+            continue;
+        }
         let (Some(&v0), Some(&v1), Some(&v2)) = (
             lod2.vertices.get(tri[0] as usize),
             lod2.vertices.get(tri[1] as usize),
@@ -62,32 +69,60 @@ fn append_explicit_lod2(
             continue;
         };
         let p0 = to_gltf_yup(geodetic_to_enu(v0[0], v0[1], v0[2], origin));
-        let p1 = to_gltf_yup(geodetic_to_enu(v1[0], v1[1], v1[2], origin));
-        let p2 = to_gltf_yup(geodetic_to_enu(v2[0], v2[1], v2[2], origin));
-        let normal = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let mut p1 = to_gltf_yup(geodetic_to_enu(v1[0], v1[1], v1[2], origin));
+        let mut p2 = to_gltf_yup(geodetic_to_enu(v2[0], v2[1], v2[2], origin));
+        let mut normal = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        if kind == MeshSurfaceKind::Roof && normal.y < 0.0 {
+            std::mem::swap(&mut p1, &mut p2);
+            normal = -normal;
+        }
         let n_arr = if normal == Vec3::ZERO {
             [0.0, 1.0, 0.0]
         } else {
             [normal.x, normal.y, normal.z]
         };
-        let rgb = match kind {
-            MeshSurfaceKind::Roof => rec.roof_rgb,
-            MeshSurfaceKind::Ground | MeshSurfaceKind::Skirt => [64, 62, 60],
-            MeshSurfaceKind::Wall | MeshSurfaceKind::Other => facade,
+        let is_wall = kind == MeshSurfaceKind::Wall || normal.y.abs() < 0.52;
+        let (rgb, alpha) = match kind {
+            MeshSurfaceKind::Roof => (rec.roof_rgb, 0_u8),
+            MeshSurfaceKind::Skirt => ([68, 66, 64], 7_u8),
+            MeshSurfaceKind::Wall | MeshSurfaceKind::Other | MeshSurfaceKind::Ground => {
+                (facade, wall_alpha)
+            }
+        };
+        let tangent = if is_wall {
+            let t = Vec3::Y.cross(normal).normalize_or_zero();
+            if t == Vec3::ZERO { Vec3::X } else { t }
+        } else {
+            Vec3::X
         };
         let Ok(base) = u32::try_from(mesh.positions.len()) else {
             return;
         };
         for p in [p0, p1, p2] {
+            let uv = if is_wall {
+                [p.dot(tangent), (p.y - base_y_local).max(0.0)]
+            } else {
+                [p.x, p.z]
+            };
             mesh.positions.push([p.x, p.y, p.z]);
             mesh.normals.push(n_arr);
-            mesh.colors.push([rgb[0], rgb[1], rgb[2], 255]);
-            mesh.uvs.push([p.x * 0.1, p.y * 0.1]);
+            mesh.colors.push([rgb[0], rgb[1], rgb[2], alpha]);
+            mesh.uvs.push(uv);
             mesh.feature_ids.push(feature_id);
         }
         mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
         mesh.surface_kinds.push(kind);
     }
+}
+
+fn vary_rgb(rgb: [u8; 3], seed: u32) -> [u8; 3] {
+    let h = seed.wrapping_mul(2_654_435_761);
+    let dr = i16::try_from((h >> 24) % 19).unwrap_or(9) - 9;
+    let dg = i16::try_from(((h >> 16) & 0xff) % 19).unwrap_or(9) - 9;
+    let db = i16::try_from(((h >> 8) & 0xff) % 19).unwrap_or(9) - 9;
+    let shift =
+        |c: u8, d: i16| -> u8 { u8::try_from((i16::from(c) + d).clamp(24, 238)).unwrap_or(c) };
+    [shift(rgb[0], dr), shift(rgb[1], dg), shift(rgb[2], db)]
 }
 
 fn append_procedural_building(
@@ -112,11 +147,13 @@ fn append_procedural_building(
     let base_y = ground_y + rec.min_height_m;
     let top_y = ground_y + rec.height_m;
     let eave_y = (top_y - rec.roof_height_m).max(base_y + 0.5);
-    let facade_rgb = rec
+    let base_facade = rec
         .facade_rgb
         .unwrap_or_else(|| default_facade_rgb(rec.facade_style_id));
-    let wall_rgba = [facade_rgb[0], facade_rgb[1], facade_rgb[2], 255];
-    let roof_rgba = [rec.roof_rgb[0], rec.roof_rgb[1], rec.roof_rgb[2], 255];
+    let facade_rgb = vary_rgb(base_facade, feature_id);
+    let wall_alpha = u8::try_from(rec.facade_style_id.clamp(1, 6)).unwrap_or(1);
+    let wall_rgba = [facade_rgb[0], facade_rgb[1], facade_rgb[2], wall_alpha];
+    let roof_rgba = [rec.roof_rgb[0], rec.roof_rgb[1], rec.roof_rgb[2], 0];
 
     if rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1 {
         let skirt_bot = ground_y - rec.skirt_depth_m;
@@ -124,8 +161,7 @@ fn append_procedural_building(
             &ext_en,
             skirt_bot,
             ground_y,
-            rec.floor_height_m,
-            [68, 66, 64, 255],
+            [68, 66, 64, 7],
             MeshSurfaceKind::Skirt,
             feature_id,
             mesh,
@@ -135,7 +171,6 @@ fn append_procedural_building(
         &ext_en,
         base_y,
         eave_y,
-        rec.floor_height_m,
         wall_rgba,
         MeshSurfaceKind::Wall,
         feature_id,
@@ -146,7 +181,6 @@ fn append_procedural_building(
             hole,
             base_y,
             eave_y,
-            rec.floor_height_m,
             wall_rgba,
             MeshSurfaceKind::Wall,
             feature_id,
@@ -172,7 +206,6 @@ fn append_wall_ring(
     ring_en: &[[f32; 2]],
     y0: f32,
     y1: f32,
-    floor_h: f32,
     rgba: [u8; 4],
     kind: MeshSurfaceKind,
     feature_id: u32,
@@ -182,7 +215,7 @@ fn append_wall_ring(
         return;
     }
     let ccw = ring_signed_area_en(ring_en) >= 0.0;
-    let v_top = (y1 - y0) / floor_h.max(1.0);
+    let v_top = y1 - y0;
     for (idx, p0) in ring_en.iter().enumerate() {
         let next = if idx.wrapping_add(1) == ring_en.len() {
             0
@@ -204,14 +237,13 @@ fn append_wall_ring(
         } else {
             [-dn * inv, 0.0, -de * inv]
         };
-        let u1 = seg_len / floor_h.max(1.0);
         let Ok(base) = u32::try_from(mesh.positions.len()) else {
             return;
         };
         let quad = [
             ([p0[0], y0, -p0[1]], [0.0, 0.0]),
-            ([p1[0], y0, -p1[1]], [u1, 0.0]),
-            ([p1[0], y1, -p1[1]], [u1, v_top]),
+            ([p1[0], y0, -p1[1]], [seg_len, 0.0]),
+            ([p1[0], y1, -p1[1]], [seg_len, v_top]),
             ([p0[0], y1, -p0[1]], [0.0, v_top]),
         ];
         for (pos, uv) in quad {
@@ -221,8 +253,13 @@ fn append_wall_ring(
             mesh.uvs.push(uv);
             mesh.feature_ids.push(feature_id);
         }
-        mesh.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        if ccw {
+            mesh.indices
+                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        } else {
+            mesh.indices
+                .extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
         mesh.surface_kinds.push(kind);
         mesh.surface_kinds.push(kind);
     }

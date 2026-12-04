@@ -221,6 +221,7 @@ fn build_gltf_json(
         "nodes": [{ "mesh": 0, "translation": bounds.min, "scale": bounds.scale }],
         "materials": [{
             "name": "earth3d_building_pbr",
+            "alphaMode": "OPAQUE",
             "pbrMetallicRoughness": {
                 "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
                 "metallicFactor": 0.1,

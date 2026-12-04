@@ -12,6 +12,8 @@ use crate::http_cache::HttpCache;
 const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
 const USGS_IMAGERY_URL: &str =
     "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile";
+const NYC_ORTHO_2024_URL: &str = "https://maps.nyc.gov/xyz/1.0.0/photo/2024";
+const NYC_ORTHO_ZOOM: u8 = 17;
 
 type TileCacheMap = HashMap<(u8, u32, u32), Option<Arc<DynamicImage>>>;
 
@@ -135,34 +137,56 @@ impl AerialRoofSampler {
     }
 
     fn sample_point(&self, lon_deg: f64, lat_deg: f64) -> Option<[u8; 3]> {
-        let (tx, ty) = lon_lat_to_tile_xy(lon_deg, lat_deg, self.zoom);
-        let img = self.load_tile(tx, ty)?;
+        if is_inside_nyc(lon_deg, lat_deg)
+            && let Some(rgb) = self.sample_url_point(lon_deg, lat_deg, NYC_ORTHO_ZOOM, true)
+        {
+            return Some(rgb);
+        }
+        self.sample_url_point(lon_deg, lat_deg, self.zoom, false)
+    }
+
+    fn sample_url_point(
+        &self,
+        lon_deg: f64,
+        lat_deg: f64,
+        zoom: u8,
+        is_nyc: bool,
+    ) -> Option<[u8; 3]> {
+        let (tx, ty) = lon_lat_to_tile_xy(lon_deg, lat_deg, zoom);
+        let img = self.load_tile(zoom, tx, ty, is_nyc)?;
         let (w, h) = img.dimensions();
         if w == 0 || h == 0 {
             return None;
         }
-        let (px, py) = lon_lat_to_tile_local(lon_deg, lat_deg, self.zoom, tx, ty, f64::from(w));
+        let (px, py) = lon_lat_to_tile_local(lon_deg, lat_deg, zoom, tx, ty, f64::from(w));
         let x = (px as u32).min(w.saturating_sub(1));
         let y = (py as u32).min(h.saturating_sub(1));
-        let rgb = img.get_pixel(x, y).to_rgb();
-        Some(rgb.0)
+        Some(img.get_pixel(x, y).to_rgb().0)
     }
 
-    fn load_tile(&self, tx: u32, ty: u32) -> Option<Arc<DynamicImage>> {
-        let key = (self.zoom, tx, ty);
+    fn load_tile(&self, zoom: u8, tx: u32, ty: u32, is_nyc: bool) -> Option<Arc<DynamicImage>> {
+        let key = (zoom, tx, ty);
         if let Ok(guard) = self.tiles.lock()
             && let Some(cached) = guard.get(&key)
         {
             return cached.clone();
         }
-        // ArcGIS MapServer tile order is /{z}/{y}/{x}
-        let url = format!("{USGS_IMAGERY_URL}/{}/{ty}/{tx}", self.zoom);
+        let url = if is_nyc {
+            format!("{NYC_ORTHO_2024_URL}/{zoom}/{tx}/{ty}.png8")
+        } else {
+            // ArcGIS MapServer tile order is /{z}/{y}/{x}
+            format!("{USGS_IMAGERY_URL}/{zoom}/{ty}/{tx}")
+        };
         let decoded = decode_cached_image(&self.cache, &url).ok().map(Arc::new);
         if let Ok(mut guard) = self.tiles.lock() {
             guard.insert(key, decoded.clone());
         }
         decoded
     }
+}
+
+fn is_inside_nyc(lon: f64, lat: f64) -> bool {
+    (-74.26..=-73.70).contains(&lon) && (40.49..=40.92).contains(&lat)
 }
 
 fn decode_terrarium_pixel(img: &DynamicImage, x: u32, y: u32) -> f64 {

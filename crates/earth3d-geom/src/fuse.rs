@@ -59,6 +59,8 @@ pub fn fuse_buildings(records: Vec<BuildingRecord>) -> (Vec<BuildingRecord>, Fus
         }
     }
 
+    fused = suppress_overlapped_parts_under_lod2(fused);
+
     for rec in &mut fused {
         apply_height_and_roof_fallbacks(rec);
         if rec.is_part {
@@ -93,7 +95,16 @@ fn merge_municipal_into_base(
         {
             *flag = true;
             report.municipal_merged = report.municipal_merged.saturating_add(1);
-            if mrec.height_m > 0.5 && (rec.height_m <= 0.5 || mrec.height_m > rec.height_m * 0.7) {
+            if let Some(lod2) = &mrec.explicit_lod2 {
+                if rec.height_m <= mrec.height_m * 1.35 {
+                    rec.explicit_lod2 = Some(lod2.clone());
+                    if mrec.height_m > 0.5 {
+                        rec.height_m = mrec.height_m;
+                    }
+                }
+            } else if mrec.height_m > 0.5
+                && (rec.height_m <= 0.5 || mrec.height_m > rec.height_m * 0.7)
+            {
                 rec.height_m = mrec.height_m;
             }
             if mrec.ground_elev_m.abs() > 0.01 {
@@ -211,5 +222,77 @@ fn apply_height_and_roof_fallbacks(rec: &mut BuildingRecord) {
         )
     {
         rec.class = BuildingClass::Skyscraper;
+    }
+    diversify_style(rec);
+}
+
+fn suppress_overlapped_parts_under_lod2(records: Vec<BuildingRecord>) -> Vec<BuildingRecord> {
+    let lod2_boxes: Vec<(GeoBbox, f32)> = records
+        .iter()
+        .filter(|r| !r.is_part && r.explicit_lod2.is_some())
+        .filter_map(|r| r.footprint.bbox().map(|b| (b, r.height_m)))
+        .collect();
+    if lod2_boxes.is_empty() {
+        return records;
+    }
+    let mut grid: HashMap<(i32, i32), Vec<(GeoBbox, f32)>> = HashMap::new();
+    for &(bbox, h) in &lod2_boxes {
+        let cell = grid_cell(bbox.center());
+        grid.entry(cell).or_default().push((bbox, h));
+    }
+    records
+        .into_iter()
+        .filter(|rec| {
+            if !rec.is_part {
+                return true;
+            }
+            let Some(center) = rec.footprint.centroid() else {
+                return true;
+            };
+            let (cx, cy) = grid_cell(center);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let Some(bucket) = grid.get(&(cx.wrapping_add(dx), cy.wrapping_add(dy))) else {
+                        continue;
+                    };
+                    for &(lbox, lh) in bucket {
+                        if lbox.contains_point(center.lon, center.lat) && rec.height_m <= lh * 1.30
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+fn diversify_style(rec: &mut BuildingRecord) {
+    if rec.facade_rgb.is_some() {
+        return;
+    }
+    let mut h = 2_166_136_261_u32;
+    for b in rec.id.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    let roll = h % 100;
+    if rec.height_m >= 45.0 {
+        rec.facade_style_id = if roll < 45 {
+            1
+        } else if roll < 80 {
+            6
+        } else {
+            3
+        };
+    } else if rec.height_m >= 15.0 && rec.facade_style_id == 1 {
+        rec.facade_style_id = if roll < 45 {
+            2
+        } else if roll < 75 {
+            6
+        } else {
+            3
+        };
     }
 }

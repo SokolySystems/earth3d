@@ -1,5 +1,8 @@
 //! Streaming CityGML XML reader via `quick-xml`, supporting EPSG:2263 (NYC 3D) and WGS84.
 
+mod delivery;
+mod triangulate;
+
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -15,6 +18,8 @@ use zip::ZipArchive;
 
 use crate::error::IngestError;
 use crate::http_cache::HttpCache;
+use delivery::fetch_matching_da_gmls;
+use triangulate::triangulate_polygon;
 
 const FEET_TO_METERS: f64 = 1200.0 / 3937.0;
 const NYC_3D_GML_ZIP_URL: &str = "https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip";
@@ -32,11 +37,18 @@ pub enum CityGmlCrs {
 struct ParseState {
     in_building: bool,
     current_id: String,
+    bin_id: Option<String>,
     current_kind: MeshSurfaceKind,
+    in_polygon: bool,
+    in_interior: bool,
     in_pos_list: bool,
     in_height: bool,
+    in_bin_attr: bool,
+    in_attr_val: bool,
     text_buf: String,
     measured_height_m: Option<f32>,
+    poly_ext: Option<Vec<[f64; 3]>>,
+    poly_holes: Vec<Vec<[f64; 3]>>,
     vertices: Vec<[f64; 3]>,
     triangles: Vec<[u32; 3]>,
     kinds: Vec<MeshSurfaceKind>,
@@ -49,8 +61,15 @@ impl ParseState {
     fn reset_building(&mut self, id: String) {
         self.in_building = true;
         self.current_id = id;
+        self.bin_id = None;
         self.current_kind = MeshSurfaceKind::Wall;
+        self.in_polygon = false;
+        self.in_interior = false;
+        self.in_bin_attr = false;
+        self.in_attr_val = false;
         self.measured_height_m = None;
+        self.poly_ext = None;
+        self.poly_holes.clear();
         self.vertices.clear();
         self.triangles.clear();
         self.kinds.clear();
@@ -70,6 +89,11 @@ impl ParseState {
             interiors: Vec::new(),
         };
         let center = footprint.centroid()?;
+        let ground_elev_m = if self.min_z.is_finite() {
+            self.min_z as f32
+        } else {
+            0.0
+        };
         let height_m = self
             .measured_height_m
             .unwrap_or_else(|| (self.max_z - self.min_z).max(2.0) as f32);
@@ -81,17 +105,22 @@ impl ParseState {
             None,
             RegionArchetype::from_lon_lat(center.lon, center.lat),
         );
+        let id = self
+            .bin_id
+            .take()
+            .filter(|b| !b.is_empty())
+            .map_or_else(|| self.current_id.clone(), |b| format!("nyc_bin_{b}"));
         Some(BuildingRecord {
-            id: self.current_id.clone(),
+            id,
             parent_id: None,
             is_part: false,
             has_parts: false,
             tier: SourceTier::Tier1MunicipalLod2,
-            source: "citygml-lod2".to_string(),
+            source: "nyc-citygml-3d".to_string(),
             footprint,
             height_m,
             min_height_m: 0.0,
-            ground_elev_m: self.min_z as f32,
+            ground_elev_m,
             skirt_depth_m: 3.0,
             num_floors: None,
             floor_height_m,
@@ -154,31 +183,33 @@ pub fn read_citygml_zip(
     Ok(out)
 }
 
-/// Downloads/caches NYC's official 3D CityGML archive (`DA_WISE_GML.zip`) and extracts buildings inside `bbox`.
+/// Range-fetches ONLY matching Delivery Area `.gml` members from NYC's CityGML ZIP for `bbox`.
 ///
 /// # Errors
 ///
-/// Returns [`IngestError`] if the archive cannot be downloaded, cached, or parsed.
+/// Returns [`IngestError`] if the archive index or matching `.gml` cannot be fetched/parsed.
 pub fn fetch_nyc_citygml_3d(
     cache: &HttpCache,
     bbox: GeoBbox,
 ) -> Result<(Vec<BuildingRecord>, SourceProvenance), IngestError> {
-    let zip_path = cache.root().join("nyc_DA_WISE_GML.zip");
-    if !zip_path.is_file() {
-        let bytes = cache.get_bytes(NYC_3D_GML_ZIP_URL)?;
-        std::fs::write(&zip_path, bytes).map_err(|source| IngestError::Io {
-            path: zip_path.clone(),
+    let gml_paths = fetch_matching_da_gmls(cache, NYC_3D_GML_ZIP_URL, bbox)?;
+    let mut out = Vec::new();
+    for path in &gml_paths {
+        let file = File::open(path).map_err(|source| IngestError::Io {
+            path: path.clone(),
             source,
         })?;
+        let chunk =
+            read_citygml_reader(BufReader::new(file), CityGmlCrs::Epsg2263Feet, Some(bbox))?;
+        out.extend(chunk);
     }
-    let recs = read_citygml_zip(&zip_path, CityGmlCrs::Epsg2263Feet, bbox)?;
     let prov = SourceProvenance {
         source: "nyc-citygml-3d".to_string(),
         license: "NYC Open Data Terms of Use".to_string(),
         reference: NYC_3D_GML_ZIP_URL.to_string(),
-        feature_count: recs.len(),
+        feature_count: out.len(),
     };
-    Ok((recs, prov))
+    Ok((out, prov))
 }
 
 fn read_citygml_reader<R: BufRead>(
@@ -200,7 +231,7 @@ fn read_citygml_reader<R: BufRead>(
                 handle_start(&name, e, &mut state, &mut seq);
             }
             Ok(Event::Text(ref e)) => {
-                if state.in_pos_list || state.in_height {
+                if state.in_pos_list || state.in_height || state.in_attr_val {
                     let txt = e
                         .decode()
                         .map_err(|err| IngestError::CityGml(err.to_string()))?;
@@ -234,18 +265,27 @@ fn handle_start(
     match name {
         "Building" => {
             *seq = seq.wrapping_add(1);
-            let mut bid = format!("gml_{seq}");
-            for attr in e.attributes().flatten() {
-                if local_name(attr.key.as_ref()) == "id" {
-                    bid = String::from_utf8_lossy(&attr.value).to_string();
-                    break;
-                }
-            }
+            let bid = attr_value(e, "id").unwrap_or_else(|| format!("gml_{seq}"));
             state.reset_building(bid);
+        }
+        "stringAttribute" if state.in_building && state.bin_id.is_none() => {
+            state.in_bin_attr = attr_value(e, "name").as_deref() == Some("BIN");
+        }
+        "value" if state.in_bin_attr => {
+            state.in_attr_val = true;
+            state.text_buf.clear();
         }
         "RoofSurface" if state.in_building => state.current_kind = MeshSurfaceKind::Roof,
         "WallSurface" if state.in_building => state.current_kind = MeshSurfaceKind::Wall,
         "GroundSurface" if state.in_building => state.current_kind = MeshSurfaceKind::Ground,
+        "Polygon" if state.in_building => {
+            state.in_polygon = true;
+            state.in_interior = false;
+            state.poly_ext = None;
+            state.poly_holes.clear();
+        }
+        "interior" if state.in_polygon => state.in_interior = true,
+        "exterior" if state.in_polygon => state.in_interior = false,
         "posList" if state.in_building => {
             state.in_pos_list = true;
             state.text_buf.clear();
@@ -258,6 +298,13 @@ fn handle_start(
     }
 }
 
+fn attr_value(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
+    e.attributes()
+        .flatten()
+        .find(|attr| local_name(attr.key.as_ref()) == key)
+        .map(|attr| String::from_utf8_lossy(&attr.value).to_string())
+}
+
 fn handle_end(
     name: &str,
     crs: CityGmlCrs,
@@ -266,10 +313,30 @@ fn handle_end(
     out: &mut Vec<BuildingRecord>,
 ) {
     match name {
+        "value" if state.in_attr_val => {
+            state.in_attr_val = false;
+            state.bin_id = Some(std::mem::take(&mut state.text_buf).trim().to_string());
+        }
+        "stringAttribute" if state.in_bin_attr => state.in_bin_attr = false,
+        "interior" if state.in_polygon => state.in_interior = false,
         "posList" if state.in_pos_list => {
             state.in_pos_list = false;
             let text = std::mem::take(&mut state.text_buf);
-            push_pos_list(&text, crs, state);
+            push_ring(&text, crs, state);
+        }
+        "Polygon" if state.in_polygon => {
+            state.in_polygon = false;
+            if let Some(ext) = state.poly_ext.take() {
+                triangulate_polygon(
+                    &ext,
+                    &state.poly_holes,
+                    state.current_kind,
+                    &mut state.vertices,
+                    &mut state.triangles,
+                    &mut state.kinds,
+                );
+            }
+            state.poly_holes.clear();
         }
         "measuredHeight" if state.in_height => {
             state.in_height = false;
@@ -283,20 +350,19 @@ fn handle_end(
             state.text_buf.clear();
         }
         "Building" if state.in_building => {
-            if let Some(rec) = state.finish_building() {
-                let keep = filter_bbox
+            if let Some(rec) = state.finish_building()
+                && filter_bbox
                     .and_then(|fb| rec.footprint.bbox().map(|b| b.intersects(&fb)))
-                    .unwrap_or(true);
-                if keep {
-                    out.push(rec);
-                }
+                    .unwrap_or(true)
+            {
+                out.push(rec);
             }
         }
         _ => {}
     }
 }
 
-fn push_pos_list(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
+fn push_ring(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
     let nums: Vec<f64> = text
         .split_whitespace()
         .filter_map(|t| t.parse::<f64>().ok())
@@ -320,7 +386,9 @@ fn push_pos_list(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
     if ring.len() < 3 {
         return;
     }
-    if state.current_kind == MeshSurfaceKind::Ground || state.ground_ring.is_none() {
+    if (state.current_kind == MeshSurfaceKind::Ground || state.ground_ring.is_none())
+        && !state.in_interior
+    {
         state.ground_ring = Some(
             ring.iter()
                 .map(|p| LonLat {
@@ -330,16 +398,20 @@ fn push_pos_list(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
                 .collect(),
         );
     }
-    let Ok(base) = u32::try_from(state.vertices.len()) else {
-        return;
-    };
-    state.vertices.extend_from_slice(&ring);
-    for k in 1..ring.len().saturating_sub(1) {
-        if let (Ok(i1), Ok(i2)) = (u32::try_from(k), u32::try_from(k.wrapping_add(1)))
-            && let (Some(a), Some(b)) = (base.checked_add(i1), base.checked_add(i2))
-        {
-            state.triangles.push([base, a, b]);
-            state.kinds.push(state.current_kind);
+    if state.in_polygon {
+        if state.in_interior {
+            state.poly_holes.push(ring);
+        } else if state.poly_ext.is_none() {
+            state.poly_ext = Some(ring);
         }
+    } else {
+        triangulate_polygon(
+            &ring,
+            &[],
+            state.current_kind,
+            &mut state.vertices,
+            &mut state.triangles,
+            &mut state.kinds,
+        );
     }
 }

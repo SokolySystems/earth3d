@@ -20,11 +20,11 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 
 ## Live Published Artifacts & Links
 
-- **Live NYC 3D Showcase (Photorealistic + Analytical Views):** [NYC Harbor & Midtown 3D Showcase](./nyc-showcase.md)
-- **Interactive PBR Architectural Facade Viewer:** [photoreal-viewer.html](./photoreal-viewer.html)
-- **Live PMTiles Archive:** `pmtiles://https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles` ([download](https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles))
-- **Live OGC 3D Tiles 1.1 Tileset:** [`data/nyc-harbor/3dtiles/tileset.json`](https://luofang34.github.io/earth3d/data/nyc-harbor/3dtiles/tileset.json)
-- **Schema-v2 Build Manifest:** [`data/nyc-harbor/manifest.json`](https://luofang34.github.io/earth3d/data/nyc-harbor/manifest.json)
+- **Live NYC 3D Showcase (LoD2 PBR + `maplibre-rs` Views):** [NYC Harbor & Midtown 3D Showcase](./nyc-showcase.md)
+- **Interactive Lower Manhattan LoD2 PBR Viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
+- **Live Lower Manhattan LoD2 Tileset:** [`data/nyc-lower/3dtiles/tileset.json`](https://luofang34.github.io/earth3d/data/nyc-lower/3dtiles/tileset.json)
+- **Live Harbor PMTiles Archive:** `pmtiles://https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles` ([download](https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles))
+- **Schema-v2 Build Manifests:** [`nyc-lower`](https://luofang34.github.io/earth3d/data/nyc-lower/manifest.json) · [`nyc-harbor`](https://luofang34.github.io/earth3d/data/nyc-harbor/manifest.json)
 - **Rust API Documentation:** [`earth3d` Crate Docs](https://luofang34.github.io/earth3d/api/earth3d/index.html)
 - **Credits & Open Data Attribution:** [Credits & Attribution](./credits.md)
 - **Source Repository:** [`luofang34/earth3d`](https://github.com/luofang34/earth3d)

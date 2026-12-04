@@ -1,27 +1,29 @@
 # NYC Lower & Midtown Manhattan + Hoboken 3D Showcase
 
-All interactive views below stream the live **`nyc-harbor`** `buildings.pmtiles` vector archive built in CI (`65,052` fused 3D buildings and `building_part`s across Lower Manhattan, Financial District / One WTC, Brooklyn/Manhattan/Williamsburg Bridges, Hoboken, Jersey City waterfront, and Midtown Manhattan up to 59th St) from open datasets (**Overture Maps**, **NYC Open Data** `5zhs-2jue`, **USGS** National Map Aerial Imagery, and **AWS Terrarium DEM**).
+## 1. Photorealistic OGC 3D Tiles 1.1 LoD2 + WebGL2 PBR (`nyc-lower`)
 
-## 1. Photorealistic Aerial + Procedural PBR Facade Viewer
+Streams **`nyc-lower`** OGC 3D Tiles 1.1 (`tileset.json` + `31` `KHR_mesh_quantization` `.glb` payloads, `8,451` fused buildings combining **NYC CityGML `DA_WISE_GML` LoD2** roofs/setbacks/spires + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center):
 
-Combines **USGS National Map Aerial Orthophotography** (`USGSImageryOnly`), **AWS Terrarium 3D terrain**, directional afternoon sun lighting, procedural architectural facade textures (`style_id` 1–6: curtain-wall glass, masonry brick, precast concrete, industrial steel, residential brownstone/siding, and Art Deco limestone), and true aerial rooftop caps sampled from `roof_rgb`. Click any building to inspect its fused attributes or jump between Harbor/Midtown/Hoboken camera presets.
+- **Real NYC 2024 6-inch Aerial Orthophotography**: Projected dynamically onto 3D LoD2 roofs and draped across AWS Terrarium DEM terrain.
+- **Anti-Aliased Metric PBR Facades**: Custom GLSL shader (`fwidth()` anti-aliased) renders curtain-wall glass reflections, Art Deco limestone setbacks, brownstone brick masonry, lobby arcades, street-canyon ambient occlusion, and Day / Golden Hour / Dusk-Night window emissives.
+- **Real-Time Shadows & Foliage**: `2048×2048` `PCFSoftShadowMap` directional sunlight, ACES Filmic tone mapping, and orthophoto-aligned instanced 3D park canopies across Battery Park, Bowling Green, WTC Plaza, and City Hall Park.
 
 <div class="example-map">
   <iframe
     src="./photoreal-viewer.html"
-    title="NYC Harbor & Midtown Photorealistic PBR Facade Viewer"
+    title="Lower Manhattan Photorealistic LoD2 OGC 3D Tiles PBR Viewer"
     loading="lazy"
     allow="fullscreen">
   </iframe>
 </div>
 <p class="map-caption">
-  Interactive MapLibre GL JS + PMTiles PBR Facade Viewer ·
+  Interactive Three.js WebGL2 PBR + OGC 3D Tiles 1.1 LoD2 Viewer ·
   <a href="./photoreal-viewer.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
 </p>
 
-## 2. `maplibre-rs-experimental` (WASM) — Lower Manhattan, Bridges & Hoboken
+## 2. `maplibre-rs-experimental` (WASM) — Lower Manhattan, Bridges & Hoboken (`nyc-harbor`)
 
-Rendered in pure-Rust WebGPU/WebGL2 WASM via **`maplibre-rs-experimental`** using split architectural `fill-extrusion-part: "walls"` (`facade_rgb`) and `"roof"` (`roof_rgb`) over USGS aerial orthophotography, Terrarium 3D terrain, and atmospheric sky fog.
+Rendered in pure-Rust WebGPU/WebGL2 WASM via **`maplibre-rs-experimental`** streaming `65,052` buildings from `buildings.pmtiles` with layered **NYC 2024 6-inch Orthophoto** + **USGS Aerial Imagery**, Terrarium 3D terrain, atmospheric sky fog, and split wall/roof shading.
 
 <div class="example-map">
   <iframe
@@ -38,7 +40,7 @@ Rendered in pure-Rust WebGPU/WebGL2 WASM via **`maplibre-rs-experimental`** usin
 
 ## 3. `maplibre-rs-experimental` — Midtown Supertall Skyline
 
-Focuses on Midtown Manhattan (`472.4 m` Central Park Tower, `443.2 m` Empire State Building, `435.3 m` 111 W 57th St, Hudson Yards, Chrysler Building) with USGS aerial basemap, 3D terrain, and split wall/roof shading.
+Focuses on Midtown Manhattan (`472.4 m` Central Park Tower, `443.2 m` Empire State Building, `435.3 m` 111 W 57th St, Hudson Yards, Chrysler Building) with NYC 2024 orthophoto, USGS aerial imagery, 3D terrain, and split wall/roof shading.
 
 <div class="example-map">
   <iframe
@@ -53,7 +55,7 @@ Focuses on Midtown Manhattan (`472.4 m` Central Park Tower, `443.2 m` Empire Sta
   <a href="https://luofang34.github.io/maplibre-rs-experimental/docs/book/examples/demo/index.html?style=https%3A%2F%2Fluofang34.github.io%2Fearth3d%2Fstyles%2Fnyc_midtown.json&lat=40.7527&lon=-73.9825&zoom=15.0&pitch=60&bearing=-28" target="_blank" rel="noopener">Open fullscreen ↗</a>
 </p>
 
-## 4. Height Ramp Skyline (0 m – 541 m) & Multi-Tier Fusion Provenance
+## 4. Height Ramp Skyline (0 m – 548 m) & Multi-Tier Fusion Provenance
 
 <div class="example-map">
   <iframe
@@ -71,8 +73,8 @@ Focuses on Midtown Manhattan (`472.4 m` Central Park Tower, `443.2 m` Empire Sta
 Visualizes how `earth3d-geom` merges multi-source geometries without z-fighting (`tier` 0–3):
 
 <div class="legend-row">
-  <span class="legend-chip"><span class="legend-swatch" style="background:#f97316"></span>Tier 0: Architectural <code>building_part</code>s (14,616)</span>
-  <span class="legend-chip"><span class="legend-swatch" style="background:#38bdf8"></span>Tier 1: NYC Open Data Enriched (29,510 merges)</span>
+  <span class="legend-chip"><span class="legend-swatch" style="background:#f97316"></span>Tier 0: Architectural <code>building_part</code>s</span>
+  <span class="legend-chip"><span class="legend-swatch" style="background:#38bdf8"></span>Tier 1: NYC Open Data &amp; CityGML LoD2</span>
   <span class="legend-chip"><span class="legend-swatch" style="background:#22c55e"></span>Tier 2: LiDAR <code>roofer</code> LoD2.2</span>
   <span class="legend-chip"><span class="legend-swatch" style="background:#a78bfa"></span>Tier 3: Overture Base Fallback</span>
 </div>
@@ -101,18 +103,17 @@ Visualizes how `earth3d-geom` merges multi-source geometries without z-fighting 
   </iframe>
 </div>
 
-## Verified `nyc-harbor` Build Metrics
+## Verified Build Metrics (`nyc-lower` LoD2 & `nyc-harbor`)
 
-| Metric | Verified Value |
-|---|---|
-| Bounding box | `[-74.0480, 40.6960, -73.9520, 40.7720]` |
-| Raw ingested records | `64,533` Overture (`9/256` `building` + `2/256` `building_part` row groups) + `32,422` NYC Open Data |
-| Fused 3D geometries | `65,052` (`2,393` multi-part parents suppressed, `29,510` municipal height merges) |
-| Architectural `building_part`s | `14,616` stepped volumes |
-| Max building height | `541.0 m` (One World Trade Center) |
-| `buildings.pmtiles` (`z10..=z15`) | `19,761,269 bytes` (`155` Hilbert-ordered MVT tiles) |
-| `buildings.3tz` (OGC 3D Tiles 1.1) | `161,241,694 bytes` (`269` `KHR_mesh_quantization` `.glb` payloads) |
-| `ml_ground_truth.jsonl` | `33,766,764 bytes` (`65,052` structured OBB + class rows) |
+| Metric | `nyc-lower` (LoD2 OGC 3D Tiles) | `nyc-harbor` (Harbor & Midtown PMTiles) |
+|---|---|---|
+| Bounding box | `[-74.0220, 40.6980, -73.9940, 40.7280]` | `[-74.0480, 40.6960, -73.9520, 40.7720]` |
+| Raw ingested records | `6,957` Overture + `3,941` NYC Open Data + `4,103` NYC CityGML LoD2 | `64,533` Overture + `32,422` NYC Open Data |
+| Fused 3D geometries | `8,451` (`398` parents suppressed, `3,736` municipal merges) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
+| Max building height | `547.7 m` | `541.0 m` |
+| `buildings.pmtiles` (`z10..=z15`) | `2,597,489 bytes` (`31` MVT tiles) | `18,895,949 bytes` (`155` MVT tiles) |
+| OGC 3D Tiles 1.1 (`3dtiles/`) | `31` `.glb`s (`38 MB` exploded / `40,015,898 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
+| `ml_ground_truth.jsonl` | `4,423,798 bytes` (`8,451` rows) | `33,781,888 bytes` (`65,052` rows) |
 
 ## Native `maplibre-rs-experimental` Streaming
 

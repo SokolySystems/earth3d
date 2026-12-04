@@ -41,12 +41,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cache
-          key: earth3d-pages-nyc-harbor-${{ github.run_id }}
+          key: earth3d-pages-nyc-lo2-${{ github.run_id }}
           restore-keys: |
+            earth3d-pages-nyc-lo2-
             earth3d-pages-nyc-harbor-
 
-      - name: Build NYC Harbor showcase data
+      - name: Build NYC Lower LoD2 & NYC Harbor showcase data
         run: |
+          ./target/release/earth3d build-region \
+            --region nyc-lower \
+            --sources overture,nyc-opendata,nyc-citygml,dem,imagery \
+            --cache-dir cache \
+            --out-dir dist/nyc-lower
           ./target/release/earth3d build-region \
             --region nyc-harbor \
             --sources overture,nyc-opendata,dem,imagery \
@@ -60,15 +66,19 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf _site
-          mkdir -p _site/styles _site/data/nyc-harbor _site/api
+          mkdir -p _site/styles _site/data/nyc-lower _site/data/nyc-harbor _site/api
           cp -r book/build/. _site/
           cp book/photoreal-viewer.html _site/photoreal-viewer.html
           cp styles/*.json _site/styles/
+          cp dist/nyc-lower/buildings.pmtiles _site/data/nyc-lower/
+          cp dist/nyc-lower/buildings.pmtiles.sha256 _site/data/nyc-lower/
+          cp dist/nyc-lower/manifest.json _site/data/nyc-lower/
+          cp dist/nyc-lower/manifest.json.sha256 _site/data/nyc-lower/
+          cp -r dist/nyc-lower/3dtiles _site/data/nyc-lower/
           cp dist/nyc-harbor/buildings.pmtiles _site/data/nyc-harbor/
           cp dist/nyc-harbor/buildings.pmtiles.sha256 _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json.sha256 _site/data/nyc-harbor/
-          cp -r dist/nyc-harbor/3dtiles _site/data/nyc-harbor/
           cp -r target/doc/. _site/api/
           touch _site/.nojekyll
 

@@ -8,7 +8,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum IngestError {
     /// Filesystem I/O failure.
-    #[error("I/O failed at {path}: {source}")]
+    #[error("I/O failed at {}: {source}", path.display())]
     Io {
         /// Path involved in the failing operation.
         path: PathBuf,

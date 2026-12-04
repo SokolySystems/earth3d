@@ -15,6 +15,16 @@
       "maxzoom": 16,
       "attribution": "U.S. Geological Survey (USGS), The National Map"
     },
+    "nyc_ortho": {
+      "type": "raster",
+      "tiles": [
+        "https://maps.nyc.gov/xyz/1.0.0/photo/2024/{z}/{x}/{y}.png8"
+      ],
+      "tileSize": 256,
+      "minzoom": 11,
+      "maxzoom": 19,
+      "attribution": "NYC Office of Technology and Innovation (2024 6-in Orthophoto)"
+    },
     "terrainSource": {
       "type": "raster-dem",
       "encoding": "terrarium",
@@ -61,6 +71,14 @@
       "id": "aerial",
       "type": "raster",
       "source": "aerial",
+      "paint": {
+        "raster-opacity": 1.0
+      }
+    },
+    {
+      "id": "nyc-ortho",
+      "type": "raster",
+      "source": "nyc_ortho",
       "paint": {
         "raster-opacity": 1.0
       }
