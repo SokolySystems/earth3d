@@ -12,7 +12,7 @@ use crate::http_cache::HttpCache;
 const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
 const USGS_IMAGERY_URL: &str =
     "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile";
-const NYC_ORTHO_2024_URL: &str = "https://maps.nyc.gov/xyz/1.0.0/photo/2024";
+const NYC_ORTHO_2024_URL: &str = "https://tiles.arcgis.com/tiles/yG5s3afENB5iO9fj/arcgis/rest/services/NYC_Orthos_2024/MapServer/tile";
 const NYC_ORTHO_ZOOM: u8 = 17;
 
 type TileCacheMap = HashMap<(u8, u32, u32), Option<Arc<DynamicImage>>>;
@@ -172,7 +172,7 @@ impl AerialRoofSampler {
             return cached.clone();
         }
         let url = if is_nyc {
-            format!("{NYC_ORTHO_2024_URL}/{zoom}/{tx}/{ty}.png8")
+            format!("{NYC_ORTHO_2024_URL}/{zoom}/{ty}/{tx}")
         } else {
             // ArcGIS MapServer tile order is /{z}/{y}/{x}
             format!("{USGS_IMAGERY_URL}/{zoom}/{ty}/{tx}")

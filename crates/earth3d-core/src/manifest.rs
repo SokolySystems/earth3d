@@ -25,8 +25,8 @@ pub const REGION_PRESETS: &[RegionPreset] = &[
         bbox: GeoBbox {
             min_lon: -74.022,
             min_lat: 40.698,
-            max_lon: -73.994,
-            max_lat: 40.728,
+            max_lon: -73.988,
+            max_lat: 40.730,
         },
     },
     RegionPreset {

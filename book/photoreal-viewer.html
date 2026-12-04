@@ -21,7 +21,7 @@
       background: #0d1624; font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; color: #f1f5f9;
     }
     #viewport { position: fixed; inset: 0; width: 100%; height: 100%; }
-    #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+    #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; display: none; }
     .poi-label {
       position: absolute; transform: translate(-50%, -100%);
       padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
@@ -78,10 +78,10 @@
       <button type="button" data-light="day" aria-pressed="true">Daylight</button>
       <button type="button" data-light="golden" aria-pressed="false">Golden Hour</button>
       <button type="button" data-light="night" aria-pressed="false">Night</button>
-      <button type="button" id="toggle-labels" aria-pressed="true">Labels</button>
+      <button type="button" id="toggle-labels" aria-pressed="false">Labels</button>
     </div>
   </aside>
-  <div class="attrib">NYC Open Data CityGML &amp; 2024 Orthophoto · Overture Maps (ODbL) · USGS · Terrarium DEM</div>
+  <div class="attrib">NYC OTI CityGML LoD2 &amp; 2024 6-in Orthophotos · Overture Maps (ODbL) · USGS · Terrarium DEM</div>
 
   <script type="module">
     import * as THREE from "three";
@@ -93,7 +93,7 @@
     const tilesetUrl = params.get("tileset") || "./data/nyc-lower/3dtiles/tileset.json";
     const statusEl = document.getElementById("status");
     const labelsEl = document.getElementById("labels");
-    let showLabels = true;
+    let showLabels = false;
 
     const WGS84_A = 6378137.0;
     const WGS84_F = 1.0 / 298.257223563;
@@ -146,39 +146,39 @@
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 0.98;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     document.getElementById("viewport").appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const SKY_DAY = new THREE.Color(0x9ec0e0);
+    const SKY_DAY = new THREE.Color(0x98b7d4);
     const SKY_GOLDEN = new THREE.Color(0xdba882);
     const SKY_NIGHT = new THREE.Color(0x0b1528);
     scene.background = SKY_DAY.clone();
-    scene.fog = new THREE.FogExp2(0x9ec0e0, 0.00014);
+    scene.fog = new THREE.FogExp2(0x98b7d4, 0.000095);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.62;
+    scene.environmentIntensity = 0.45;
 
-    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 2.0, 18000);
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 2.0, 22000);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.maxPolarAngle = Math.PI * 0.485;
     controls.minDistance = 80;
-    controls.maxDistance = 6500;
+    controls.maxDistance = 7500;
 
-    const hemiLight = new THREE.HemisphereLight(0xcbe2fa, 0x4f4b46, 0.95);
+    const hemiLight = new THREE.HemisphereLight(0x9fc2e6, 0x2e3136, 0.62);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff4e2, 2.6);
-    sunLight.position.set(-820, 960, 740);
+    const sunLight = new THREE.DirectionalLight(0xfff3de, 2.45);
+    sunLight.position.set(-950, 1100, 560);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 150;
-    sunLight.shadow.camera.far = 3600;
-    const d = 1550;
+    sunLight.shadow.camera.far = 4200;
+    const d = 1750;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -187,13 +187,13 @@
     sunLight.shadow.normalBias = 0.85;
     scene.add(sunLight);
 
-    const fillLight = new THREE.DirectionalLight(0x8db4dc, 0.55);
-    fillLight.position.set(700, 400, -700);
+    const fillLight = new THREE.DirectionalLight(0x7ea6cf, 0.42);
+    fillLight.position.set(760, 420, -700);
     scene.add(fillLight);
 
     const pois = [
-      { name: "One World Trade Center", lon: -74.01337, lat: 40.71274, h: 420 },
-      { name: "7 World Trade Center", lon: -74.01210, lat: 40.71345, h: 235 },
+      { name: "One World Trade Center", lon: -74.01337, lat: 40.71274, h: 430 },
+      { name: "7 World Trade Center", lon: -74.01210, lat: 40.71345, h: 240 },
       { name: "Battery Park", lon: -74.0155, lat: 40.7033, h: 18 },
       { name: "40 Wall Street", lon: -74.0099, lat: 40.7067, h: 285 },
       { name: "120 Wall Street", lon: -74.0058, lat: 40.7049, h: 125 },
@@ -221,62 +221,66 @@
       });
     }
 
-    async function buildOrthoAndDem(originLon, originLat) {
-      const BBOX = { minLon: -74.048, minLat: 40.688, maxLon: -73.972, maxLat: 40.742 };
-      const zNyc = 16;
-      const [x0, y0] = lonLatToTileXY(BBOX.minLon, BBOX.maxLat, zNyc);
-      const [x1, y1] = lonLatToTileXY(BBOX.maxLon, BBOX.minLat, zNyc);
-      const cols = x1 - x0 + 1, rows = y1 - y0 + 1;
-      const tilePx = 256;
-      const canvas = document.createElement("canvas");
-      canvas.width = cols * tilePx;
-      canvas.height = rows * tilePx;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.fillStyle = "#1b2e3c";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Paint USGS base layer for water & NJ outside NYC orthophoto mask, then NYC 2024 6-inch ortho
-      const zUsgs = 15;
-      const [ux0, uy0] = lonLatToTileXY(BBOX.minLon, BBOX.maxLat, zUsgs);
-      const [ux1, uy1] = lonLatToTileXY(BBOX.maxLon, BBOX.minLat, zUsgs);
-      const tl = tileXYToBounds(x0, y0, zNyc), br = tileXYToBounds(x1, y1, zNyc);
-      const mercBounds = new THREE.Vector4(tl.minMx, tl.minMy, br.maxMx, br.maxMy);
-
-      const usgsJobs = [];
-      for (let ty = uy0; ty <= uy1; ty++) {
-        for (let tx = ux0; tx <= ux1; tx++) {
-          usgsJobs.push((async () => {
-            const img = await loadImg(`https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${zUsgs}/${ty}/${tx}`);
-            if (!img) return;
-            const tb = tileXYToBounds(tx, ty, zUsgs);
-            const dx = ((tb.minMx - mercBounds.x) / (mercBounds.z - mercBounds.x)) * canvas.width;
-            const dy = ((tb.minMy - mercBounds.y) / (mercBounds.w - mercBounds.y)) * canvas.height;
-            const dw = ((tb.maxMx - tb.minMx) / (mercBounds.z - mercBounds.x)) * canvas.width;
-            const dh = ((tb.maxMy - tb.minMy) / (mercBounds.w - mercBounds.y)) * canvas.height;
-            ctx.drawImage(img, dx, dy, dw + 0.5, dh + 0.5);
-          })());
-        }
-      }
-      await Promise.all(usgsJobs);
-
-      const nycJobs = [];
+    async function paintArcGisTiles(ctx, mercBounds, canvasW, canvasH, urlBuilder, zoom, subBbox) {
+      const [x0, y0] = lonLatToTileXY(subBbox.minLon, subBbox.maxLat, zoom);
+      const [x1, y1] = lonLatToTileXY(subBbox.maxLon, subBbox.minLat, zoom);
+      const jobs = [];
       for (let ty = y0; ty <= y1; ty++) {
         for (let tx = x0; tx <= x1; tx++) {
-          nycJobs.push((async () => {
-            const img = await loadImg(`https://maps.nyc.gov/xyz/1.0.0/photo/2024/${zNyc}/${tx}/${ty}.png8`);
+          jobs.push((async () => {
+            const img = await loadImg(urlBuilder(zoom, tx, ty));
             if (!img) return;
-            ctx.drawImage(img, (tx - x0) * tilePx, (ty - y0) * tilePx, tilePx, tilePx);
+            const tb = tileXYToBounds(tx, ty, zoom);
+            const dx = ((tb.minMx - mercBounds.x) / (mercBounds.z - mercBounds.x)) * canvasW;
+            const dy = ((tb.minMy - mercBounds.y) / (mercBounds.w - mercBounds.y)) * canvasH;
+            const dw = ((tb.maxMx - tb.minMx) / (mercBounds.z - mercBounds.x)) * canvasW;
+            const dh = ((tb.maxMy - tb.minMy) / (mercBounds.w - mercBounds.y)) * canvasH;
+            ctx.drawImage(img, dx, dy, dw + 0.6, dh + 0.6);
           })());
         }
       }
-      await Promise.all(nycJobs);
+      const BATCH = 36;
+      for (let i = 0; i < jobs.length; i += BATCH) {
+        await Promise.all(jobs.slice(i, i + BATCH));
+      }
+    }
+
+    async function buildOrthoAndDem(originLon, originLat) {
+      const BBOX = { minLon: -74.050, minLat: 40.686, maxLon: -73.966, maxLat: 40.746 };
+      const [tlMx, tlMy] = lonLatToMercNorm(BBOX.minLon, BBOX.maxLat);
+      const [brMx, brMy] = lonLatToMercNorm(BBOX.maxLon, BBOX.minLat);
+      const mercBounds = new THREE.Vector4(tlMx, tlMy, brMx, brMy);
+
+      const W = 4096, H = 4096;
+      const canvas = document.createElement("canvas");
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.fillStyle = "#203338";
+      ctx.fillRect(0, 0, W, H);
+
+      const usgsCanvas = document.createElement("canvas");
+      usgsCanvas.width = 1024; usgsCanvas.height = 1024;
+      const uctx = usgsCanvas.getContext("2d", { willReadFrequently: true });
+      await paintArcGisTiles(
+        uctx,
+        mercBounds,
+        1024,
+        1024,
+        (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
+        15,
+        BBOX
+      );
+      ctx.drawImage(usgsCanvas, 0, 0, W, H);
+
+      const nycUrl = (z, x, y) => `https://tiles.arcgis.com/tiles/yG5s3afENB5iO9fj/arcgis/rest/services/NYC_Orthos_2024/MapServer/tile/${z}/${y}/${x}`;
+      await paintArcGisTiles(ctx, mercBounds, W, H, nycUrl, 16, { minLon: -74.035, minLat: 40.692, maxLon: -73.978, maxLat: 40.738 });
+      await paintArcGisTiles(ctx, mercBounds, W, H, nycUrl, 17, { minLon: -74.020, minLat: 40.699, maxLon: -73.995, maxLat: 40.720 });
 
       const orthoTex = new THREE.CanvasTexture(canvas);
       orthoTex.colorSpace = THREE.SRGBColorSpace;
       orthoTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       orthoTex.needsUpdate = true;
 
-      // Sample Terrarium DEM z12 for subtle terrain height
       const zDem = 12;
       const [dx0, dy0] = lonLatToTileXY(BBOX.minLon, BBOX.maxLat, zDem);
       const [dx1, dy1] = lonLatToTileXY(BBOX.maxLon, BBOX.minLat, zDem);
@@ -296,7 +300,7 @@
       );
       const demPixels = dctx.getImageData(0, 0, demCanvas.width, demCanvas.height).data;
 
-      return { orthoTex, orthoCanvas: canvas, mercBounds, demPixels, demW: demCanvas.width, demH: demCanvas.height, demBounds: [demTl.minMx, demTl.minMy, demBr.maxMx, demBr.maxMy], originLon, originLat };
+      return { orthoTex, usgsCanvas, mercBounds, demPixels, demW: demCanvas.width, demH: demCanvas.height, demBounds: [demTl.minMx, demTl.minMy, demBr.maxMx, demBr.maxMy], originLon, originLat, bbox: BBOX };
     }
 
     function sampleDemElev(env, lon, lat) {
@@ -312,8 +316,8 @@
     }
 
     function buildGroundMesh(env) {
-      const minLon = -74.048, maxLon = -73.972, minLat = 40.688, maxLat = 40.742;
-      const segs = 128;
+      const { minLon, maxLon, minLat, maxLat } = env.bbox;
+      const segs = 144;
       const geom = new THREE.BufferGeometry();
       const positions = [];
       const uvs = [];
@@ -325,7 +329,7 @@
         const lat = minLat + (maxLat - minLat) * (iy / segs);
         for (let ix = 0; ix <= segs; ix++) {
           const lon = minLon + (maxLon - minLon) * (ix / segs);
-          const elev = Math.max(-0.5, sampleDemElev(env, lon, lat) - 0.55);
+          const elev = Math.max(-0.6, sampleDemElev(env, lon, lat) - 0.55);
           const ec = geodeticToEcef(lon, lat, elev);
           const enu = new THREE.Vector3(ec[0], ec[1], ec[2]).applyMatrix4(invOrigin);
           positions.push(enu.x, enu.z, -enu.y);
@@ -345,9 +349,9 @@
       geom.computeVertexNormals();
       const mat = new THREE.MeshStandardMaterial({
         map: env.orthoTex,
-        roughness: 0.90,
+        roughness: 0.92,
         metalness: 0.04,
-        envMapIntensity: 0.5
+        envMapIntensity: 0.42
       });
       const mesh = new THREE.Mesh(geom, mat);
       mesh.receiveShadow = true;
@@ -357,7 +361,7 @@
     const customUniforms = {
       uOrthoTex: { value: null },
       uOrthoMercator: { value: new THREE.Vector4(0, 0, 1, 1) },
-      uOriginLonLat: { value: new THREE.Vector2(-74.008, 40.713) },
+      uOriginLonLat: { value: new THREE.Vector2(-74.005, 40.714) },
       uNightFactor: { value: 0.0 }
     };
 
@@ -419,7 +423,7 @@
              vec3 customEmissive = vec3(0.0);
 
              if (isSkirt > 0.5) {
-               diffuseColor.rgb = vec3(0.16, 0.16, 0.17);
+               diffuseColor.rgb = vec3(0.14, 0.14, 0.15);
                customRough = 0.95;
              } else if (isRoof > 0.5) {
                float cosLat = max(0.1, cos(radians(uOriginLonLat.y)));
@@ -434,48 +438,48 @@
                );
                vec3 aerial = texture2D(uOrthoTex, clamp(orthoUv, 0.002, 0.998)).rgb;
                float luma = dot(aerial, vec3(0.299, 0.587, 0.114));
-               vec3 liftedRoof = mix(aerial, max(aerial, vBldgColor.rgb * 0.45), smoothstep(0.28, 0.04, luma) * 0.45);
+               vec3 liftedRoof = mix(aerial, max(aerial, vBldgColor.rgb * 0.42), smoothstep(0.24, 0.04, luma) * 0.35);
                float slope = 1.0 - smoothstep(0.52, 0.90, nrm.y);
-               vec3 spireTone = mix(liftedRoof, vBldgColor.rgb * 0.65, slope * 0.65);
-               diffuseColor.rgb = mix(spireTone, spireTone * 0.35, uNightFactor);
-               customRough = mix(0.86, 0.45, slope * 0.5);
+               vec3 spireTone = mix(liftedRoof, vBldgColor.rgb * 0.58, slope * 0.65);
+               diffuseColor.rgb = mix(spireTone, spireTone * 0.32, uNightFactor);
+               customRough = mix(0.86, 0.42, slope * 0.5);
              } else {
                float bSeed = floor(vBldgColor.r * 255.0 + vBldgColor.g * 31.0);
                float s = clamp(styleId, 1.0, 6.0);
                float floorH = (s < 1.5) ? 3.7 : (s > 5.5) ? 3.5 : (s < 2.5) ? 3.1 : 3.4;
-               float bayW   = (s < 1.5) ? 1.8 : (s > 5.5) ? 2.4 : (s < 2.5) ? 2.1 : 2.5;
+               float bayW   = (s < 1.5) ? 1.7 : (s > 5.5) ? 2.3 : (s < 2.5) ? 2.0 : 2.4;
                vec2 grid = vec2(vBldgMetricUv.x / bayW, vBldgMetricUv.y / floorH);
                vec2 cell = floor(grid);
                vec2 f = fract(grid);
                vec2 fw = max(fwidth(grid), vec2(0.02));
-               vec2 winSpan = (s < 1.5) ? vec2(0.14, 0.18) : (s < 3.5) ? vec2(0.24, 0.24) : vec2(0.20, 0.22);
+               vec2 winSpan = (s < 1.5) ? vec2(0.11, 0.16) : (s < 3.5) ? vec2(0.22, 0.22) : vec2(0.19, 0.21);
                vec2 winMask2 = smoothstep(winSpan - fw, winSpan + fw, f) *
                                (1.0 - smoothstep(1.0 - winSpan - fw, 1.0 - winSpan + fw, f));
-               float isWin = winMask2.x * winMask2.y * step(0.15, 1.0 - fw.y * 0.7);
+               float isWin = winMask2.x * winMask2.y * step(0.15, 1.0 - fw.y * 0.65);
                float inLobby = 1.0 - smoothstep(3.8, 5.2, vBldgMetricUv.y);
                float rnd = hash12(cell + vec2(bSeed, bSeed * 0.37));
-               vec3 wallMat = vBldgColor.rgb * (0.86 + 0.08 * hash12(vec2(cell.y, bSeed)));
+               vec3 wallMat = vBldgColor.rgb * (0.78 + 0.08 * hash12(vec2(cell.y, bSeed)));
                if (s > 1.5 && s < 2.5) {
-                 float brickFine = 0.94 + 0.08 * sin(vBldgMetricUv.y * 28.0);
+                 float brickFine = 0.92 + 0.08 * sin(vBldgMetricUv.y * 28.0);
                  wallMat *= brickFine;
                }
                if (s > 5.5) {
                  float ledge = smoothstep(0.04, 0.0, abs(fract(vBldgMetricUv.y / 18.0) - 0.5));
-                 wallMat *= (1.0 - 0.14 * ledge);
+                 wallMat *= (1.0 - 0.16 * ledge);
                }
                vec3 darkPane = (s < 1.5)
-                 ? mix(vec3(0.07, 0.12, 0.18), vec3(0.22, 0.30, 0.38), rnd)
-                 : mix(vec3(0.05, 0.07, 0.09), vec3(0.14, 0.17, 0.21), rnd);
+                 ? mix(vec3(0.03, 0.06, 0.09), vec3(0.11, 0.17, 0.23), rnd)
+                 : mix(vec3(0.03, 0.04, 0.06), vec3(0.09, 0.11, 0.14), rnd);
                if (inLobby > 0.2 && mod(cell.x, 2.0) < 1.0) {
                  isWin = max(isWin, inLobby * 0.65);
-                 darkPane = mix(darkPane, vec3(0.18, 0.16, 0.13), inLobby * 0.5);
+                 darkPane = mix(darkPane, vec3(0.14, 0.12, 0.10), inLobby * 0.5);
                }
-               float vertAo = mix(0.68, 1.0, smoothstep(0.0, 26.0, vBldgWorldPos.y));
-               float baseBlend = mix(0.0, 1.0, smoothstep(0.0, 1.0, isWin));
+               float vertAo = mix(0.55, 1.0, smoothstep(0.0, 32.0, vBldgWorldPos.y));
+               float baseBlend = smoothstep(0.0, 1.0, isWin);
                diffuseColor.rgb = mix(wallMat, darkPane, baseBlend) * vertAo;
-               diffuseColor.rgb *= mix(1.0, 0.28, uNightFactor);
-               customRough = mix((s < 1.5) ? 0.52 : 0.84, (s < 1.5) ? 0.14 : 0.22, baseBlend);
-               customMetal = mix((s < 1.5) ? 0.25 : 0.04, (s < 1.5) ? 0.68 : 0.35, baseBlend);
+               diffuseColor.rgb *= mix(1.0, 0.26, uNightFactor);
+               customRough = mix((s < 1.5) ? 0.45 : 0.86, (s < 1.5) ? 0.12 : 0.20, baseBlend);
+               customMetal = mix((s < 1.5) ? 0.30 : 0.04, (s < 1.5) ? 0.72 : 0.35, baseBlend);
                float litProb = step(0.62, hash12(cell * 1.31 + vec2(bSeed * 3.1, 7.0)));
                vec3 glowColor = mix(vec3(1.0, 0.82, 0.52), vec3(0.78, 0.90, 1.0), step(0.75, rnd));
                customEmissive = glowColor * (litProb * isWin * uNightFactor * 1.45);
@@ -501,20 +505,21 @@
 
     function spawnParkTrees(env) {
       const parks = [
-        { minLon: -74.0185, maxLon: -74.0125, minLat: 40.7010, maxLat: 40.7062 }, // Battery / Bowling Green
-        { minLon: -74.0190, maxLon: -74.0158, minLat: 40.7062, maxLat: 40.7185 }, // Battery Park City waterfront
-        { minLon: -74.0095, maxLon: -74.0045, minLat: 40.7105, maxLat: 40.7155 }, // City Hall Park
-        { minLon: -74.0125, maxLon: -74.0085, minLat: 40.7095, maxLat: 40.7128 }  // WTC Memorial Plaza
+        { minLon: -74.0185, maxLon: -74.0125, minLat: 40.7005, maxLat: 40.7062 }, // Battery Park / Bowling Green
+        { minLon: -74.0190, maxLon: -74.0155, minLat: 40.7062, maxLat: 40.7195 }, // Wagner / Rockefeller Park
+        { minLon: -74.0095, maxLon: -74.0040, minLat: 40.7105, maxLat: 40.7155 }, // City Hall Park
+        { minLon: -74.0125, maxLon: -74.0085, minLat: 40.7095, maxLat: 40.7128 }, // WTC Memorial Plaza
+        { minLon: -74.0020, maxLon: -73.9945, minLat: 40.7075, maxLat: 40.7135 }  // Brooklyn Bridge green plazas
       ];
-      const octx = env.orthoCanvas.getContext("2d", { willReadFrequently: true });
-      const data = octx.getImageData(0, 0, env.orthoCanvas.width, env.orthoCanvas.height).data;
-      const w = env.orthoCanvas.width, h = env.orthoCanvas.height;
+      const uctx = env.usgsCanvas.getContext("2d", { willReadFrequently: true });
+      const data = uctx.getImageData(0, 0, env.usgsCanvas.width, env.usgsCanvas.height).data;
+      const w = env.usgsCanvas.width, h = env.usgsCanvas.height;
       const [mx0, my0, mx1, my1] = [env.mercBounds.x, env.mercBounds.y, env.mercBounds.z, env.mercBounds.w];
       const invOrigin = enuToEcefMat4(env.originLon, env.originLat, 0.0).invert();
 
       const coords = [];
       for (const pk of parks) {
-        const stepsLon = 42, stepsLat = 42;
+        const stepsLon = 46, stepsLat = 46;
         for (let i = 0; i < stepsLon; i++) {
           for (let j = 0; j < stepsLat; j++) {
             const lon = pk.minLon + (pk.maxLon - pk.minLon) * ((i + ((j * 37) % 10) * 0.08) / stepsLon);
@@ -525,18 +530,18 @@
             if (px < 0 || py < 0 || px >= w || py >= h) continue;
             const idx = (py * w + px) * 4;
             const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-            if (g > r * 1.07 && g > b * 1.12 && g > 48 && g < 185) {
+            if (g > r * 1.05 && g > b * 1.09 && g > 42 && g < 185) {
               const elev = sampleDemElev(env, lon, lat);
               const ec = geodeticToEcef(lon, lat, elev);
               const enu = new THREE.Vector3(ec[0], ec[1], ec[2]).applyMatrix4(invOrigin);
-              coords.push([enu.x, enu.z, -enu.y, 4.2 + ((i * 13 + j * 7) % 5) * 0.85, g]);
+              coords.push([enu.x, enu.z, -enu.y, 4.4 + ((i * 13 + j * 7) % 5) * 0.9, g]);
             }
           }
         }
       }
-      if (!coords.length) return;
+      if (!coords.length) return 0;
       const crownGeo = new THREE.IcosahedronGeometry(1.0, 1);
-      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.0 });
+      const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.0 });
       const inst = new THREE.InstancedMesh(crownGeo, crownMat, coords.length);
       inst.castShadow = true;
       inst.receiveShadow = true;
@@ -544,16 +549,17 @@
       const col = new THREE.Color();
       coords.forEach(([x, y, z, s, g], idx) => {
         dummy.position.set(x, y + s * 0.85, z);
-        dummy.scale.set(s * 0.85, s * 1.05, s * 0.85);
+        dummy.scale.set(s * 0.88, s * 1.05, s * 0.88);
         dummy.rotation.y = (idx * 1.7) % Math.PI;
         dummy.updateMatrix();
         inst.setMatrixAt(idx, dummy.matrix);
-        col.setRGB(0.14 + ((idx % 5) * 0.015), 0.25 + (g / 255) * 0.16, 0.11);
+        col.setRGB(0.11 + ((idx % 5) * 0.015), 0.22 + (g / 255) * 0.16, 0.09);
         inst.setColorAt(idx, col);
       });
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       scene.add(inst);
+      return coords.length;
     }
 
     function collectLeaves(node, list) {
@@ -565,10 +571,10 @@
     const ZUP_TO_YUP = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
 
     const CAMERAS = {
-      baseline: { pos: [-920, 460, 2120], target: [-90, 95, 320] },
-      wtc:      { pos: [-980, 360, 520],  target: [-430, 175, 40] },
-      wall:     { pos: [340, 280, 1460],  target: [40, 95, 860] },
-      bridge:   { pos: [1250, 310, 1280], target: [420, 55, 620] }
+      baseline: { pos: [-1280, 920, 2320], target: [-160, 50, 380] },
+      wtc:      { pos: [-1120, 440, 620],  target: [-620, 175, 140] },
+      wall:     { pos: [260, 340, 1680],   target: [-120, 95, 960] },
+      bridge:   { pos: [1320, 380, 1340],  target: [480, 55, 680] }
     };
 
     function setCamera(name, instant = false) {
@@ -580,8 +586,8 @@
     }
 
     const tmpProj = new THREE.Vector3();
-    let poiOrigin = { lon: -74.008, lat: 40.713 };
-    let poiInvOrigin = enuToEcefMat4(-74.008, 40.713, 0.0).invert();
+    let poiOrigin = { lon: -74.005, lat: 40.714 };
+    let poiInvOrigin = enuToEcefMat4(-74.005, 40.714, 0.0).invert();
 
     function updateLabels() {
       if (!showLabels) {
@@ -628,7 +634,7 @@
       customUniforms.uOrthoMercator.value.copy(env.mercBounds);
 
       scene.add(buildGroundMesh(env));
-      spawnParkTrees(env);
+      const treeCount = spawnParkTrees(env);
 
       const leaves = [];
       collectLeaves(tileset.root, leaves);
@@ -663,7 +669,7 @@
       for (let i = 0; i < leaves.length; i += CONCURRENCY) {
         await Promise.all(leaves.slice(i, i + CONCURRENCY).map(loadLeaf));
       }
-      statusEl.textContent = `Live OGC 3D Tiles 1.1: ${leaves.length} LoD2 GLBs · NYC 2024 Ortho`;
+      statusEl.textContent = `Live OGC 3D Tiles 1.1: ${leaves.length} LoD2 GLBs · ${treeCount} Trees · NYC 2024 Ortho`;
     }
 
     document.querySelectorAll("#cam-buttons button").forEach((btn) => {
@@ -678,16 +684,16 @@
         const m = btn.dataset.light;
         if (m === "day") {
           customUniforms.uNightFactor.value = 0.0;
-          sunLight.color.setHex(0xfff4e2); sunLight.intensity = 2.6; sunLight.position.set(-820, 960, 740);
-          hemiLight.intensity = 0.95; hemiLight.color.setHex(0xcbe2fa);
+          sunLight.color.setHex(0xfff3de); sunLight.intensity = 2.45; sunLight.position.set(-950, 1100, 560);
+          hemiLight.intensity = 0.62; hemiLight.color.setHex(0x9fc2e6);
           scene.background.copy(SKY_DAY); scene.fog.color.copy(SKY_DAY);
-          renderer.toneMappingExposure = 1.06;
+          renderer.toneMappingExposure = 0.98;
         } else if (m === "golden") {
           customUniforms.uNightFactor.value = 0.28;
-          sunLight.color.setHex(0xffb470); sunLight.intensity = 2.9; sunLight.position.set(-1200, 320, 620);
-          hemiLight.intensity = 0.65; hemiLight.color.setHex(0xdcb49a);
+          sunLight.color.setHex(0xffb470); sunLight.intensity = 2.85; sunLight.position.set(-1200, 320, 620);
+          hemiLight.intensity = 0.55; hemiLight.color.setHex(0xdcb49a);
           scene.background.copy(SKY_GOLDEN); scene.fog.color.copy(SKY_GOLDEN);
-          renderer.toneMappingExposure = 1.02;
+          renderer.toneMappingExposure = 1.00;
         } else {
           customUniforms.uNightFactor.value = 1.0;
           sunLight.color.setHex(0x4b6a96); sunLight.intensity = 0.55;
