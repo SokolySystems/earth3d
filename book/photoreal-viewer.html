@@ -360,44 +360,66 @@
            uniform float uTime;
            uniform vec3 uSunDir;
            varying vec3 vWorldPos;
-           float waterWaveSample(vec2 p, float t) {
-             float a = sin(p.x * 0.11 + p.y * 0.07 + t * 1.15) * 0.46;
-             float b = cos(p.x * 0.24 - p.y * 0.18 - t * 1.55) * 0.34;
-             float c = sin(p.x * 0.58 + p.y * 0.51 + t * 2.25) * 0.20;
-             return a + b + c;
+           float waterHash(vec2 p) {
+             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+           }
+           float waterNoise(vec2 p) {
+             vec2 i = floor(p);
+             vec2 f = fract(p);
+             vec2 u = f * f * (3.0 - 2.0 * f);
+             return mix(
+               mix(waterHash(i + vec2(0.0, 0.0)), waterHash(i + vec2(1.0, 0.0)), u.x),
+               mix(waterHash(i + vec2(0.0, 1.0)), waterHash(i + vec2(1.0, 1.0)), u.x),
+               u.y
+             );
+           }
+           float waterFbm(vec2 p, float t) {
+             mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+             float v = 0.0;
+             v += 0.52 * waterNoise(p * 0.045 + vec2(t * 0.16, -t * 0.11));
+             p = rot * p;
+             v += 0.28 * waterNoise(p * 0.11 + vec2(-t * 0.23, t * 0.19));
+             p = rot * p;
+             v += 0.14 * waterNoise(p * 0.27 + vec2(t * 0.31, t * 0.27));
+             p = rot * p;
+             v += 0.06 * waterNoise(p * 0.62 - vec2(t * 0.42, -t * 0.35));
+             return v;
            }`
         )
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
            diffuseColor.a = 1.0;
-           float depthT = smoothstep(0.0, 1400.0, length(cameraPosition - vWorldPos));
-           vec3 waterBase = mix(diffuseColor.rgb * 0.94, vec3(0.075, 0.165, 0.185), 0.35);
-           diffuseColor.rgb = mix(waterBase, waterBase * vec3(0.84, 0.96, 1.08), depthT * 0.45);`
+           float depthT = smoothstep(0.0, 1800.0, length(cameraPosition - vWorldPos));
+           float swellTint = waterFbm(vWorldPos.xz * 0.35, uTime * 0.4);
+           vec3 waterBase = mix(vec3(0.045, 0.098, 0.115), vec3(0.072, 0.142, 0.162), swellTint);
+           diffuseColor.rgb = mix(waterBase, mix(diffuseColor.rgb, waterBase, 0.55) * vec3(0.84, 0.96, 1.10), depthT * 0.48);`
         )
         .replace(
           "#include <roughnessmap_fragment>",
           `#include <roughnessmap_fragment>
-           float chop = abs(waterWaveSample(vWorldPos.xz, uTime));
-           roughnessFactor = mix(0.08, 0.25, clamp(chop, 0.0, 1.0));`
+           float chop = waterFbm(vWorldPos.xz, uTime);
+           roughnessFactor = mix(0.22, 0.40, clamp(chop, 0.0, 1.0));`
         )
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
-           float wx = waterWaveSample(vWorldPos.xz, uTime);
-           float wz = waterWaveSample(vWorldPos.xz.yx * vec2(1.13, -0.91), uTime * 1.12);
-           vec3 worldWaveNorm = normalize(vec3(wx * 0.22, 1.0, wz * 0.22));
+           float wEps = 1.6;
+           float w0 = waterFbm(vWorldPos.xz, uTime);
+           float wX = waterFbm(vWorldPos.xz + vec2(wEps, 0.0), uTime);
+           float wZ = waterFbm(vWorldPos.xz + vec2(0.0, wEps), uTime);
+           vec3 worldWaveNorm = normalize(vec3((w0 - wX) * 0.14, 1.0, (w0 - wZ) * 0.14));
            normal = normalize((viewMatrix * vec4(worldWaveNorm, 0.0)).xyz);`
         )
         .replace(
           "#include <dithering_fragment>",
           `vec3 viewDirW = normalize(cameraPosition - vWorldPos);
-           float fresnelW = pow(1.0 - clamp(dot(worldWaveNorm, viewDirW), 0.0, 1.0), 4.0);
-           vec3 skyReflect = vec3(0.42, 0.60, 0.78);
-           gl_FragColor.rgb = mix(gl_FragColor.rgb, skyReflect, fresnelW * 0.66);
+           float fresnelW = pow(1.0 - clamp(dot(worldWaveNorm, viewDirW), 0.0, 1.0), 3.6);
+           vec3 skyReflect = vec3(0.38, 0.54, 0.72);
+           gl_FragColor.rgb = mix(gl_FragColor.rgb, skyReflect, fresnelW * 0.58);
            vec3 halfVecW = normalize(viewDirW + normalize(uSunDir));
-           float sunGlint = pow(max(dot(worldWaveNorm, halfVecW), 0.0), 180.0);
-           gl_FragColor.rgb += vec3(1.0, 0.94, 0.82) * sunGlint * 1.15;
+           float sunGlint = pow(max(dot(worldWaveNorm, halfVecW), 0.0), 96.0);
+           gl_FragColor.rgb += vec3(0.95, 0.90, 0.80) * sunGlint * 0.28;
            #include <dithering_fragment>`
         );
     };
@@ -654,6 +676,93 @@
     const TERRAIN_ROWS = 6;
     const terrainChunks = [];
 
+    // Offscreen Overture river/harbor mask (world-XZ aligned to TERRAIN_BOUNDS)
+    const maskCorners = [
+      lonLatToScene(TERRAIN_BOUNDS.minLon, TERRAIN_BOUNDS.minLat, 0),
+      lonLatToScene(TERRAIN_BOUNDS.maxLon, TERRAIN_BOUNDS.minLat, 0),
+      lonLatToScene(TERRAIN_BOUNDS.minLon, TERRAIN_BOUNDS.maxLat, 0),
+      lonLatToScene(TERRAIN_BOUNDS.maxLon, TERRAIN_BOUNDS.maxLat, 0),
+    ];
+    const MASK_MIN_X = Math.min(...maskCorners.map((p) => p.x));
+    const MASK_MAX_X = Math.max(...maskCorners.map((p) => p.x));
+    const MASK_MIN_Z = Math.min(...maskCorners.map((p) => p.z));
+    const MASK_MAX_Z = Math.max(...maskCorners.map((p) => p.z));
+    const WATER_MASK_W = 1024;
+    const WATER_MASK_H = 2048;
+    const waterMaskCanvas = document.createElement("canvas");
+    waterMaskCanvas.width = WATER_MASK_W;
+    waterMaskCanvas.height = WATER_MASK_H;
+    const waterMaskCtx = waterMaskCanvas.getContext("2d");
+    waterMaskCtx.fillStyle = "#000";
+    waterMaskCtx.fillRect(0, 0, WATER_MASK_W, WATER_MASK_H);
+    let waterMaskData = null;
+
+    function isInWaterMask(sx, sz) {
+      if (!waterMaskData) return false;
+      const u = (sx - MASK_MIN_X) / (MASK_MAX_X - MASK_MIN_X);
+      const v = (sz - MASK_MIN_Z) / (MASK_MAX_Z - MASK_MIN_Z);
+      if (u < 0 || u > 1 || v < 0 || v > 1) return false;
+      const px = THREE.MathUtils.clamp(Math.round(u * (WATER_MASK_W - 1)), 0, WATER_MASK_W - 1);
+      const py = THREE.MathUtils.clamp(Math.round(v * (WATER_MASK_H - 1)), 0, WATER_MASK_H - 1);
+      return waterMaskData[(py * WATER_MASK_W + px) * 4] > 96;
+    }
+
+    function rasterizeWaterMeshGroup(rootGroup) {
+      rootGroup.updateWorldMatrix(true, true);
+      const vA = new THREE.Vector3();
+      const vB = new THREE.Vector3();
+      const vC = new THREE.Vector3();
+      const toMaskX = (x) => ((x - MASK_MIN_X) / (MASK_MAX_X - MASK_MIN_X)) * WATER_MASK_W;
+      const toMaskY = (z) => ((z - MASK_MIN_Z) / (MASK_MAX_Z - MASK_MIN_Z)) * WATER_MASK_H;
+
+      waterMaskCtx.fillStyle = "#ffffff";
+      rootGroup.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+        const pos = obj.geometry.attributes.position;
+        const idx = obj.geometry.index;
+        const triCount = idx ? idx.count / 3 : pos.count / 3;
+        for (let t = 0; t < triCount; t++) {
+          const i0 = idx ? idx.getX(t * 3) : t * 3;
+          const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+          const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+          // Rasterize sea-level river/ocean polygons only (preserve upland parks/reservoirs)
+          if (pos.getY(i0) > 0.8 || pos.getY(i1) > 0.8 || pos.getY(i2) > 0.8) continue;
+          vA.fromBufferAttribute(pos, i0).applyMatrix4(obj.matrixWorld);
+          vB.fromBufferAttribute(pos, i1).applyMatrix4(obj.matrixWorld);
+          vC.fromBufferAttribute(pos, i2).applyMatrix4(obj.matrixWorld);
+          waterMaskCtx.beginPath();
+          waterMaskCtx.moveTo(toMaskX(vA.x), toMaskY(vA.z));
+          waterMaskCtx.lineTo(toMaskX(vB.x), toMaskY(vB.z));
+          waterMaskCtx.lineTo(toMaskX(vC.x), toMaskY(vC.z));
+          waterMaskCtx.closePath();
+          waterMaskCtx.fill();
+        }
+      });
+      waterMaskData = waterMaskCtx.getImageData(0, 0, WATER_MASK_W, WATER_MASK_H).data;
+    }
+
+    function applyDemAndWaterMask() {
+      for (const chunk of terrainChunks) {
+        const pos = chunk.geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const rawH = chunk.demArr ? chunk.demArr[i] : 1.0;
+          const inRiver = isInWaterMask(chunk.sceneX0[i], chunk.sceneZ0[i]);
+          let elev;
+          if (inRiver && rawH <= 4.0) {
+            elev = -1.35;
+          } else if (chunk.demArr) {
+            elev = Math.max(rawH - 0.05, inRiver ? rawH - 0.05 : 0.32);
+          } else {
+            elev = -0.04;
+          }
+          const p = lonLatToScene(chunk.lonArr[i], chunk.latArr[i], elev);
+          pos.setXYZ(i, p.x, p.y, p.z);
+        }
+        pos.needsUpdate = true;
+        chunk.geo.computeVertexNormals();
+      }
+    }
+
     function buildTerrainChunks() {
       const dLon = (TERRAIN_BOUNDS.maxLon - TERRAIN_BOUNDS.minLon) / TERRAIN_COLS;
       const dLat = (TERRAIN_BOUNDS.maxLat - TERRAIN_BOUNDS.minLat) / TERRAIN_ROWS;
@@ -682,6 +791,8 @@
           const pos = geo.attributes.position;
           const lonArr = new Float32Array(pos.count);
           const latArr = new Float32Array(pos.count);
+          const sceneX0 = new Float32Array(pos.count);
+          const sceneZ0 = new Float32Array(pos.count);
 
           for (let i = 0; i < pos.count; i++) {
             const u = pos.getX(i) + 0.5;
@@ -691,6 +802,8 @@
             lonArr[i] = lon;
             latArr[i] = lat;
             const p = lonLatToScene(lon, lat, -0.04);
+            sceneX0[i] = p.x;
+            sceneZ0[i] = p.z;
             pos.setXYZ(i, p.x, p.y, p.z);
           }
           geo.computeVertexNormals();
@@ -705,7 +818,7 @@
           scene.add(mesh);
 
           const center = lonLatToScene((b.minLon + b.maxLon) * 0.5, (b.minLat + b.maxLat) * 0.5, 0);
-          terrainChunks.push({ b, canvas, ctx, tex, geo, lonArr, latArr, center });
+          terrainChunks.push({ b, canvas, ctx, tex, geo, lonArr, latArr, sceneX0, sceneZ0, demArr: null, center });
         }
       }
     }
@@ -747,23 +860,18 @@
         const py = THREE.MathUtils.clamp(Math.floor((tf.y - y0) * 256), 0, demCanvas.height - 1);
         const i = (py * demCanvas.width + px) * 4;
         const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-        if (r === 0 && g === 0 && b === 0) return -0.55;
-        const h = r * 256.0 + g + b / 256.0 - 32768.0;
-        // Depress shallow tidal riverbed below +0.08m vector water surface
-        if (h <= 0.85) return -0.95;
-        return h - 0.05;
+        if (r === 0 && g === 0 && b === 0) return -0.95;
+        return r * 256.0 + g + b / 256.0 - 32768.0;
       }
 
       for (const chunk of terrainChunks) {
-        const pos = chunk.geo.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-          const elev = sampleDem(chunk.lonArr[i], chunk.latArr[i]);
-          const p = lonLatToScene(chunk.lonArr[i], chunk.latArr[i], elev);
-          pos.setXYZ(i, p.x, p.y, p.z);
+        const demArr = new Float32Array(chunk.lonArr.length);
+        for (let i = 0; i < demArr.length; i++) {
+          demArr[i] = sampleDem(chunk.lonArr[i], chunk.latArr[i]);
         }
-        pos.needsUpdate = true;
-        chunk.geo.computeVertexNormals();
+        chunk.demArr = demArr;
       }
+      applyDemAndWaterMask();
     }
 
     function drawTileIntoChunk(chunk, img, tb) {
@@ -965,11 +1073,11 @@
         mesh.frustumCulled = false;
 
         const palette = [
-          new THREE.Color("#2d5424"),
-          new THREE.Color("#3a682c"),
-          new THREE.Color("#497a35"),
-          new THREE.Color("#25481e"),
-          new THREE.Color("#56863d"),
+          new THREE.Color("#24421d"),
+          new THREE.Color("#2d5023"),
+          new THREE.Color("#385b29"),
+          new THREE.Color("#1f3a1a"),
+          new THREE.Color("#41642f"),
         ];
         const dummy = new THREE.Object3D();
         for (let i = 0; i < rows.length; i++) {
@@ -1081,7 +1189,11 @@
               }
             });
             scene.add(rootGroup);
-            if (isWater) loadedWaterTiles++;
+            if (isWater) {
+              loadedWaterTiles++;
+              rasterizeWaterMeshGroup(rootGroup);
+              applyDemAndWaterMask();
+            }
             if (isBridge) loadedBridgeTiles++;
           } catch (err) {
             console.warn("Tile load error:", leaf.uri, err);
