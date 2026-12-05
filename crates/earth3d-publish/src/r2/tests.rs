@@ -270,6 +270,7 @@ fn pointer_documents_are_uploaded_after_the_data_they_name() {
         item("earth3d/data/catalog.json"),
         item("earth3d/x/3dtiles/tileset.json"),
         item("earth3d/styles/x.json"),
+        item("earth3d/x/3dtiles/tiles/0.glb"),
     ];
     let order: Vec<&str> = upload_order(&items)
         .iter()
@@ -279,8 +280,9 @@ fn pointer_documents_are_uploaded_after_the_data_they_name() {
         order,
         [
             "earth3d/x/buildings.pmtiles",
-            "earth3d/x/3dtiles/tileset.json",
             "earth3d/styles/x.json",
+            "earth3d/x/3dtiles/tiles/0.glb",
+            "earth3d/x/3dtiles/tileset.json",
             "earth3d/x/manifest.json",
             "earth3d/data/catalog.json",
         ]

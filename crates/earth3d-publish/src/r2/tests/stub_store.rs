@@ -307,6 +307,7 @@ fn publish_uploads_the_manifest_last_and_removes_only_its_own_orphans() {
     }
     let items = [
         planned(&dir, "earth3d/nyc/manifest.json", b"{}"),
+        planned(&dir, "earth3d/nyc/3dtiles/tileset.json", b"{}"),
         planned(&dir, "earth3d/nyc/buildings.pmtiles", b"tiles"),
         planned(&dir, "earth3d/nyc/3dtiles/tiles/0.glb", b"glb"),
     ];
@@ -314,7 +315,7 @@ fn publish_uploads_the_manifest_last_and_removes_only_its_own_orphans() {
     let report =
         sync_to_store(&store.client(SECRET), &items, &["earth3d/nyc/".to_string()]).expect("sync");
 
-    assert_eq!(report.uploaded, 3);
+    assert_eq!(report.uploaded, 4);
     assert_eq!(
         report.deleted,
         [
@@ -329,13 +330,23 @@ fn publish_uploads_the_manifest_last_and_removes_only_its_own_orphans() {
             "earth3d/data/catalog.json",
             "earth3d/nyc-harbor/manifest.json",
             "earth3d/nyc/3dtiles/tiles/0.glb",
+            "earth3d/nyc/3dtiles/tileset.json",
             "earth3d/nyc/buildings.pmtiles",
             "earth3d/nyc/manifest.json",
         ]
     );
     let log = store.log();
     let puts: Vec<&str> = log.iter().filter_map(|l| l.strip_prefix("PUT ")).collect();
-    assert_eq!(puts.last(), Some(&"earth3d/nyc/manifest.json"));
+    assert_eq!(
+        puts,
+        [
+            "earth3d/nyc/buildings.pmtiles",
+            "earth3d/nyc/3dtiles/tiles/0.glb",
+            "earth3d/nyc/3dtiles/tileset.json",
+            "earth3d/nyc/manifest.json",
+        ],
+        "tiles before the tileset that names them, the manifest last"
+    );
     let first_delete = log
         .iter()
         .position(|l| l.starts_with("DELETE"))
@@ -348,8 +359,8 @@ fn publish_uploads_the_manifest_last_and_removes_only_its_own_orphans() {
         last_put < first_delete,
         "nothing is deleted before every upload landed"
     );
-    // Five objects under the prefix at two per page: the listing took three signed pages.
-    assert_eq!(log.iter().filter(|l| l.contains("list-type=2")).count(), 3);
+    // Seven objects under the prefix at two per page: the listing took four signed pages.
+    assert_eq!(log.iter().filter(|l| l.contains("list-type=2")).count(), 4);
     assert_eq!(
         store
             .client(SECRET)

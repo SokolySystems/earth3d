@@ -17,19 +17,22 @@ pub struct SyncReport {
     pub deleted: Vec<String>,
 }
 
-/// `manifest.json` and `catalog.json` name the other objects of their prefix; a reader that
-/// fetches one must find everything it lists already in place.
-fn is_pointer(key: &str) -> bool {
-    matches!(
-        key.rsplit('/').next(),
-        Some("manifest.json" | "catalog.json")
-    )
+/// How late an object is uploaded. A document that names other objects goes after them, so a
+/// reader that fetches it finds everything it lists in place: `tileset.json` names the tiles,
+/// `manifest.json` names the tileset and the archives, `catalog.json` names the manifests.
+fn upload_tier(key: &str) -> u8 {
+    match key.rsplit('/').next() {
+        Some("manifest.json" | "catalog.json") => 2,
+        Some("tileset.json") => 1,
+        _ => 0,
+    }
 }
 
-/// `items` in upload order: pointer documents after everything they refer to.
+/// `items` in upload order: every document after what it refers to, planned order otherwise.
 pub(super) fn upload_order(items: &[R2UploadItem]) -> Vec<&R2UploadItem> {
-    let (pointers, data): (Vec<_>, Vec<_>) = items.iter().partition(|item| is_pointer(&item.key));
-    data.into_iter().chain(pointers).collect()
+    let mut ordered: Vec<&R2UploadItem> = items.iter().collect();
+    ordered.sort_by_key(|item| upload_tier(&item.key));
+    ordered
 }
 
 /// A prune scope is a key prefix ending in `/` that names at least one path segment, so a
@@ -65,7 +68,7 @@ pub(super) fn orphan_keys(
     orphans
 }
 
-/// Uploads `items` (pointer documents last), then deletes every object under each of
+/// Uploads `items` (tiles before `tileset.json`, `manifest.json` and `catalog.json` last), then deletes every object under each of
 /// `prune_scopes` that is not among them.
 ///
 /// # Errors

@@ -3,8 +3,8 @@
 # book's coverage tables. Region data comes from one of two places:
 #   store  the published prefix at $EARTH3D_PUBLIC_BASE_URL/$EARTH3D_PREFIX: the site gets a
 #          copy of the published catalog with absolute URLs and hosts no tiles.
-#   pages  when no base URL is configured, or its catalog is unreachable or lists no built
-#          region: every entry of the region list is built here and hosted on the site, so
+#   pages  when no base URL is configured, the store's CORS policy does not admit the site's
+#          origin, or its catalog is unreachable or lists no built region: every entry of the region list is built here and hosted on the site, so
 #          the site never goes dark.
 # The mode and its reason are printed, appended to $GITHUB_STEP_SUMMARY and written to
 # $GITHUB_OUTPUT as `mode`.
@@ -24,11 +24,27 @@ prefix="${EARTH3D_PREFIX:-earth3d}"
 base="${EARTH3D_PUBLIC_BASE_URL:-}"
 base="${base%/}"
 
+# Browsers read the store from the site's origin; a bucket whose CORS policy does not admit that
+# origin serves this runner but no visitor, so it does not count as reachable.
+cors_admits_site() {
+    case "${EARTH3D_SITE_URL:-}" in
+        http://* | https://*) ;;
+        *) return 0 ;;
+    esac
+    local origin
+    origin="$(printf '%s' "$EARTH3D_SITE_URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
+    curl -sS -o /dev/null -D - -H "Origin: $origin" -H "Range: bytes=0-0" "$1" \
+        | grep -iqE "^access-control-allow-origin: *(\*|$origin)[[:space:]]*\$"
+}
+
 mkdir -p "$site"
 mode=pages
+catalog_url="$base/$prefix/data/catalog.json"
 if [ -z "$base" ]; then
     reason="EARTH3D_PUBLIC_BASE_URL is not set"
-elif "$bin" export-catalog --from-catalog "$base/$prefix/data/catalog.json" \
+elif ! cors_admits_site "$catalog_url"; then
+    reason="the store does not answer with a CORS header admitting the site origin (or is unreachable)"
+elif "$bin" export-catalog --from-catalog "$catalog_url" \
     --out-dir "$site" --markdown "$markdown"; then
     mode=store
     reason="catalog read from the published prefix '$prefix'"
