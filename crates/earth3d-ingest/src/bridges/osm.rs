@@ -60,6 +60,10 @@ pub(super) struct Draft {
 /// Derives bridge drafts for every structure in `ways` that intersects `bbox`.
 pub(super) fn drafts_from_osm(ways: &[OsmWay], bbox: GeoBbox) -> Vec<Draft> {
     let frame = LocalFrame::new(bbox.center());
+    // Grouping and the choices among equals within a group go by position in the list, so
+    // the ways are taken in id order: a source is free to return them in any other.
+    let mut ways: Vec<&OsmWay> = ways.iter().collect();
+    ways.sort_by_key(|w| w.id);
     let items: Vec<Item<'_>> = ways
         .iter()
         .filter_map(|w| match classify(w) {

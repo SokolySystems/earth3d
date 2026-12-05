@@ -6,6 +6,8 @@ use super::axis::Axis;
 use crate::local_frame::LocalFrame;
 use crate::osm_infra::OsmWay;
 
+mod typed_extent;
+
 /// Parallel carriageways of one bridge sit closer than this.
 const SAME_NAME_GAP_M: f64 = 40.0;
 /// A deck vertex this close to an outline ring still counts as on the bridge.
@@ -87,17 +89,27 @@ impl Dsu {
 
 /// Partitions `items` into bridges; each returned group lists item indices.
 pub(super) fn cluster(items: &[Item<'_>]) -> Vec<Vec<usize>> {
+    let all: Vec<usize> = (0..items.len()).collect();
+    let mut out = typed_extent::bound(items, cluster_of(items, &all));
+    out.sort_by_key(|g| g.first().copied());
+    out
+}
+
+/// Partitions the items `subset`, listed in ascending order, into structures.
+fn cluster_of(items: &[Item<'_>], subset: &[usize]) -> Vec<Vec<usize>> {
     let mut dsu = Dsu((0..items.len()).collect());
-    union_shared_nodes(items, &mut dsu);
-    for (i, a) in items.iter().enumerate() {
-        for (j, b) in items.iter().enumerate().skip(i + 1) {
-            if related(a, b) {
+    union_shared_nodes(items, subset, &mut dsu);
+    for (k, &i) in subset.iter().enumerate() {
+        for &j in subset.iter().skip(k + 1) {
+            if let (Some(a), Some(b)) = (items.get(i), items.get(j))
+                && related(a, b)
+            {
                 dsu.union(i, j);
             }
         }
     }
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    for i in 0..items.len() {
+    for &i in subset {
         let root = dsu.find(i);
         groups.entry(root).or_default().push(i);
     }
@@ -105,14 +117,10 @@ pub(super) fn cluster(items: &[Item<'_>]) -> Vec<Vec<usize>> {
     // than the map's: the same ways always make the same bridges.
     let mut groups: Vec<Vec<usize>> = groups.into_values().collect();
     groups.sort_by_key(|g| g.first().copied());
-    let mut out: Vec<Vec<usize>> = groups.into_iter().flat_map(|g| refine(items, g)).collect();
-    out = merge_same_structure(items, out);
-    out.sort_by_key(|g| g.first().copied());
-    out
+    let refined = groups.into_iter().flat_map(|g| refine(items, g)).collect();
+    merge_same_structure(items, refined)
 }
 
-/// Ways meeting at a node are one structure only when they continue each other: compatible names
-/// and nearly the same heading. Ramps and cross streets that merely touch stay separate.
 /// Re-joins pieces of one named structure that refinement split at a bend (approach ramps, tram or
 /// cycle ways): same dominant name, close, similar heading, and the union still a straight span.
 fn merge_same_structure(items: &[Item<'_>], mut groups: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
@@ -348,9 +356,10 @@ fn reached_from(
     members.into_iter().partition(|i| reached.contains(i))
 }
 
-fn union_shared_nodes(items: &[Item<'_>], dsu: &mut Dsu) {
+fn union_shared_nodes(items: &[Item<'_>], subset: &[usize], dsu: &mut Dsu) {
     let mut at_node: HashMap<i64, Vec<usize>> = HashMap::new();
-    for (i, item) in items.iter().enumerate().filter(|(_, it)| !it.is_outline) {
+    let members = subset.iter().filter_map(|&i| Some((i, items.get(i)?)));
+    for (i, item) in members.filter(|(_, it)| !it.is_outline) {
         for &n in &item.way.nodes {
             at_node.entry(n).or_default().push(i);
         }
@@ -368,6 +377,8 @@ fn union_shared_nodes(items: &[Item<'_>], dsu: &mut Dsu) {
     }
 }
 
+/// Ways meeting at a node are one structure only when they continue each other: compatible names
+/// and nearly the same heading. Ramps and cross streets that merely touch stay separate.
 fn continues(a: &Item<'_>, b: &Item<'_>) -> bool {
     let names_ok = match (name_of(a), name_of(b)) {
         (Some(x), Some(y)) => x == y,
