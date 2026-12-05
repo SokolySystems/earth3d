@@ -2,6 +2,7 @@
 
 use earth3d_core::{BridgeSpec, BridgeStyle, LonLat};
 
+use super::osm::Alignment;
 use crate::raster::TerrariumDemSampler;
 
 #[cfg(test)]
@@ -48,6 +49,51 @@ pub(super) fn apply_terrain(spec: &mut BridgeSpec, dem: &TerrariumDemSampler, cl
     ) {
         spec.ground_profile_m = profile;
     }
+}
+
+/// Lays a girder deck on `alignment` instead of the straight axis, with the terrain sampled
+/// under the line it follows.
+pub(super) fn follow_alignment(
+    spec: &mut BridgeSpec,
+    alignment: Alignment,
+    dem: Option<&TerrariumDemSampler>,
+) {
+    spec.centerline = alignment.line;
+    spec.deck_width_m = alignment.width_m;
+    let Some(profile) = dem.and_then(|dem| profile_along(&spec.centerline, dem)) else {
+        return;
+    };
+    if let (Some(&g0), Some(&g1)) = (profile.first(), profile.last()) {
+        spec.approach_elev_m = (0.5 * (g0 + g1)).max(0.0) + 0.35;
+    }
+    spec.ground_profile_m = profile;
+}
+
+/// Terrain at stations evenly spaced by distance along `line`, endpoints included.
+fn profile_along(line: &[LonLat], dem: &TerrariumDemSampler) -> Option<Vec<f32>> {
+    let mut cum = vec![0.0];
+    for pair in line.windows(2) {
+        let [a, b] = pair else { continue };
+        cum.push(cum.last().copied().unwrap_or(0.0) + approx_dist_m(*a, *b));
+    }
+    let total = cum.last().copied().filter(|t| *t > 0.0)?;
+    let stations = ((total / STATION_SPACING_M).ceil() as usize).clamp(8, MAX_STATIONS);
+    (0..=stations)
+        .map(|i| {
+            let s = total * (i as f64) / (stations as f64);
+            let seg = cum
+                .partition_point(|c| *c <= s)
+                .clamp(1, line.len().saturating_sub(1));
+            let (a, b) = (line.get(seg - 1)?, line.get(seg)?);
+            let (s0, s1) = (*cum.get(seg - 1)?, *cum.get(seg)?);
+            let t = if s1 > s0 {
+                ((s - s0) / (s1 - s0)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            dem.sample_elevation_m(a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t)
+        })
+        .collect()
 }
 
 /// Chooses cable-stayed over long water crossings, deck arch over deep gorges, beam on piers otherwise.

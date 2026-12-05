@@ -1,7 +1,7 @@
 //! Road and rail ribbons of a region build: Overture segments painted with the lanes of their
 //! `OpenStreetMap` source ways, clipped, seated and de-overlapped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use earth3d_core::road::polyline_length_m;
@@ -168,6 +168,20 @@ fn at_grade_count(roads: &[RoadSegment], ground: &HashMap<String, Terrain>) -> u
         .count()
 }
 
+/// Number of ingested structures naming, among the ways they carry, a bridge piece seated on
+/// no structure: part of their roadway lies off the modelled deck.
+fn bare_structures(roads: &[RoadSegment], bridges: &[BridgeSpec]) -> usize {
+    let loose: HashSet<i64> = roads
+        .iter()
+        .filter(|r| r.is_bridge && !r.on_structure)
+        .filter_map(|r| r.osm_way_id)
+        .collect();
+    bridges
+        .iter()
+        .filter(|b| b.carried_way_ids.iter().any(|id| loose.contains(id)))
+        .count()
+}
+
 /// Clips to the region ring, seats bridge pieces on the ingested structures, gives the rest a
 /// deck of their own and resolves overlaps. Returns the roads and the decks added for them.
 fn tidy_roads(
@@ -193,6 +207,10 @@ fn tidy_roads(
     let unseated = |r: &[RoadSegment]| r.iter().filter(|r| r.is_bridge && !r.on_structure).count();
     let (seated_roads, seated) = seat_roads_on_decks(roads, bridges);
     let left = unseated(&seated_roads);
+    println!(
+        "{} ingested structures leave a way they carry unseated",
+        bare_structures(&seated_roads, bridges)
+    );
     let (carried_roads, carriers) = carrier_decks(seated_roads, bridges);
     roads = carried_roads;
     let carried = left.saturating_sub(unseated(&roads));

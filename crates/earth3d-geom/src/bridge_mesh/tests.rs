@@ -62,6 +62,30 @@ fn generates_valid_masonry_suspension_bridge() {
     assert!(mesh.colors.iter().any(|c| c[3] == BRIDGE_STRUCT_ALPHA));
 }
 
+/// Towers, cables and trusses span a straight axis; their mesh is pinned so work on decks that
+/// follow their ways cannot move it.
+#[test]
+fn a_suspension_bridge_mesh_keeps_its_vertex_count_and_extent() {
+    let mesh = generate_bridges_mesh(&[stone_suspension()], (10.0, 0.0, 0.0));
+    assert_eq!((mesh.positions.len(), mesh.indices.len()), (24464, 36696));
+    let expected: [(f32, f32); 3] = [
+        (92.14286, 1291.907),
+        (-4.5, 89.50001),
+        (289.27808, 1490.8416),
+    ];
+    for (axis, (lo, hi)) in expected.into_iter().enumerate() {
+        let along = || mesh.positions.iter().map(|p| p[axis]);
+        let (min, max) = (
+            along().fold(f32::INFINITY, f32::min),
+            along().fold(f32::NEG_INFINITY, f32::max),
+        );
+        assert!(
+            (min - lo).abs() < 1e-2 && (max - hi).abs() < 1e-2,
+            "axis {axis}: {min}..{max}"
+        );
+    }
+}
+
 const DECK_Y: f32 = 38.0;
 
 fn tower_mesh(style: BridgeStyle, deck_w: f32, tower_w: f32, top: f32) -> BuildingMesh {

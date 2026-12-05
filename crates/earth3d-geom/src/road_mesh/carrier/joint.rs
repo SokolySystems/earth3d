@@ -67,9 +67,9 @@ pub(super) fn joints(group: &[&Chain], decks: &[Deck<'_>]) -> Joints {
 }
 
 /// Whether `chain` is roadway of one of `decks`: the structure names one of its ways as
-/// carried and the chain runs along it somewhere. Such a structure is modelled on a straight
-/// axis its real roadway may leave; a deck built for the leftover length would be a second
-/// structure for the same ways.
+/// carried and the chain runs along it somewhere. Towers, cables, trusses and arches span a
+/// straight axis their roadway may leave, and ramps peel off a girder deck; a deck built for
+/// the leftover length would be a second structure for the same ways.
 pub(super) fn belongs_to_structure(chain: &Chain, decks: &[Deck<'_>]) -> bool {
     decks
         .iter()
