@@ -185,13 +185,26 @@ fn headwall_on_a_long_approach_never_stands_more_than_a_parapet_above_the_ground
 const SPANDREL_FLOOR_M: f32 = 1.0;
 
 #[test]
+fn road_tunnel_bores_on_their_usual_approaches_keep_the_headwall_at_parapet_height() {
+    // A 9 m bore on a full-length approach and a 7 m bore on one trimmed at a cross street.
+    for (bore_h, len) in [(9.0, 60.0), (7.0, 45.0)] {
+        let lv = portal::portal_levels(0.0, 0.0, bore_h, len);
+        let above = lv.top_y - lv.grade_y;
+        assert!(above <= 1.5, "{bore_h} m bore on {len} m stands {above} m");
+    }
+}
+
+#[test]
 fn short_approach_ramps_no_steeper_than_the_grade_cap_and_shows_more_headwall() {
     let mut tp = twin_bore_portal(2);
     tp.height_m = 7.0;
     tp.approach_len_m = 10.0;
     let lv = portal::portal_levels(tp.ground_elev_m, 0.0, 7.0, 10.0);
     let drop = lv.outer_y - lv.mouth_y;
-    assert!(drop <= 1.2 + 1e-4, "drop {drop} m over a 10 m ramp");
+    assert!(
+        drop <= portal::MAX_APPROACH_GRADE * 10.0 + 1e-4,
+        "drop {drop} m over a 10 m ramp"
+    );
     assert!(
         (lv.top_y - (lv.mouth_y + 7.0 + 1.2)).abs() < 1e-4,
         "top {}",
