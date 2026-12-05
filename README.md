@@ -16,7 +16,7 @@ Copyleft (`AGPL-3.0-or-later`), Rust-first open 3D building pipeline turning ope
   - Overture `transportation/segment` roads, `base/water`, `base/land_cover`, and OpenStreetMap Overpass bridge/tunnel tags (`--sources roads,water,trees,bridges,tunnels`)
   - Netherlands 3DBAG LoD2.2 tiles resolved for any bbox (`--sources 3dbag`, EPSG:7415)
   - AWS / Mapzen Terrarium DEM (`ground_elev_m` & slope-aware subsurface skirts)
-  - USGS National Map Aerial Imagery (`roof_rgb` roof color sampling)
+  - Open imagery picked per region for the ground and `roof_rgb` roof color sampling: EOX Sentinel-2 cloudless 2016 worldwide, with USGS National Map, NYC orthophotos, PDOK Luchtfoto (Netherlands) and GSI seamless photos (Japan) on top where they exist
   - CityJSON / `CityJSONSequence` (TU Delft `roofer` / 3DBAG), CityGML (`quick-xml`, EPSG:2263 + WGS84), and OSM `.osm.pbf`
 - **`earth3d-geom`**: Multi-tier fusion (`Tier 0..=3`, `building_part` parent suppression, NYC municipal height upgrade), airport runway exclusion clipping (`i_overlay`), DEM/aerial enrichment, local-ENU 3D roof/wall/skirt meshing (`earcutr` + `glam`), and road-ribbon, bridge and tunnel-portal meshes generated from tagged centrelines.
 - **`earth3d-pack`**:

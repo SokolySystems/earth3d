@@ -20,4 +20,4 @@
 3. **Airport Runway Clearance**: `i_overlay` boolean difference clips/removes encroaching geometries inside built-in NYC metro runway strips (`KLGA`, `KJFK`, `KEWR`, `KTEB`) or custom GeoJSON polygons.
 4. **DEM Slope Skirts & Aerial Roof Sampling**:
    - `TerrariumDemSampler` samples elevation around footprint corners and adds a `3.0–10.0 m` subsurface skirt to prevent floating buildings on slopes.
-   - `AerialRoofSampler` samples USGS National Map Imagery (`z15`) interior points to assign realistic `roof_rgb` values.
+   - `AerialRoofSampler` samples interior points from the region's registered imagery, most detailed layer first, to assign realistic `roof_rgb` values.

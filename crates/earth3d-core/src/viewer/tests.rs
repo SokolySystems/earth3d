@@ -46,27 +46,40 @@ fn paris() -> GeoBbox {
 }
 
 #[test]
-fn imagery_registry_matches_by_bbox() {
+fn imagery_layers_carry_bounds_only_for_bounded_services() {
     let nyc = GeoBbox::new(-74.02, 40.70, -73.99, 40.73).expect("bbox");
-    let ids: Vec<String> = imagery_layers_for_bbox(nyc)
-        .into_iter()
-        .map(|l| l.id)
-        .collect();
-    assert_eq!(ids, ["usgs-imagery-only", "nyc-orthos-2024"]);
-
-    let denver = GeoBbox::new(-105.0, 39.7, -104.9, 39.8).expect("bbox");
-    let ids: Vec<String> = imagery_layers_for_bbox(denver)
-        .into_iter()
-        .map(|l| l.id)
-        .collect();
-    assert_eq!(ids, ["usgs-imagery-only"]);
+    let layers = imagery_layers_for_bbox(nyc);
+    let ids: Vec<&str> = layers.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "eox-s2cloudless-2016",
+            "usgs-imagery-only",
+            "nyc-orthos-2024"
+        ]
+    );
+    assert_eq!(layers[0].bounds, None);
+    assert_eq!(layers[1].bounds, Some([-125.0, 24.4, -66.9, 49.5]));
+    assert_eq!(
+        layers[2].bounds,
+        Some([-74.2761, 40.4889, -73.6905, 40.9283])
+    );
 
     let amsterdam = GeoBbox::new(4.865, 52.350, 4.930, 52.390).expect("bbox");
     let layers = imagery_layers_for_bbox(amsterdam);
-    assert_eq!(layers.len(), 1);
-    assert!(layers[0].url_template.contains("{z}/{x}/{y}"));
+    assert_eq!(layers.len(), 2);
+    assert!(layers[1].url_template.contains("{z}/{x}/{y}"));
 
-    assert!(imagery_layers_for_bbox(paris()).is_empty());
+    let tokyo = GeoBbox::new(139.765, 35.676, 139.792, 35.694).expect("bbox");
+    let layers = imagery_layers_for_bbox(tokyo);
+    assert_eq!(layers[1].id, "gsi-seamlessphoto");
+    assert_eq!((layers[1].min_zoom, layers[1].max_zoom), (14, 18));
+    assert_eq!(layers[1].bounds, Some([130.8, 32.7, 142.1, 41.6]));
+
+    let fallback_only = imagery_layers_for_bbox(paris());
+    assert_eq!(fallback_only.len(), 1);
+    assert_eq!(fallback_only[0].bounds, None);
+    assert_eq!(fallback_only[0].max_zoom, 14);
 }
 
 #[test]

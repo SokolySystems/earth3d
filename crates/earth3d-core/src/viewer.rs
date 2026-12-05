@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::building::{BuildingRecord, GeoBbox, LonLat};
-use crate::coverage::imagery_sources_for_bbox;
+use crate::coverage::{ImageryScope, imagery_sources_for_bbox};
 use crate::water::WaterPolygon;
 
 pub use presets::auto_camera_presets;
@@ -82,9 +82,12 @@ pub fn imagery_layers_for_bbox(bbox: GeoBbox) -> Vec<ImageryLayer> {
             url_template: src.url_template.to_string(),
             min_zoom: src.min_zoom,
             max_zoom: src.max_zoom,
-            bounds: src
-                .coverage_for(&bbox)
-                .map(|c| [c.min_lon, c.min_lat, c.max_lon, c.max_lat]),
+            bounds: match src.scope {
+                ImageryScope::Global => None,
+                ImageryScope::Country(_) | ImageryScope::Region(..) => src
+                    .coverage_for(&bbox)
+                    .map(|c| [c.min_lon, c.min_lat, c.max_lon, c.max_lat]),
+            },
             attribution: src.attribution.to_string(),
         })
         .collect()

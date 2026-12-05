@@ -39,6 +39,8 @@ All generated 3D building tiles, `PMTiles` archives, `OGC 3D Tiles` (`.3tz` / `.
 - **TU Delft / 3DGI `roofer`:** Open-source LoD2.2 roof reconstruction from LiDAR point clouds + footprints (`CityJSONSequence`).
 - **Netherlands 3DBAG:** `CC BY 4.0` (`© 3DBAG by tudelft3d and 3DGI`); LoD2 buildings for Dutch regions (`--sources 3dbag`).
 - **PDOK / Beeldmateriaal Nederland:** `CC BY 4.0` (`Beeldmateriaal.nl / PDOK`); Dutch aerial orthophotos (`Actueel_orthoHR` WMTS) for the viewer basemap and roof colours.
+- **EOX Sentinel-2 cloudless 2016:** `CC BY 4.0` (`EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)`); 10 m global satellite mosaic (`s2cloudless_3857` WMTS on `tiles.maps.eox.at`) used as the base imagery layer everywhere and as the only imagery where no national service is registered. The editions from 2018 on are `CC BY-NC-SA 4.0` and are not used.
+- **Geospatial Information Authority of Japan (GSI):** GSI Content Terms of Use (`PDL 1.0`, `CC BY 4.0` compatible), source credit `地理院タイル (国土地理院)` with a link to `https://maps.gsi.go.jp/development/ichiran.html`; seamless aerial photo tiles (`seamlessphoto`, zoom 14–18) for the viewer basemap and roof colours in Japan.
 - **Overpass API:** queries OpenStreetMap bridge and tunnel ways (data `© OpenStreetMap contributors`, `ODbL-1.0`).
 - **Japan MLIT Project PLATEAU:** Japanese Government Open Data License (`CC BY 4.0` compatible).
 - **FlightGear Scenery Models:** `GPL-2.0-or-later` (`© FlightGear contributors`).

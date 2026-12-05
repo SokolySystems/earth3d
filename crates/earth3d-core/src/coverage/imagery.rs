@@ -1,6 +1,6 @@
-//! Per-country (and optional per-city) table of open orthophoto tile services, ordered
-//! base → detail. Entries are data-source configuration only; builds still probe each
-//! service before advertising it.
+//! Table of open imagery tile services, ordered base → detail: one global satellite mosaic
+//! under per-country (and optional per-city) orthophoto services. Entries are data-source
+//! configuration only; builds still probe each service before advertising it.
 
 use alloc::vec::Vec;
 
@@ -9,6 +9,8 @@ use crate::building::GeoBbox;
 /// Administrative scope an imagery service is published for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageryScope {
+    /// Worldwide mosaic; the base under every national and regional service.
+    Global,
     /// National service, ISO 3166-1 alpha-2 country code.
     Country(&'static str),
     /// City / regional service, `(country code, region name)`.
@@ -51,6 +53,19 @@ const fn bbox(min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64) -> GeoBbox
     }
 }
 
+/// EOX Sentinel-2 cloudless 2016, a 10 m global mosaic (native detail ends at z14). The
+/// service metadata releases this edition under CC BY 4.0; the editions from 2018 on are
+/// CC BY-NC-SA and must not replace it.
+pub const EOX_S2CLOUDLESS_2016: ImagerySource = ImagerySource {
+    id: "eox-s2cloudless-2016",
+    scope: ImageryScope::Global,
+    url_template: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
+    min_zoom: 0,
+    max_zoom: 14,
+    coverage: &[bbox(-180.0, -90.0, 180.0, 90.0)],
+    attribution: "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016) CC BY 4.0",
+};
+
 /// USGS National Map orthoimagery; tiles exist only over the US (404 elsewhere).
 pub const USGS_IMAGERY_ONLY: ImagerySource = ImagerySource {
     id: "usgs-imagery-only",
@@ -89,11 +104,36 @@ pub const PDOK_LUCHTFOTO_HR: ImagerySource = ImagerySource {
     attribution: "Beeldmateriaal.nl / PDOK (CC-BY 4.0)",
 };
 
-/// All registered imagery services: national layers first, then regional detail layers.
-pub const IMAGERY_SOURCES: &[ImagerySource] =
-    &[USGS_IMAGERY_ONLY, PDOK_LUCHTFOTO_HR, NYC_ORTHOS_2024];
+/// GSI seamless aerial photo tiles (Japan), usable with a source credit under the GSI content
+/// terms (PDL 1.0). Zooms below 14 are satellite mosaics with their own credit lines, and the
+/// coverage stops north of the Okinotorishima tiles that carry Axelspace GRUS imagery.
+pub const GSI_SEAMLESSPHOTO: ImagerySource = ImagerySource {
+    id: "gsi-seamlessphoto",
+    scope: ImageryScope::Country("JP"),
+    url_template: "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",
+    min_zoom: 14,
+    max_zoom: 18,
+    coverage: &[
+        bbox(130.8, 32.7, 142.1, 41.6),
+        bbox(139.3, 41.3, 145.9, 45.6),
+        bbox(128.6, 31.0, 132.0, 34.65),
+        bbox(122.9, 24.0, 131.4, 31.0),
+    ],
+    attribution: "地理院タイル (国土地理院 / GSI Japan) https://maps.gsi.go.jp/development/ichiran.html",
+};
 
-/// Imagery services covering `bbox`, ordered base → detail; empty where none is registered.
+/// All registered imagery services: the global base, national layers, then regional detail
+/// layers.
+pub const IMAGERY_SOURCES: &[ImagerySource] = &[
+    EOX_S2CLOUDLESS_2016,
+    USGS_IMAGERY_ONLY,
+    PDOK_LUCHTFOTO_HR,
+    GSI_SEAMLESSPHOTO,
+    NYC_ORTHOS_2024,
+];
+
+/// Imagery services covering `bbox`, ordered base → detail; never empty, because the global
+/// base covers every bbox.
 #[must_use]
 pub fn imagery_sources_for_bbox(bbox: &GeoBbox) -> Vec<&'static ImagerySource> {
     IMAGERY_SOURCES
@@ -101,3 +141,6 @@ pub fn imagery_sources_for_bbox(bbox: &GeoBbox) -> Vec<&'static ImagerySource> {
         .filter(|s| s.coverage_for(bbox).is_some())
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
