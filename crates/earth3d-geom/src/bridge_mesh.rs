@@ -101,18 +101,44 @@ pub fn suppress_buildings_overlapping_bridges(
 pub(crate) fn push_water_corridor_sites(br: &BridgeSpec, sites: &mut Vec<(LonLat, f64)>) {
     const STEP_M: f64 = 10.0;
     const WATER_LEVEL_M: f32 = 1.5;
-    let (Some(&a), Some(&b)) = (br.centerline.first(), br.centerline.last()) else {
+    let mut cum = vec![0.0_f64];
+    for pair in br.centerline.windows(2) {
+        let [a, b] = pair else { continue };
+        cum.push(cum.last().copied().unwrap_or(0.0) + approx_dist_m(*a, *b));
+    }
+    let len_m = cum.last().copied().unwrap_or(0.0);
+    if br.centerline.len() < 2 {
         return;
-    };
-    let len_m = approx_dist_m(a, b);
+    }
     let radius = f64::from(br.deck_width_m) * 0.5 + 6.0;
     let steps = (len_m / STEP_M).ceil().max(1.0) as usize;
     for i in 0..=steps {
         let t = (i as f64) / (steps as f64);
         let over_water = br.ground_at(t as f32).is_some_and(|g| g <= WATER_LEVEL_M);
-        if over_water {
-            sites.push((interpolate_lonlat(&br.centerline, t as f32), radius));
+        if !over_water {
+            continue;
         }
+        // The terrain profile is stationed by distance along the line, not by vertex.
+        let seg = cum
+            .partition_point(|c| *c <= t * len_m)
+            .clamp(1, br.centerline.len() - 1);
+        let (Some(a), Some(b)) = (br.centerline.get(seg - 1), br.centerline.get(seg)) else {
+            continue;
+        };
+        let (s0, s1) = (
+            cum.get(seg - 1).copied().unwrap_or(0.0),
+            cum.get(seg).copied().unwrap_or(0.0),
+        );
+        let f = if s1 > s0 {
+            ((t * len_m - s0) / (s1 - s0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let at = LonLat {
+            lon: a.lon + (b.lon - a.lon) * f,
+            lat: a.lat + (b.lat - a.lat) * f,
+        };
+        sites.push((at, radius));
     }
 }
 

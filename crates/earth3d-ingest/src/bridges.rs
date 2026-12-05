@@ -3,7 +3,7 @@
 //!
 //! Specs are only ever built from ingested features; there is no place-specific catalog.
 
-use earth3d_core::{BridgeSpec, GeoBbox, SourceProvenance};
+use earth3d_core::{BridgeSpec, BridgeStyle, GeoBbox, SourceProvenance};
 
 use crate::http_cache::HttpCache;
 use crate::osm_infra::{OsmWay, fetch_osm_infra, short};
@@ -32,6 +32,12 @@ pub fn bridges_from_osm(
         .map(|mut draft| {
             if let Some(dem) = dem {
                 generic::apply_terrain(&mut draft.spec, dem, draft.needs_terrain);
+            }
+            // The profile may have turned an untagged span into a cable-stayed or arch one.
+            if let Some(line) = draft.alignment
+                && draft.spec.style == BridgeStyle::Beam
+            {
+                generic::follow_alignment(&mut draft.spec, line, dem);
             }
             draft.spec
         })

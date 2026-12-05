@@ -7,6 +7,8 @@ use super::*;
 use crate::bridge_mesh::{BRIDGE_DECK_ALPHA, generate_bridges_mesh};
 use crate::road_mesh::{RoadMesh, append_road_ribbon, resolve_road_overlaps};
 
+mod bend;
+
 const LAT0: f64 = 40.85;
 const LON0: f64 = -73.95;
 

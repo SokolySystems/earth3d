@@ -185,6 +185,7 @@ fn builders_contain_no_coordinate_literals() {
         include_str!("cluster.rs"),
         include_str!("generic.rs"),
         include_str!("osm.rs"),
+        include_str!("osm/alignment.rs"),
         include_str!("osm/assemble.rs"),
         include_str!("typology.rs"),
         include_str!("../tunnels.rs"),

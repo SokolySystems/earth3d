@@ -2372,6 +2372,11 @@
         pos.setXYZ(i, v.x, v.y, v.z);
       }
       pos.needsUpdate = true;
+      // Quantized tiles load with a normalized Int8 normal attribute; face normals summed into it
+      // overflow and wrap, leaving zero or tilted normals that shade a triangle black.
+      if (!(geo.attributes.normal?.array instanceof Float32Array)) {
+        geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
+      }
       geo.computeVertexNormals();
       // Ribbon winding is not consistent (mitres, reversed carriageways), so recomputed normals
       // can point down and render black under DoubleSide; road surfaces always face the sky.
