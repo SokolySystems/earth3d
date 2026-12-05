@@ -11,8 +11,8 @@ mod width;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, GeoBbox};
 
-pub(super) use self::alignment::Alignment;
-use self::alignment::alignment;
+use self::alignment::lay;
+pub(super) use self::alignment::{Alignment, Lay};
 use self::assemble::assemble;
 use self::pylon::infer_pylon;
 use super::axis::Axis;
@@ -52,9 +52,9 @@ pub(super) struct Draft {
     pub spec: BridgeSpec,
     /// `true` when neither tags nor pylons fixed the typology.
     pub needs_terrain: bool,
-    /// Centre line along the carried ways where they leave the straight axis; a girder deck
-    /// follows it, while towers, cables, trusses and arches span the straight axis.
-    pub alignment: Option<Alignment>,
+    /// How a girder deck lies on the carried ways; towers, cables, trusses and arches span the
+    /// straight axis.
+    pub lay: Lay,
 }
 
 /// Derives bridge drafts for every structure in `ways` that intersects `bbox`.
@@ -213,9 +213,10 @@ fn build_one(
     Some(Draft {
         spec,
         needs_terrain: matches!(resolved, Resolved::NeedsTerrain),
-        alignment: (style == BridgeStyle::Beam)
-            .then(|| alignment(&deck_ways, axis, frame))
-            .flatten(),
+        lay: match style {
+            BridgeStyle::Beam => lay(&deck_ways, axis, frame),
+            _ => Lay::Straight,
+        },
     })
 }
 

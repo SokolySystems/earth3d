@@ -16,10 +16,10 @@ const REFINE_LATERAL_M: f64 = 60.0;
 const MERGE_MAX_DEG: f64 = 65.0;
 const MERGE_MAX_LEN_M: f64 = 2500.0;
 const MERGE_MAX_WIDTH_M: f64 = 120.0;
-/// Ways at least this fraction of a group's longest way count as its main span.
 const DENSIFY_STEP_M: f64 = 10.0;
 const CENTRAL_MARGIN: f64 = 0.2;
-const MAIN_SPAN_FRACTION: f64 = 0.4;
+/// Ways at least this fraction of a group's longest way count as its main span.
+pub(super) const MAIN_SPAN_FRACTION: f64 = 0.4;
 const CONTINUE_MAX_DEG: f64 = 25.0;
 const PARALLEL_GAP_M: f64 = 25.0;
 const PARALLEL_MAX_DEG: f64 = 15.0;
@@ -379,7 +379,8 @@ pub(super) fn min_gap_m(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
     ab.chain(ba).fold(f64::INFINITY, f64::min)
 }
 
-fn dist_to_polyline(p: (f64, f64), line: &[(f64, f64)]) -> f64 {
+/// Distance from `p` to the nearest point of `line`; infinite for a line without a segment.
+pub(super) fn dist_to_polyline(p: (f64, f64), line: &[(f64, f64)]) -> f64 {
     line.windows(2)
         .filter_map(|w| Some(dist_to_segment(p, *w.first()?, *w.get(1)?)))
         .fold(f64::INFINITY, f64::min)

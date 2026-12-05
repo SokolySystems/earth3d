@@ -27,24 +27,44 @@ pub fn bridges_from_osm(
     bbox: GeoBbox,
     dem: Option<&TerrariumDemSampler>,
 ) -> Vec<BridgeSpec> {
-    osm::drafts_from_osm(ways, bbox)
-        .into_iter()
-        .map(|mut draft| {
-            if let Some(dem) = dem {
-                generic::apply_terrain(&mut draft.spec, dem, draft.needs_terrain);
-            }
-            // The profile may have turned an untagged span into a cable-stayed or arch one.
-            if let Some(line) = draft.alignment
-                && draft.spec.style == BridgeStyle::Beam
-            {
-                generic::follow_alignment(&mut draft.spec, line, dem);
-            }
-            draft.spec
-        })
-        .collect()
+    ingest_osm(ways, bbox, dem).0
 }
 
-/// Fetches structural 3D [`BridgeSpec`]s intersecting `bbox`.
+/// The specs of the structures mapped in `ways`, and the ids of the stand-ins among them:
+/// straight girders for ramps no single deck carries, each to give way where the road layer
+/// builds those ramps decks from their ribbons.
+fn ingest_osm(
+    ways: &[OsmWay],
+    bbox: GeoBbox,
+    dem: Option<&TerrariumDemSampler>,
+) -> (Vec<BridgeSpec>, Vec<String>) {
+    let (mut specs, mut stand_ins) = (Vec::new(), Vec::new());
+    for mut draft in osm::drafts_from_osm(ways, bbox) {
+        let line = match draft.lay {
+            osm::Lay::Apart => {
+                stand_ins.push(draft.spec.id.clone());
+                None
+            }
+            osm::Lay::Along(line) => Some(line),
+            osm::Lay::Straight => None,
+        };
+        if let Some(dem) = dem {
+            generic::apply_terrain(&mut draft.spec, dem, draft.needs_terrain);
+        }
+        // The profile may have turned an untagged span into a cable-stayed or arch one.
+        if let Some(line) = line
+            && draft.spec.style == BridgeStyle::Beam
+        {
+            generic::follow_alignment(&mut draft.spec, line, dem);
+        }
+        specs.push(draft.spec);
+    }
+    (specs, stand_ins)
+}
+
+/// Fetches structural 3D [`BridgeSpec`]s intersecting `bbox`, and the ids of the stand-ins
+/// among them: straight girders for ramps no single deck carries, each to be dropped where the
+/// ramps ride decks built from their road ribbons.
 ///
 /// A failed OSM fetch is reported in the provenance `source` rather than silently yielding zero
 /// bridges.
@@ -52,14 +72,14 @@ pub fn bridges_from_osm(
 pub fn fetch_bridges_in_bbox(
     cache: &HttpCache,
     bbox: GeoBbox,
-) -> (Vec<BridgeSpec>, SourceProvenance) {
+) -> (Vec<BridgeSpec>, Vec<String>, SourceProvenance) {
     let dem = TerrariumDemSampler::new(cache.clone(), generic::DEM_ZOOM);
     let mut source = String::from("osm-overpass");
-    let mut bridges = match fetch_osm_infra(cache, bbox) {
-        Ok(ways) => bridges_from_osm(&ways, bbox, Some(&dem)),
+    let (mut bridges, stand_ins) = match fetch_osm_infra(cache, bbox) {
+        Ok(ways) => ingest_osm(&ways, bbox, Some(&dem)),
         Err(err) => {
             source = format!("osm-overpass(FAILED: {})", short(&err));
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     };
     if let Some(extra) = fetch_overture_infra_bridges(cache, DEFAULT_OVERTURE_STAC_URL, bbox) {
@@ -82,5 +102,5 @@ pub fn fetch_bridges_in_bbox(
         reference: DEFAULT_OVERTURE_STAC_URL.to_string(),
         feature_count: bridges.len(),
     };
-    (bridges, prov)
+    (bridges, stand_ins, prov)
 }

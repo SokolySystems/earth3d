@@ -2,7 +2,7 @@
 //! bridge is the real carriageways of the network (their centrelines, lanes and direction) at
 //! deck height, one level per OSM `layer`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use earth3d_core::{BridgeSpec, GeoBbox, LonLat, RoadSegment};
 
@@ -165,6 +165,25 @@ impl<'a> Deck<'a> {
             })
             .collect()
     }
+}
+
+/// Ids of the `structures` naming, among the ways they carry, a piece of `roads` that rides a
+/// deck: `roads` are seated without those structures, so their ways are decked without them.
+#[must_use]
+pub fn structures_decked_without(
+    roads: &[RoadSegment],
+    structures: &[BridgeSpec],
+) -> HashSet<String> {
+    let riding: HashSet<i64> = roads
+        .iter()
+        .filter(|r| r.is_bridge && r.on_structure)
+        .filter_map(|r| r.osm_way_id)
+        .collect();
+    structures
+        .iter()
+        .filter(|s| s.carried_way_ids.iter().any(|id| riding.contains(id)))
+        .map(|s| s.id.clone())
+        .collect()
 }
 
 /// Seats every bridge-flagged piece lying (for at least half its vertices) within

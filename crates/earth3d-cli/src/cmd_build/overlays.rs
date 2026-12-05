@@ -93,7 +93,8 @@ pub(super) fn fetch_region_overlays(
     fused: &mut Vec<BuildingRecord>,
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<RegionOverlays, CliError> {
-    let mut bridges = maybe_fetch_bridges(sources_csv, cache_dir, bbox, fused, sources)?;
+    let (mut bridges, stand_ins) =
+        maybe_fetch_bridges(sources_csv, cache_dir, bbox, fused, sources)?;
     let tunnels = maybe_fetch_tunnels(sources_csv, cache_dir, bbox, sources)?;
     let cleared = suppress_buildings_overlapping_tunnel_approaches(fused, &tunnels);
     if cleared > 0 {
@@ -109,14 +110,16 @@ pub(super) fn fetch_region_overlays(
         roads,
         flagged,
         carriers,
+        replaced,
     } = maybe_fetch_segments(
         sources_csv,
         cache_dir,
         bbox,
         clip_ring,
-        (&bridges, &waters),
+        (&bridges, &stand_ins, &waters),
         sources,
     )?;
+    bridges.retain(|b| !replaced.contains(&b.id));
     bridges.extend(carriers);
     let obstacles = TreeObstacles {
         roads: &roads,

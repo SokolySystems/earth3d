@@ -7,7 +7,9 @@ use earth3d_ingest::{OsmWay, bridges_from_osm};
 
 use super::{LAT0, LON0, at, carriageway};
 use crate::bridge_mesh::{BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, generate_bridges_mesh};
-use crate::road_mesh::deck_seat::{DECK_MATCH_SLACK_M, Deck, seat_roads_on_decks};
+use crate::road_mesh::deck_seat::{
+    DECK_MATCH_SLACK_M, Deck, seat_roads_on_decks, structures_decked_without,
+};
 
 const WAY_ID: i64 = 7;
 const SPAN_M: f64 = 700.0;
@@ -25,8 +27,13 @@ fn way_points() -> Vec<LonLat> {
 }
 
 fn viaduct() -> BridgeSpec {
+    structure_carrying("primary")
+}
+
+/// The structure ingested from one bending way of class `highway`.
+fn structure_carrying(highway: &str) -> BridgeSpec {
     let geom = way_points();
-    let tags = [("highway", "primary"), ("bridge", "yes"), ("name", "Bend")];
+    let tags = [("highway", highway), ("bridge", "yes"), ("name", "Bend")];
     let way = OsmWay {
         id: WAY_ID,
         tags: tags
@@ -56,16 +63,41 @@ fn roadway() -> RoadSegment {
 
 #[test]
 fn the_roadway_of_a_bending_viaduct_rides_its_deck() {
-    let br = viaduct();
+    rides_its_deck(&viaduct());
+}
+
+#[test]
+fn the_ramp_of_a_bending_ramp_structure_rides_its_deck() {
+    rides_its_deck(&structure_carrying("motorway_link"));
+}
+
+#[test]
+fn a_structure_is_decked_without_only_where_a_piece_of_its_ways_rides_a_deck() {
+    let girder = viaduct();
+    let ids =
+        |roads: &[RoadSegment]| structures_decked_without(roads, core::slice::from_ref(&girder));
+    let loose = roadway();
+    assert!(ids(core::slice::from_ref(&loose)).is_empty());
+    assert!(ids(&[]).is_empty());
+    let (seated, _) = seat_roads_on_decks(vec![loose], core::slice::from_ref(&girder));
+    assert!(ids(&seated).contains(&girder.id));
+    let mut other = seated;
+    for road in &mut other {
+        road.osm_way_id = Some(WAY_ID + 1);
+    }
+    assert!(ids(&other).is_empty());
+}
+
+fn rides_its_deck(br: &BridgeSpec) {
     assert_eq!(br.style, BridgeStyle::Beam);
     assert_eq!(br.carried_way_ids, vec![WAY_ID]);
-    let deck = Deck::new(&br).expect("deck");
+    let deck = Deck::new(br).expect("deck");
     let reach = f64::from(br.deck_width_m) * 0.5 + DECK_MATCH_SLACK_M;
     for p in way_points() {
         let (off, _) = deck.locate(p).expect("located");
         assert!(off <= reach, "way vertex {off} m from the deck line");
     }
-    let (roads, seated) = seat_roads_on_decks(vec![roadway()], core::slice::from_ref(&br));
+    let (roads, seated) = seat_roads_on_decks(vec![roadway()], core::slice::from_ref(br));
     assert_eq!(seated, 1);
     let road = roads.first().expect("road");
     assert!(road.on_structure);
