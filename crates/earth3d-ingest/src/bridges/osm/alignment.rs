@@ -19,10 +19,10 @@ mod tests;
 const STATION_STEP_M: f64 = 10.0;
 /// A bridge whose carriageways bend less than this off the chord between their ends keeps the
 /// straight axis.
-const MIN_BEND_M: f64 = 3.0;
+pub(super) const MIN_BEND_M: f64 = 3.0;
 /// A way belongs to the cross-section while its offset from the shared course varies less than
 /// this (standard deviation); paths and ramps leaving the deck vary more.
-const MAX_WANDER_M: f64 = 2.5;
+pub(super) const MAX_WANDER_M: f64 = 2.5;
 /// Share of the ways' length that must hold a constant offset from the course for the deck to
 /// take it: ways curving apart have a course between them that none of them runs along.
 const MIN_FOLLOWING: f64 = 0.5;
@@ -110,6 +110,39 @@ pub(in crate::bridges) fn lay(deck_ways: &[&OsmWay], axis: &Axis, frame: &LocalF
         Lay::Apart if matches!(without_ramps, Lay::Along(_)) => without_ramps,
         with_ramps => with_ramps,
     }
+}
+
+/// Whether the carriageways and tracks among `deck_ways` bend without a course in common and
+/// the deck on the straight `axis`, `width_m` wide, does not fit them: the structure is then
+/// several decks, which [`super::courses`] tells apart.
+pub(in crate::bridges) fn strays(
+    deck_ways: &[&OsmWay],
+    width_m: f32,
+    axis: &Axis,
+    frame: &LocalFrame,
+) -> bool {
+    let ways: Vec<&OsmWay> = deck_ways
+        .iter()
+        .copied()
+        .filter(|w| is_through(w))
+        .collect();
+    let tracks: Vec<Vec<(f64, f64)>> = ways
+        .iter()
+        .map(|w| w.geom.iter().map(|p| axis.to_uv(frame.to_xy(*p))).collect())
+        .collect();
+    let course = course(&tracks, axis);
+    let count = (axis.length() / STATION_STEP_M).ceil().max(1.0) as usize;
+    let chord: Vec<(f64, f64)> = (0..=count)
+        .map(|k| {
+            (
+                axis.u0 + axis.length() * k as f64 / count as f64,
+                axis.v_mid,
+            )
+        })
+        .collect();
+    course.bend() >= MIN_BEND_M
+        && following(&tracks, &course) < MIN_FOLLOWING
+        && !fits(&ways, &tracks, (&chord, width_m), frame)
 }
 
 /// [`lay`] of `ways` taken as the whole structure, `ramps` telling whether they are its ramps.
@@ -309,7 +342,7 @@ fn following(tracks: &[Vec<(f64, f64)>], course: &Course) -> f64 {
 
 /// `track` without the vertices lying within [`SIMPLIFY_TOL_M`] of the line through the
 /// vertices kept around them.
-fn simplified(track: &[(f64, f64)]) -> Vec<(f64, f64)> {
+pub(super) fn simplified(track: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let Some(last) = track.len().checked_sub(1) else {
         return Vec::new();
     };

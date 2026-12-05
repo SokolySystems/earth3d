@@ -5,15 +5,17 @@
 
 mod alignment;
 mod assemble;
+mod courses;
 mod levels;
 mod pylon;
 mod width;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, GeoBbox};
 
-use self::alignment::lay;
 pub(super) use self::alignment::{Alignment, Lay};
+use self::alignment::{lay, strays};
 use self::assemble::assemble;
+use self::courses::courses;
 use self::pylon::infer_pylon;
 use super::axis::Axis;
 use super::cluster::{Item, cluster};
@@ -86,11 +88,9 @@ pub(super) fn drafts_from_osm(ways: &[OsmWay], bbox: GeoBbox) -> Vec<Draft> {
     for ((group, axis), own) in groups.iter().zip(&axes).zip(owned.drain(..)) {
         let members: Vec<&Item<'_>> = group.iter().filter_map(|&i| items.get(i)).collect();
         let Some(axis) = axis else { continue };
-        if let Some(draft) = build_one(&members, own, axis, &frame)
-            && draft.spec.bbox().is_some_and(|b| b.intersects(&bbox))
-        {
-            out.push(draft);
-        }
+        let built = build_one(&members, own, axis, (&items, &frame));
+        let inside = |d: &Draft| d.spec.bbox().is_some_and(|b| b.intersects(&bbox));
+        out.extend(built.into_iter().filter(inside));
     }
     out
 }
@@ -180,10 +180,10 @@ fn build_one(
     members: &[&Item<'_>],
     mut own: Vec<Support>,
     axis: &Axis,
-    frame: &LocalFrame,
-) -> Option<Draft> {
+    (all, frame): (&[Item<'_>], &LocalFrame),
+) -> Vec<Draft> {
     if axis.length() < MIN_SPAN_M {
-        return None;
+        return Vec::new();
     }
     let ways: Vec<&OsmWay> = members.iter().map(|m| m.way).collect();
     let cable_declared = matches!(
@@ -201,7 +201,9 @@ fn build_one(
         .iter()
         .filter(|s| s.kind == SupportKind::Pylon)
         .collect();
-    let resolved = resolve(declared(&ways), merged_pylons(&pylons, axis).len())?;
+    let Some(resolved) = resolve(declared(&ways), merged_pylons(&pylons, axis).len()) else {
+        return Vec::new();
+    };
     let material = material_of(&ways, &own, resolved);
     let style = match resolved {
         Resolved::Style(BridgeStyle::SteelSuspension) => suspension_for(material),
@@ -214,14 +216,71 @@ fn build_one(
         .map(|m| m.way)
         .collect();
     let spec = assemble(&ways, &deck_ways, &own, axis, frame, style, material);
-    Some(Draft {
+    let needs_terrain = matches!(resolved, Resolved::NeedsTerrain);
+    let lay = match style {
+        BridgeStyle::Beam => lay(&deck_ways, axis, frame),
+        _ => Lay::Straight,
+    };
+    if style == BridgeStyle::Beam
+        && lay == Lay::Straight
+        && strays(&deck_ways, spec.deck_width_m, axis, frame)
+    {
+        return decks_by_course(&deck_ways, all, frame, (material, needs_terrain));
+    }
+    vec![Draft {
         spec,
-        needs_terrain: matches!(resolved, Resolved::NeedsTerrain),
-        lay: match style {
-            BridgeStyle::Beam => lay(&deck_ways, axis, frame),
-            _ => Lay::Straight,
-        },
-    })
+        needs_terrain,
+        lay,
+    }]
+}
+
+/// One girder per course of `deck_ways`, for a structure whose ways share none, except where a
+/// deck among `all` that belongs to another structure crosses the course on another layer. A
+/// course that bends is a girder whatever the terrain under the chord between its ends suggests.
+fn decks_by_course(
+    deck_ways: &[&OsmWay],
+    all: &[Item<'_>],
+    frame: &LocalFrame,
+    (material, needs_terrain): (BridgeMaterial, bool),
+) -> Vec<Draft> {
+    let own = |i: &&Item<'_>| deck_ways.iter().any(|w| w.id == i.way.id);
+    let others = || {
+        let decks = all.iter().filter(|i| !i.is_outline && !own(i));
+        decks.map(|i| (i.way, i.xy.as_slice()))
+    };
+    let mut out = Vec::new();
+    for course in courses(deck_ways, frame) {
+        if course.is_stacked_with(others()) {
+            continue;
+        }
+        let Some(axis) = Axis::fit(&courses::points(&course, frame)) else {
+            continue;
+        };
+        if axis.length() < MIN_SPAN_M {
+            continue;
+        }
+        let ways = course.ways.as_slice();
+        let mut spec = assemble(ways, ways, &[], &axis, frame, BridgeStyle::Beam, material);
+        if spec.lower_decks.is_empty() {
+            // The strands of a course share one layer, which a bend hides from the levels
+            // read along the straight axis.
+            spec.deck_layer = course.layer;
+        }
+        out.push(if course.bends() {
+            Draft {
+                spec,
+                needs_terrain: false,
+                lay: Lay::Along(course.alignment(&axis, frame)),
+            }
+        } else {
+            Draft {
+                spec,
+                needs_terrain,
+                lay: lay(ways, &axis, frame),
+            }
+        });
+    }
+    out
 }
 
 /// Pylons closer than a tower footprint along the axis are one tower (twin legs, base + shaft).
