@@ -1629,7 +1629,6 @@
     const roofAtlas = { canvas: null, ctx: null, tex: null, bounds: null };
     const mask = { minX: 0, maxX: 1, minZ: 0, maxZ: 1, w: 1, h: 1, canvas: null, ctx: null, data: null, tex: null, hasWater: false };
     let demSampler = null;
-    let demRawSampler = null;
     let resolveDemReady;
     const demReady = new Promise((r) => { resolveDemReady = r; });
 
@@ -2166,11 +2165,12 @@
       scheduleTerrainRebuild();
     }
 
-    // The viewer's terrain is the ground authority: road vertices below or within a few metres of
-    // the rendered surface, or of the DEM the producer draped on (raw or despiked), are re-seated
-    // on it; bridge decks and ramps higher than that stay put. Major classes sit slightly higher so they
-    // win where carriageways overlap at junctions.
-    const ROAD_DRAPE_TOLERANCE_M = 3.0;
+    // Road tiles hold ground-level ribbons only (pieces carried by bridge decks are dropped and
+    // tunnels excluded upstream), so the viewer's terrain is the ground authority for every vertex.
+    // The producer's heights come from DEM samples on the centreline; where a bare-earth DEM still
+    // holds an overpass or a deck over a cutting, a ribbon edge would otherwise keep that height
+    // while its other edge drops to the ground, standing up as a vertical shard. Major classes sit
+    // slightly higher so they win where carriageways overlap at junctions.
     const ROAD_CLASS_LIFT_M = [0.22, 0.20, 0.18, 0.16, 0.14, 0.15];
     const drapedRoadMeshes = [];
     function drapeRoadMesh(mesh) {
@@ -2201,16 +2201,8 @@
         const ll = sceneToLonLat(v.x, v.z);
         const sy = terrainSurfaceY(ll.lon, ll.lat);
         if (sy !== null) {
-          // Tunnels are excluded upstream, so nothing on a roads tile belongs below the ground
-          let onGround = mesh.userData.allOnGround || v.y - sy < ROAD_DRAPE_TOLERANCE_M;
-          if (!onGround) {
-            const flatY = (h) => lonLatToScene(ll.lon, ll.lat, h).y;
-            const raw = demRawSampler ? Math.max(demRawSampler(ll.lon, ll.lat) - 0.05, 0.32) : 0.32;
-            onGround = Math.abs(v.y - flatY(terrainElevAt(ll.lon, ll.lat, v.x, v.z))) < ROAD_DRAPE_TOLERANCE_M
-              || Math.abs(v.y - flatY(raw)) < ROAD_DRAPE_TOLERANCE_M;
-          }
           const cls = attr ? THREE.MathUtils.clamp(Math.round(attr.getY(i)) % 8, 0, 5) : 3;
-          if (onGround) v.y = sy + ROAD_CLASS_LIFT_M[cls];
+          v.y = sy + ROAD_CLASS_LIFT_M[cls];
         }
         v.applyMatrix4(inv);
         pos.setXYZ(i, v.x, v.y, v.z);
@@ -2376,7 +2368,6 @@
         const h01 = at(ix, iy + 1), h11 = at(ix + 1, iy + 1);
         return (h00 * (1 - ax) + h10 * ax) * (1 - ay) + (h01 * (1 - ax) + h11 * ax) * ay;
       };
-      demRawSampler = bilinear(raw);
       demSampler = bilinear(clean);
       scheduleTerrainRebuild();
       resolveDemReady();
@@ -2881,9 +2872,6 @@
       geo.setIndex(indices);
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
-      // Heights were sampled from whatever DEM zoom was loaded at build time; later refinement
-      // can move the ground by more than the drape tolerance, and none of these ribbons is a bridge.
-      mesh.userData.allOnGround = true;
       prepareRoadMesh(mesh);
       scene.add(mesh);
     }
