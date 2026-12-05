@@ -169,7 +169,10 @@ fn cmd_serve_def() -> Command {
 
 fn cmd_export_catalog_def() -> Command {
     Command::new("export-catalog")
-        .about("Generate S3/R2 catalog.json, coverage_regions.geojson, and coverage_globe.json")
+        .about(
+            "Generate catalog.json, coverage GeoJSON, the coverage globe style, one MapLibre \
+             style per built region and (with --markdown) the book's coverage tables",
+        )
         .arg(Arg::new("dist").long("dist").required(true))
         .arg(Arg::new("out-dir").long("out-dir").required(true))
         .arg(Arg::new("base-url").long("base-url").default_value("."))
@@ -177,6 +180,11 @@ fn cmd_export_catalog_def() -> Command {
             Arg::new("pack-prefix")
                 .long("pack-prefix")
                 .default_value("data"),
+        )
+        .arg(
+            Arg::new("markdown")
+                .long("markdown")
+                .help("Write the generated coverage tables to this Markdown file"),
         )
 }
 
@@ -250,8 +258,11 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
         Some(("export-catalog", m)) => cmd_catalog::run_export_catalog(
             &req_path(m, "dist")?,
             &req_path(m, "out-dir")?,
-            opt_str(m, "base-url").unwrap_or("."),
-            opt_str(m, "pack-prefix").unwrap_or("data"),
+            (
+                opt_str(m, "base-url").unwrap_or("."),
+                opt_str(m, "pack-prefix").unwrap_or("data"),
+            ),
+            opt_path(m, "markdown").as_deref(),
         ),
         Some(("download-pack", m)) => cmd_catalog::run_download_pack(
             opt_str(m, "catalog").unwrap_or_default(),

@@ -1,8 +1,8 @@
 //! Schema-v2 `manifest.json` assembly for `build-region`.
 
 use earth3d_core::{
-    ArtifactKind, ArtifactRecord, BuildingRecord, GeoBbox, RegionManifest, RegionStats,
-    SourceProvenance, ViewerHints,
+    ArtifactKind, ArtifactRecord, BuildInfo, BuildingRecord, GeoBbox, NetworkStats, RegionManifest,
+    RegionStats, SourceProvenance, ViewerHints,
 };
 use earth3d_pack::{PmtilesBuildStats, Tiles3dBuildStats};
 use time::OffsetDateTime;
@@ -12,9 +12,12 @@ use time::format_description::well_known::Rfc3339;
 pub(super) struct ManifestInputs<'a> {
     pub region_id: &'a str,
     pub bbox: GeoBbox,
+    /// `(lon, lat)` ring the build was clipped to; empty when the region is its bbox.
+    pub footprint: &'a [(f64, f64)],
     pub sources: Vec<SourceProvenance>,
     pub fused: &'a [BuildingRecord],
     pub airport_clipped: usize,
+    pub network: NetworkStats,
     pub pm_stats: &'a PmtilesBuildStats,
     pub tz_stats: &'a Tiles3dBuildStats,
     pub ml_size: u64,
@@ -113,6 +116,7 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
         license: "AGPL-3.0-or-later AND ODbL-1.0".to_string(),
         attribution: attribution_for(&inp.sources, &inp.viewer),
         bounds: [bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat],
+        footprint: inp.footprint.iter().map(|&(lon, lat)| [lon, lat]).collect(),
         sources: inp.sources,
         artifacts: vec![
             artifact(
@@ -147,7 +151,14 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
             max_height_m,
             pmtiles_tile_count: inp.pm_stats.tile_count,
             tiles3d_glb_count: inp.tz_stats.glb_count,
+            network: inp.network,
         },
+        vector_layers: inp.pm_stats.vector_layers.clone(),
+        build: Some(BuildInfo {
+            tool_version: env!("CARGO_PKG_VERSION").to_string(),
+            // Compile-time, so a pack names the commit of the tool that built it.
+            commit: option_env!("GITHUB_SHA").map(str::to_string),
+        }),
         viewer: Some(inp.viewer),
     }
 }

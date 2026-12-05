@@ -63,7 +63,7 @@ jobs:
             --out-dir dist/rotterdam-centre
           ./target/release/earth3d build-region \
             --region nyc-harbor \
-            --sources overture,nyc-opendata,bridges,dem,imagery \
+            --sources overture,nyc-opendata,water,bridges,roads,dem,imagery \
             --cache-dir cache \
             --out-dir dist/nyc-harbor
 
@@ -79,18 +79,11 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Build mdBook
-        run: mdbook build book
-
-      - name: Assemble GitHub Pages _site
+      - name: Assemble GitHub Pages data, engine, catalog & generated styles
         run: |
           set -euo pipefail
           rm -rf _site
-          mkdir -p _site/styles _site/data/nyc-manhattan _site/data/rotterdam-centre _site/data/nyc-harbor _site/api
-          cp -r book/build/. _site/
-          cp book/photoreal-viewer.html _site/photoreal-viewer.html
-          cp book/coverage-map.html _site/coverage-map.html
-          cp styles/*.json _site/styles/
+          mkdir -p _site/data/nyc-manhattan _site/data/rotterdam-centre _site/data/nyc-harbor _site/api
           cp dist/nyc-manhattan/trees.json _site/data/nyc-manhattan/
           cp dist/nyc-manhattan/buildings.pmtiles _site/data/nyc-manhattan/
           cp dist/nyc-manhattan/buildings.pmtiles.sha256 _site/data/nyc-manhattan/
@@ -105,11 +98,20 @@ jobs:
           cp dist/nyc-harbor/buildings.pmtiles.sha256 _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json _site/data/nyc-harbor/
           cp dist/nyc-harbor/manifest.json.sha256 _site/data/nyc-harbor/
+          ./scripts/fetch-map-engine.sh _site/engine
           ./target/release/earth3d export-catalog \
             --dist _site/data \
             --out-dir _site \
             --base-url https://luofang34.github.io/earth3d \
-            --pack-prefix data
+            --pack-prefix data \
+            --markdown book/src/generated/coverage.md
+
+      - name: Build mdBook
+        run: |
+          set -euo pipefail
+          mdbook build book
+          cp -r book/build/. _site/
+          cp book/photoreal-viewer.html book/coverage-map.html book/region-map.js book/coverage-globe.js _site/
           cp -r target/doc/. _site/api/
           touch _site/.nojekyll
 

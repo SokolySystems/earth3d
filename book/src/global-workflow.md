@@ -66,10 +66,10 @@ earth3d inspect --tz dist/<slug>/buildings.3tz
 
 ## Stage 5 — Publish S3 Catalog, Verify Offline Pack & Promote Tier
 
-1. Deploy `dist/<slug>/3dtiles/` + `buildings.pmtiles` + `trees.json` to **Cloudflare R2** / S3 (`earth3d publish`) or GitHub Pages, and emit the machine-readable S3 index + globe GeoJSON:
+1. Deploy `dist/<slug>/3dtiles/` + `buildings.pmtiles` + `trees.json` to **Cloudflare R2** / S3 (`earth3d publish`) or GitHub Pages, and emit the machine-readable catalog, the coverage GeoJSON and one MapLibre style per built region:
    ```bash
    earth3d export-catalog --dist dist --out-dir site_out --base-url https://cdn.example.com/earth3d --pack-prefix data
    earth3d download-pack --catalog https://cdn.example.com/earth3d/data/catalog.json --region <slug> --out-dir ./offline_packs/<slug>
    ```
 2. Open `photoreal-viewer.html?region=<slug>`; it reads bounds, imagery and camera presets from the region's `manifest.json`. Step through the generated presets and check console errors, roads, bridges, tunnel portals, and water shorelines.
-3. Promote the region's `ReadinessLevel` in `GLOBAL_COVERAGE_CATALOG` (e.g. `L2 -> L3` or `L3 -> L4`) and rebuild the mdBook coverage atlas.
+3. Promote the region's `ReadinessLevel` in `GLOBAL_COVERAGE_CATALOG` (e.g. `L2 -> L3` or `L3 -> L4`) ; the coverage tables and map regenerate from the catalog on the next site build.

@@ -15,6 +15,7 @@ pub mod pack_catalog;
 pub mod road;
 pub mod style;
 pub mod tunnel;
+pub mod vector_layer;
 pub mod viewer;
 pub mod water;
 
@@ -34,8 +35,8 @@ pub use geo::{
     lon_lat_to_tile_local, lon_lat_to_tile_xy, ny_long_island_ft_to_wgs84, tile_bounds,
 };
 pub use manifest::{
-    ArtifactKind, ArtifactRecord, REGION_PRESETS, RegionManifest, RegionPreset, RegionStats,
-    SourceProvenance, find_clip_corridor, find_region_preset,
+    ArtifactKind, ArtifactRecord, BuildInfo, NetworkStats, REGION_PRESETS, RegionManifest,
+    RegionPreset, RegionStats, SourceProvenance, find_clip_corridor, find_region_preset,
 };
 pub use road::{LaneLayout, RoadClass, RoadPaint, RoadSegment, default_road_width_m};
 pub use style::{
@@ -44,6 +45,7 @@ pub use style::{
     FacadeStyleId, RegionArchetype, assign_facade_style, parse_color_hex_or_name,
 };
 pub use tunnel::{ApproachLeg, TunnelBore, TunnelPortalSpec, TunnelStyle};
+pub use vector_layer::{VectorField, VectorFieldType, VectorGeometry, VectorLayerInfo};
 pub use viewer::{
     CameraPreset, ImageryLayer, StreetLine, ViewerHints, build_viewer_hints,
     imagery_layers_for_bbox,

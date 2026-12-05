@@ -2,32 +2,38 @@
 
 **`earth3d`** is a copyleft (`AGPL-3.0-or-later`), Rust-first geospatial build pipeline that fuses multi-tier open building data into dual-channel streaming outputs (**`PMTiles` v3** + **OGC 3D Tiles 1.1** `.glb`/`.3tz`) and structured **ML / distillation ground truth**.
 
-Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Bridges (`nyc-harbor`)** rendered live in-browser over USGS aerial orthophotography and AWS Terrarium 3D terrain by **`maplibre-rs-experimental`** (pure-Rust WebGPU/WebGL2 WASM engine), streaming `65,052` fused 3D buildings (`14,616` `building_part`s, up to `541.0 m` One World Trade Center) directly from `buildings.pmtiles` via `pmtiles://` HTTP Range requests:
+Every region the site build produces is listed in `data/catalog.json`, and the map below offers each of them in its region switcher. It runs in **`maplibre-rs-experimental`** (pure-Rust WebGPU WASM engine, served from this site's `engine/` directory) with a style document generated from the region's manifest: open aerial imagery, Terrarium terrain, extruded buildings, and the `roads`, `water`, `bridges`, `tunnels`, `tunnel_portals` and `trees` vector layers of the region's `buildings.pmtiles`.
 
 <div class="example-map">
   <iframe
-    src="https://luofang34.github.io/maplibre-rs-experimental/docs/book/examples/demo/index.html?style=https%3A%2F%2Fluofang34.github.io%2Fearth3d%2Fstyles%2Fnyc_photoreal.json&lat=40.7225&lon=-74.0020&zoom=14.3&pitch=60&bearing=-26"
-    title="earth3d NYC Harbor & Midtown in maplibre-rs-experimental"
+    src="./engine/index.html?example=../region-map.js"
+    title="earth3d built regions in maplibre-rs-experimental"
     loading="lazy"
     allow="fullscreen">
   </iframe>
 </div>
 <p class="map-caption">
-  Live <code>maplibre-rs-experimental</code> WASM render of <code>nyc-harbor</code> (USGS aerial imagery + Terrarium 3D terrain + architectural facade/roof colors). ·
-  <a href="./photoreal-viewer.html" target="_blank" rel="noopener">Open PBR Textured Facade Viewer ↗</a> ·
-  <a href="https://luofang34.github.io/maplibre-rs-experimental/docs/book/examples/demo/index.html?style=https%3A%2F%2Fluofang34.github.io%2Fearth3d%2Fstyles%2Fnyc_photoreal.json&lat=40.7225&lon=-74.0020&zoom=14.3&pitch=60&bearing=-26" target="_blank" rel="noopener">Open <code>maplibre-rs</code> fullscreen ↗</a>
+  Built regions from <a href="./data/catalog.json"><code>data/catalog.json</code></a>, each drawn with its generated style ·
+  <a href="./engine/index.html?example=../region-map.js" target="_blank" rel="noopener">Open fullscreen ↗</a> ·
+  <a href="./coverage-map.html" target="_blank" rel="noopener">Coverage map ↗</a>
 </p>
 
-## Live Published Artifacts & Links
+The embedded engine draws the vector layers and extruded buildings. Textured LoD2 meshes, modelled bridges and tunnel cuttings are drawn by the **3D Tiles viewer** linked from each region, because the engine has no 3D Tiles layer.
 
-- **Live NYC 3D Showcase (Whole Manhattan LoD2 PBR + 7 Bridges + `maplibre-rs` Views):** [Whole Manhattan & Harbor 3D Showcase](./nyc-showcase.md)
-- **Global Coverage & Readiness Atlas (`L0`–`L4`):** [Global Coverage Map](./coverage.md) · [Interactive Atlas](./coverage-map.html)
-- **Mechanic Global Rollout Workflow:** [Expanding Worldwide](./global-workflow.md)
+## Built Regions
+
+{{#include generated/coverage.md:built}}
+
+Candidate presets, whose open sources are known but which the site does not build, are listed in [Global Coverage](./coverage.md).
+
+## Published Artifacts & Links
+
+- **Coverage (built regions and candidate presets):** [Global Coverage](./coverage.md) · [Coverage map](./coverage-map.html)
+- **Machine-readable catalog:** [`data/catalog.json`](./data/catalog.json) (schema: `state: built | candidate`, per-region URLs of the style, PMTiles archive, 3D tileset and manifest) · [`data/coverage_regions.geojson`](./data/coverage_regions.geojson)
+- **NYC 3D Showcase:** [Whole Manhattan & Harbor](./nyc-showcase.md)
+- **3D Tiles viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
+- **Global Rollout Workflow:** [Expanding Worldwide](./global-workflow.md)
 - **`maplibre-rs-experimental` Engineering Audit:** [Shadows, Textures & PBR Audit](./maplibre-rs-audit.md)
-- **Interactive Whole Manhattan LoD2 PBR Viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
-- **Live Whole Manhattan LoD2 Tileset:** [`data/nyc-manhattan/3dtiles/tileset.json`](https://luofang34.github.io/earth3d/data/nyc-manhattan/3dtiles/tileset.json)
-- **Live Harbor PMTiles Archive:** `pmtiles://https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles` ([download](https://luofang34.github.io/earth3d/data/nyc-harbor/buildings.pmtiles))
-- **Schema-v2 Build Manifests:** [`nyc-manhattan`](https://luofang34.github.io/earth3d/data/nyc-manhattan/manifest.json) · [`nyc-harbor`](https://luofang34.github.io/earth3d/data/nyc-harbor/manifest.json)
 - **Rust API Documentation:** [`earth3d` Crate Docs](https://luofang34.github.io/earth3d/api/earth3d/index.html)
 - **Credits & Open Data Attribution:** [Credits & Attribution](./credits.md)
 - **Source Repository:** [`luofang34/earth3d`](https://github.com/luofang34/earth3d)
@@ -35,7 +41,7 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 ## Quickstart
 
 ```bash
-# List built-in test regions & global L0-L4 coverage catalog
+# List the region presets and their source readiness
 cargo run --release -p earth3d-cli -- coverage
 
 # Build Whole Manhattan end-to-end with CityGML LoD2, roads, vector water, trees, bridges & tunnels

@@ -23,7 +23,7 @@
 
 ## 2. 3D Rendering Engines & Open Standards
 
-- **[`maplibre-rs-experimental`](https://github.com/luofang34/maplibre-rs-experimental)**: Pure-Rust WebGPU / WebGL2 WASM vector/raster/terrain rendering engine used in the live showcase, global EFB coverage globe (`coverage-map.html`), and native desktop streaming (`maplibre-demo`).
+- **[`maplibre-rs-experimental`](https://github.com/luofang34/maplibre-rs-experimental)**: Pure-Rust WebGPU WASM vector/raster/terrain rendering engine, served from this site's `engine/` directory at a pinned commit, used for the region map, the coverage globe (`coverage-map.html`), and native desktop streaming (`maplibre-demo`).
 - **[Three.js](https://threejs.org/)** (`MIT`): WebGL2 PBR renderer powering `photoreal-viewer.html` for S3 frustum/SSE LRU streaming of OGC 3D Tiles 1.1 LoD2 `.glb` payloads, `PMREMGenerator` sky IBL reflections, procedural facade PBR atlases, rooftop superstructures, and `PCFSoftShadowMap` shadows.
 - **[MapLibre GL JS](https://maplibre.org/)** (`BSD-3-Clause`): WebGL interactive map engine powering local `earth3d serve` inspections (`viewer.html`).
 - **[Protomaps PMTiles v3](https://github.com/protomaps/PMTiles)** (`BSD-3-Clause`): Cloud-native single-file Hilbert-curve pyramid archive supporting HTTP Range streaming without a tile server.

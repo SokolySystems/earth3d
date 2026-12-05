@@ -1,7 +1,7 @@
 # Summary
 
-- [Introduction & Live NYC Map](./introduction.md)
-- [NYC Midtown 3D Showcase](./nyc-showcase.md)
+- [Introduction & Live Map](./introduction.md)
+- [NYC Whole Manhattan & Harbor 3D Showcase](./nyc-showcase.md)
 - [Global Coverage & Data Readiness](./coverage.md)
 - [Global Rollout Workflow](./global-workflow.md)
 - [EPS-1 Photorealism Standard](./photorealism-standard.md)

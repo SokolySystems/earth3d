@@ -62,8 +62,8 @@ Overture `transportation/segment` centrelines become ribbons with mitred joins, 
 ```text
 bucket/
 ├── data/
-│   ├── catalog.json              # GlobalPackCatalog (hashes, sizes, tiers, URLs)
-│   ├── coverage_regions.geojson  # Dual Polygon + Point GeoJSON for WASM Globe
+│   ├── catalog.json              # GlobalPackCatalog (built packs + candidate presets, hashes, sizes, URLs)
+│   ├── coverage_regions.geojson  # Footprint polygon + marker per region, tagged built | candidate
 │   └── nyc-manhattan/
 │       ├── manifest.json         # Schema-v2 SHA-256 provenance
 │       ├── buildings.pmtiles     # Hilbert-ordered MVT v2.1 vector archive
@@ -71,8 +71,9 @@ bucket/
 │       └── 3dtiles/
 │           ├── tileset.json      # Bounding-region quadtree index
 │           └── tiles/*.glb       # Quantized GLB leaves + roads_*/bridges_*/water_* + tunnels.glb
-├── styles/coverage_globe.json    # maplibre-rs-experimental globe stylesheet
-└── coverage-map.html             # EFB Offline Pack Manager & Globe
+├── styles/<slug>.json            # MapLibre style generated from the region's manifest
+├── styles/coverage_globe.json    # Coverage globe style over coverage_regions.geojson
+└── coverage-map.html             # Coverage map & offline pack manager
 ```
 
 - **Online Streaming (`photoreal-viewer.html`)**: Pins global water, bridges, tunnels, and canopy tiles, scores building quadtree leaves by camera frustum + target distance SSE, and enforces an LRU cap (`MAX_LOADED_TILES = 220`).
