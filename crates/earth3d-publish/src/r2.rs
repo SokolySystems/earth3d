@@ -12,6 +12,9 @@ use crate::error::PublishError;
 
 type HmacSha256 = Hmac<Sha256>;
 
+#[cfg(test)]
+mod tests;
+
 /// Target Cloudflare R2 / S3 bucket configuration.
 #[derive(Clone, Debug)]
 pub struct R2Config {
@@ -180,14 +183,8 @@ pub fn upload_to_r2(
     access_key: &str,
     secret_key: &str,
 ) -> Result<usize, PublishError> {
-    let endpoint = cfg.endpoint.trim_end_matches('/');
-    let host = endpoint
-        .strip_prefix("https://")
-        .or_else(|| endpoint.strip_prefix("http://"))
-        .unwrap_or(endpoint)
-        .split('/')
-        .next()
-        .unwrap_or(endpoint);
+    let target = resolve_target(&cfg.endpoint, &cfg.bucket);
+    let (access_key, secret_key) = (access_key.trim(), secret_key.trim());
     let mut uploaded = 0_usize;
 
     for item in items {
@@ -195,38 +192,90 @@ pub fn upload_to_r2(
             path: item.local_path.clone(),
             source,
         })?;
-        let url = format!("{endpoint}/{}/{}", cfg.bucket, item.key);
-        let uri_path = format!("/{}/{}", cfg.bucket, item.key);
+        let uri_path = format!("{}/{}", target.bucket_path, item.key);
+        let url = format!("{}{uri_path}", target.origin);
         let auth = sign_sigv4_put(
-            host,
+            &target.host,
             &uri_path,
             &cfg.region,
             access_key,
             secret_key,
             &item.sha256_hex,
         )?;
-        let resp = ureq::put(&url)
-            .set("Host", host)
+        let sent = ureq::put(&url)
+            .set("Host", &target.host)
             .set("x-amz-date", &auth.amz_date)
             .set("x-amz-content-sha256", &item.sha256_hex)
             .set("Content-Type", &item.content_type)
             .set("Cache-Control", &item.cache_control)
             .set("Authorization", &auth.authorization)
-            .send_bytes(&body)
-            .map_err(|err| PublishError::R2 {
-                url: url.clone(),
-                reason: err.to_string(),
-            })?;
-        if resp.status() >= 300 {
-            return Err(PublishError::R2 {
-                url,
-                reason: format!("HTTP {}", resp.status()),
-            });
+            .send_bytes(&body);
+        match sent {
+            Ok(_) => uploaded = uploaded.wrapping_add(1),
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = s3_error_code(&resp.into_string().unwrap_or_default());
+                return Err(PublishError::R2 {
+                    url,
+                    reason: format!("HTTP {code} {detail}"),
+                });
+            }
+            Err(err) => {
+                return Err(PublishError::R2 {
+                    url,
+                    reason: err.to_string(),
+                });
+            }
         }
-        uploaded = uploaded.wrapping_add(1);
     }
     Ok(uploaded)
 }
+
+/// Where path-style requests for one bucket go.
+#[derive(Debug, PartialEq, Eq)]
+struct UploadTarget {
+    /// Scheme and authority, without a trailing slash.
+    origin: String,
+    /// `Host` header value.
+    host: String,
+    /// Absolute path of the bucket; object keys are appended to it.
+    bucket_path: String,
+}
+
+/// Dashboards hand out the endpoint both with and without the bucket appended, and the signed
+/// path must be exactly the path requested, so a trailing bucket segment is folded in once.
+fn resolve_target(endpoint: &str, bucket: &str) -> UploadTarget {
+    let endpoint = endpoint.trim().trim_end_matches('/');
+    let bucket = bucket.trim().trim_matches('/');
+    let (scheme, rest) = endpoint
+        .split_once("://")
+        .map_or(("https", endpoint), |(s, r)| (s, r));
+    let (host, base) = rest.split_once('/').unwrap_or((rest, ""));
+    let base = base.trim_matches('/');
+    let base = base
+        .strip_suffix(bucket)
+        .filter(|head| head.is_empty() || head.ends_with('/'))
+        .unwrap_or(base)
+        .trim_matches('/');
+    let bucket_path = if base.is_empty() {
+        format!("/{bucket}")
+    } else {
+        format!("/{base}/{bucket}")
+    };
+    UploadTarget {
+        origin: format!("{scheme}://{host}"),
+        host: host.to_string(),
+        bucket_path,
+    }
+}
+
+/// The `<Code>` of an S3 error body; the rest of the body can echo request details.
+fn s3_error_code(body: &str) -> String {
+    body.split_once("<Code>")
+        .and_then(|(_, tail)| tail.split_once("</Code>"))
+        .map_or_else(String::new, |(code, _)| format!("({code})"))
+}
+
+const SIGNED_HEADERS: &str = "host;x-amz-content-sha256;x-amz-date";
 
 struct SigV4Headers {
     amz_date: String,
@@ -253,11 +302,41 @@ fn sign_sigv4_put(
         reason: err.to_string(),
     })?;
 
+    let scope = format!("{date_stamp}/{region}/s3/aws4_request");
+    let signature = sigv4_put_signature(
+        host,
+        canonical_uri,
+        region,
+        secret_key,
+        payload_sha256,
+        &date_stamp,
+        &amz_date,
+    )?;
+    let signed_headers = SIGNED_HEADERS;
+
+    let authorization = format!(
+        "AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    );
+    Ok(SigV4Headers {
+        amz_date,
+        authorization,
+    })
+}
+
+/// SigV4 signature of a path-style `PUT` that signs the host, payload hash and timestamp.
+fn sigv4_put_signature(
+    host: &str,
+    canonical_uri: &str,
+    region: &str,
+    secret_key: &str,
+    payload_sha256: &str,
+    date_stamp: &str,
+    amz_date: &str,
+) -> Result<String, PublishError> {
     let canonical_headers =
         format!("host:{host}\nx-amz-content-sha256:{payload_sha256}\nx-amz-date:{amz_date}\n");
-    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
     let canonical_req =
-        format!("PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_sha256}");
+        format!("PUT\n{canonical_uri}\n\n{canonical_headers}\n{SIGNED_HEADERS}\n{payload_sha256}");
     let req_hash = hex_sha256(canonical_req.as_bytes());
     let scope = format!("{date_stamp}/{region}/s3/aws4_request");
     let string_to_sign = format!("AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{req_hash}");
@@ -270,15 +349,7 @@ fn sign_sigv4_put(
     let k_service = hmac_sha256(&k_region, b"s3")?;
     let k_signing = hmac_sha256(&k_service, b"aws4_request")?;
     let sig_bytes = hmac_sha256(&k_signing, string_to_sign.as_bytes())?;
-    let signature = to_hex(&sig_bytes);
-
-    let authorization = format!(
-        "AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
-    );
-    Ok(SigV4Headers {
-        amz_date,
-        authorization,
-    })
+    Ok(to_hex(&sig_bytes))
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Result<Vec<u8>, PublishError> {
