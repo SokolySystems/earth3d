@@ -1,6 +1,7 @@
 //! Build subcommands: `build-pmtiles`, `build-3dtiles`, `build-ml`, and `build-region`.
 
 mod filters;
+mod lane_report;
 mod manifest;
 mod overlays;
 mod roads;

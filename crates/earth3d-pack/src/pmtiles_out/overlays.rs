@@ -196,7 +196,7 @@ fn road_attributes(road: &RoadSegment) -> Vec<(String, AttributeValue)> {
         n("width_m", tenth(road.width_m)),
         i("lanes", i64::from(paint.lanes)),
         i("lanes_backward", i64::from(paint.backward)),
-        b("lanes_tagged", road.lanes.tagged),
+        b("lanes_tagged", road.lanes.is_tagged()),
         b("oneway", road.is_oneway),
         i("level", i64::from(road.level)),
         b("bridge", road.is_bridge),

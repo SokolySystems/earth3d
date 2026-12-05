@@ -1,7 +1,7 @@
 //! Interpretation of one way's lane-related tags into a paintable carriageway.
 
 use earth3d_core::road::MAX_LANES;
-use earth3d_core::{LaneLayout, RoadClass};
+use earth3d_core::{LaneLayout, LaneSource, RoadClass};
 
 /// Width added per side by kerbside parking, by orientation.
 const PARALLEL_PARKING_M: f32 = 2.2;
@@ -23,8 +23,12 @@ pub struct WayLanes {
     /// `oneway`, including the one-way implied by motorways and roundabouts; `None` when the
     /// way says nothing.
     pub oneway: Option<bool>,
-    /// `width`: kerb-to-kerb carriageway width in metres.
+    /// `width`, else `est_width`: kerb-to-kerb carriageway width in metres.
     pub width_m: Option<f32>,
+    /// `lane_markings=no`: the carriageway carries no painted lines at all.
+    pub unmarked: bool,
+    /// Hash of `name`, so pieces of one street can be told from its cross streets.
+    pub name: Option<u64>,
     /// Paved width beside the marked lanes (parking and cycle lanes on the carriageway).
     pub beside_lanes_m: f32,
     /// `layer`.
@@ -57,11 +61,35 @@ fn lane_count(v: Option<&str>) -> Option<u8> {
     (n >= 1.0).then(|| (n as u8).min(MAX_LANES))
 }
 
-/// Metres from a `width` value; values in feet or with other units are ignored.
+/// Metres from a `width` value: plain or `m`-suffixed metres, or feet and inches written
+/// `24'` / `24'6"`; other units are ignored.
 fn metres(v: &str) -> Option<f32> {
     let v = v.trim();
-    let number = v.strip_suffix('m').map_or(v, str::trim);
-    number.parse::<f32>().ok().filter(|w| *w > 0.5)
+    let value = if let Some((feet, rest)) = v.split_once('\'') {
+        let inches = rest.trim().trim_end_matches('"').trim();
+        let inches = if inches.is_empty() {
+            0.0
+        } else {
+            inches.parse::<f32>().ok()?
+        };
+        (feet.trim().parse::<f32>().ok()? * 12.0 + inches) * 0.0254
+    } else {
+        v.strip_suffix('m')
+            .map_or(v, str::trim)
+            .parse::<f32>()
+            .ok()?
+    };
+    (value.is_finite() && value > 0.5).then_some(value)
+}
+
+/// FNV-1a of a street name, ignoring case and surrounding blanks.
+fn name_hash(name: &str) -> Option<u64> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| {
+        name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0000_01b3)
+        })
+    })
 }
 
 fn parking_side_m<'a>(tag: &impl Fn(&str) -> Option<&'a str>, side: &str) -> f32 {
@@ -113,7 +141,11 @@ impl WayLanes {
             forward: lane_count(tag("lanes:forward")),
             backward: lane_count(tag("lanes:backward")),
             oneway,
-            width_m: tag("width").and_then(metres),
+            width_m: tag("width")
+                .and_then(metres)
+                .or_else(|| tag("est_width").and_then(metres)),
+            unmarked: tag("lane_markings") == Some("no"),
+            name: tag("name").and_then(name_hash),
             beside_lanes_m: ["left", "right"]
                 .iter()
                 .map(|side| parking_side_m(&tag, side) + cycle_side_m(&tag, side))
@@ -127,11 +159,13 @@ impl WayLanes {
         }
     }
 
-    /// Tagged lane total, from `lanes` or the two directional counts.
+    /// Tagged lane total: `lanes`, else the two directional counts, else the forward count
+    /// alone on a way tagged one-way.
     #[must_use]
     pub fn tagged_total(&self) -> Option<u8> {
         self.lanes.or(match (self.forward, self.backward) {
             (Some(f), Some(b)) => Some(f.saturating_add(b).min(MAX_LANES)),
+            (Some(f), None) if self.oneway == Some(true) => Some(f),
             _ => None,
         })
     }
@@ -140,8 +174,10 @@ impl WayLanes {
 /// Resolves the carriageway of one segment piece.
 ///
 /// Tagged lanes win; an explicit width (`segment_width_m` from the segment itself, else the
-/// way's `width`) fixes the ribbon; `default_width_m` and the class lane default apply only
-/// where the way is absent or untagged. `segment_oneway` stands when the way does not say.
+/// way's width) fixes the ribbon and, without lane tags, how many lanes fit beside the mapped
+/// parking and cycle lanes; `default_width_m` and the class lane default apply only where
+/// neither is mapped. A way tagged as carrying no lane markings is painted bare whatever its
+/// lane count. `segment_oneway` stands when the way does not say.
 #[must_use]
 pub fn resolve_lanes(
     way: Option<&WayLanes>,
@@ -154,12 +190,29 @@ pub fn resolve_lanes(
     let explicit = segment_width_m
         .or(way.and_then(|w| w.width_m))
         .map(|w| w.clamp(1.0, MAX_WIDTH_M));
+    let bare = LaneLayout {
+        source: LaneSource::Tagged,
+        ..LaneLayout::default()
+    };
+    let unmarked = way.is_some_and(|w| w.unmarked);
     let Some((way, total)) = way.and_then(|w| Some((w, w.tagged_total()?))) else {
         let width_m = explicit.unwrap_or(default_width_m);
+        let lanes = match explicit {
+            _ if unmarked => bare,
+            Some(mapped) if class.has_marked_lanes() => {
+                let beside = way.map_or(0.0, |w| w.beside_lanes_m);
+                let travel = (mapped - beside).max(class.lane_width_m());
+                LaneLayout {
+                    travel_width_m: travel.min(mapped),
+                    ..LaneLayout::fitted(class, travel, is_oneway, LaneSource::Width)
+                }
+            }
+            _ => LaneLayout::class_default(class, width_m, is_oneway),
+        };
         return ResolvedLanes {
             width_m,
             is_oneway,
-            lanes: LaneLayout::class_default(class, width_m, is_oneway),
+            lanes,
         };
     };
     let backward = if is_oneway || total < 2 {
@@ -175,11 +228,15 @@ pub fn resolve_lanes(
     ResolvedLanes {
         width_m,
         is_oneway,
-        lanes: LaneLayout {
-            total,
-            backward,
-            tagged: true,
-            travel_width_m: travel.min(width_m),
+        lanes: if unmarked {
+            bare
+        } else {
+            LaneLayout {
+                total,
+                backward,
+                source: LaneSource::Tagged,
+                travel_width_m: travel.min(width_m),
+            }
         },
     }
 }

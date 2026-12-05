@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::building::LonLat;
 
 pub use lanes::{
-    BACKWARD_LANES_STEP, LaneLayout, MAX_LANES, ONEWAY_CODE, RoadPaint, STRUCTURE_CODE,
+    BACKWARD_LANES_STEP, LaneLayout, LaneSource, MAX_LANES, ONEWAY_CODE, RoadPaint,
+    SHARED_EDGES_STEP, STRUCTURE_CODE, SharedEdges,
 };
 pub use polyline::{densify_polyline, polyline_length_m, slice_polyline};
 
@@ -182,10 +183,13 @@ pub struct RoadSegment {
     /// `elev_m` holds the surface of the bridge deck carrying the piece, not terrain.
     #[serde(default)]
     pub on_structure: bool,
-    /// Per-vertex half-width cap (metres) where a parallel neighbour would otherwise overlap;
-    /// empty means `width_m / 2` everywhere.
+    /// Per-vertex half-width (metres) where a parallel neighbour narrows the ribbon or a
+    /// carriageway sharing its edge closes the gap; empty means `width_m / 2` everywhere.
     #[serde(default)]
     pub half_width_m: Vec<f32>,
+    /// Per-vertex [`SharedEdges::bits`]; empty means no edge is shared.
+    #[serde(default)]
+    pub shared_edges: Vec<u8>,
     /// Centreline vertices.
     pub points: Vec<LonLat>,
     /// Ground elevation in metres per vertex (same length as `points`; empty when no DEM).
@@ -212,8 +216,19 @@ impl RoadSegment {
     /// Half-width (metres) of the ribbon at vertex `i`.
     #[must_use]
     pub fn half_width_at(&self, i: usize) -> f32 {
-        let full = self.width_m * 0.5;
-        self.half_width_m.get(i).map_or(full, |c| c.min(full))
+        self.half_width_m
+            .get(i)
+            .copied()
+            .unwrap_or(self.width_m * 0.5)
+    }
+
+    /// Edges shared with a neighbouring carriageway between vertices `i` and `i + 1`.
+    #[must_use]
+    pub fn shared_edges_along(&self, i: usize) -> SharedEdges {
+        match (self.shared_edges.get(i), self.shared_edges.get(i + 1)) {
+            (Some(a), Some(b)) => SharedEdges::along(*a, *b),
+            _ => SharedEdges::default(),
+        }
     }
 
     /// Splits the centreline into maximal runs of consecutive vertices satisfying `keep`
@@ -259,6 +274,11 @@ impl RoadSegment {
                 .half_width_m
                 .get(from..to)
                 .map(<[f32]>::to_vec)
+                .unwrap_or_default(),
+            shared_edges: self
+                .shared_edges
+                .get(from..to)
+                .map(<[u8]>::to_vec)
                 .unwrap_or_default(),
             points: self
                 .points

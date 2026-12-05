@@ -107,6 +107,7 @@ fn ground(pts: &[(f64, f64)]) -> earth3d_core::RoadSegment {
         osm_way_id: None,
         on_structure: false,
         half_width_m: Vec::new(),
+        shared_edges: Vec::new(),
         points: pts.iter().map(|&(e, n)| at(e, n)).collect(),
         elev_m: Vec::new(),
     }

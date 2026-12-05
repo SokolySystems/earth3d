@@ -99,6 +99,7 @@ pub(in crate::bridges) fn assemble(
         tower_width_m: deck_width_m + 10.0,
         cable_sag_m: dims.cable_sag,
         ground_profile_m: Vec::new(),
+        slab: None,
     }
 }
 

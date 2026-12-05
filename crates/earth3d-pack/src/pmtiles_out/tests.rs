@@ -1,9 +1,9 @@
 use std::io::Read;
 
 use earth3d_core::{
-    BridgeMaterial, BridgeSpec, BridgeStyle, BuildingClass, FootprintPolygon, LaneLayout, LonLat,
-    RoadClass, RoadSegment, RoofShape, SourceTier, TunnelPortalSpec, TunnelStyle, VectorGeometry,
-    WaterClass, WaterPolygon,
+    BridgeMaterial, BridgeSpec, BridgeStyle, BuildingClass, FootprintPolygon, LaneLayout,
+    LaneSource, LonLat, RoadClass, RoadSegment, RoofShape, SourceTier, TunnelPortalSpec,
+    TunnelStyle, VectorGeometry, WaterClass, WaterPolygon,
 };
 
 use super::*;
@@ -60,6 +60,7 @@ fn road(class: RoadClass, lanes: LaneLayout, oneway: bool, points: Vec<LonLat>) 
         lanes,
         level: 1,
         osm_way_id: Some(42),
+        shared_edges: Vec::new(),
         on_structure: false,
         half_width_m: Vec::new(),
         points,
@@ -91,6 +92,7 @@ fn bridge() -> BridgeSpec {
         tower_width_m: 20.0,
         cable_sag_m: 45.0,
         ground_profile_m: Vec::new(),
+        slab: None,
     }
 }
 
@@ -128,7 +130,7 @@ impl Fixture {
         let tagged = LaneLayout {
             total: 4,
             backward: 2,
-            tagged: true,
+            source: LaneSource::Tagged,
             travel_width_m: 0.0,
         };
         Self {

@@ -37,6 +37,7 @@ fn spec(style: BridgeStyle, length_m: f64, profile: Vec<f32>, width: f32) -> Bri
         tower_width_m: 0.0,
         cable_sag_m: 0.0,
         ground_profile_m: profile,
+        slab: None,
     }
 }
 

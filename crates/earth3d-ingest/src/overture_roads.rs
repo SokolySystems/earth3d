@@ -1,6 +1,7 @@
 //! Overture Maps `transportation/segment` GeoParquet reader producing ground-draped road and
 //! rail centrelines.
 
+mod continuity;
 mod flagged;
 mod rules;
 
@@ -112,6 +113,9 @@ pub fn fetch_overture_segments(
             .filter(|f| f.points.iter().any(|p| in_apron(*p)))
             .collect(),
     };
+    if let Some(tags) = opts.lane_tags {
+        continuity::inherit_lanes(&mut out.roads, tags);
+    }
     if let Some(sampler) = dem {
         drape_on_dem(&mut out, sampler);
     }
@@ -234,6 +238,7 @@ fn decode_segment_batch(
             rules.cut_where_ways_differ(|id| {
                 tags.get(id).map(|way| WayLanes {
                     roofed: false,
+                    name: None,
                     ..*way
                 })
             });
@@ -327,6 +332,7 @@ fn make_piece(
         osm_way_id: attrs.osm_way_id,
         on_structure: false,
         half_width_m: Vec::new(),
+        shared_edges: Vec::new(),
         points,
         elev_m: Vec::new(),
     })

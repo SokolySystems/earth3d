@@ -35,14 +35,20 @@ fn carriageway(id: &str, north_m: f64, (lanes, level): (u8, i8), way: i64) -> Ro
         lanes: LaneLayout {
             total: lanes,
             backward: 0,
-            tagged: true,
+            source: earth3d_core::LaneSource::Tagged,
             travel_width_m: f32::from(lanes) * 3.6,
         },
         level,
         osm_way_id: Some(way),
         on_structure: false,
         half_width_m: Vec::new(),
-        points: east_line(north_m, 100.0, 900.0),
+        shared_edges: Vec::new(),
+        // The two carriageways of a level carry opposing traffic.
+        points: if north_m > 0.0 {
+            east_line(north_m, 900.0, 100.0)
+        } else {
+            east_line(north_m, 100.0, 900.0)
+        },
         elev_m: vec![3.0; 11],
     }
 }
@@ -77,6 +83,7 @@ fn double_deck() -> BridgeSpec {
         tower_width_m: 44.0,
         cable_sag_m: 61.0,
         ground_profile_m: Vec::new(),
+        slab: None,
     }
 }
 
@@ -199,5 +206,9 @@ fn the_bridge_naming_the_way_wins_over_one_that_merely_overlaps() {
     let high = double_deck();
     let road = carriageway("r", 2.0, (4, 2), 1);
     let (roads, _) = seat_roads_on_decks(vec![road], &[low, high]);
-    assert!(roads[0].elev_m[5] > 50.0, "{:?}", roads[0].elev_m);
+    assert!(
+        roads[0].elev_m.iter().all(|h| *h > 40.0),
+        "{:?}",
+        roads[0].elev_m
+    );
 }

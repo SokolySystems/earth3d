@@ -53,7 +53,7 @@ impl RegionOverlays {
         for road in self.roads.iter().filter(|r| r.class.is_carriageway()) {
             let len = polyline_length_m(&road.points);
             carriageway_m += len;
-            if road.lanes.tagged {
+            if road.lanes.is_tagged() {
                 tagged_m += len;
             }
         }

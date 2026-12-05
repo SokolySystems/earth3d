@@ -1,9 +1,14 @@
 //! Removes stacked ribbons: exact-duplicate centrelines are dropped and ribbons running
 //! parallel to an equal- or higher-ranked neighbour are narrowed so they no longer overlap.
+//! Lane ways of one roadway are instead made to meet at their shared edge.
+
+mod adjoin;
 
 use std::collections::{HashMap, HashSet};
 
-use earth3d_core::{LonLat, RoadClass, RoadSegment};
+use earth3d_core::{LonLat, RoadClass, RoadSegment, SharedEdges};
+
+use adjoin::VertexJoins;
 use glam::DVec2;
 
 /// Grid cell (metres) of the edge index.
@@ -213,20 +218,26 @@ fn is_junction(idx: &EdgeIndex, cache: &mut JunctionCache, ri: usize, rj: usize)
         })
 }
 
-/// Half-width cap at vertex `i` of road `ri` against all lateral neighbours.
+/// Half-width at vertex `i` of road `ri` against all lateral neighbours: half the separation
+/// from a carriageway sharing its edge (which may widen the ribbon over mapping slack), else
+/// the room other neighbours leave.
 fn vertex_cap(
     idx: &EdgeIndex,
     junctions: &mut JunctionCache,
     roads: &[RoadSegment],
-    (ri, i): (usize, usize),
+    (ri, i, joins): (usize, usize, VertexJoins),
 ) -> Option<f64> {
     let me = roads.get(ri)?;
     let pts = idx.pts.get(ri)?;
     let (p, dir) = (*pts.get(i)?, dir_at(pts, i)?);
     let half = f64::from(me.width_m) * 0.5;
-    let mut cap: Option<f64> = None;
+    let mut cap: Option<f64> = [joins.left, joins.right]
+        .iter()
+        .flatten()
+        .map(|j| 0.5 * j.dist)
+        .reduce(f64::min);
     for (rj, e) in idx.near(p, half + MAX_HALF_M) {
-        let Some(other) = roads.get(rj).filter(|_| rj != ri) else {
+        let Some(other) = roads.get(rj).filter(|_| rj != ri && !joins.is_partner(rj)) else {
             continue;
         };
         let (mine, theirs) = (rank(me.class), rank(other.class));
@@ -248,6 +259,7 @@ fn vertex_cap(
         } else {
             0.5 * d
         };
+        let limit = limit.min(half);
         cap = Some(cap.map_or(limit, |c: f64| c.min(limit)));
     }
     cap
@@ -280,9 +292,40 @@ fn finish_caps(raw: &[Option<f64>], full: f32) -> Vec<f32> {
     out
 }
 
+/// Per-vertex [`SharedEdges::bits`] of `road`; of each pair the ribbon with the smaller id
+/// paints the divider. Empty when no edge is shared.
+fn shared_edge_bits(
+    roads: &[RoadSegment],
+    road: &RoadSegment,
+    joins: impl Iterator<Item = VertexJoins>,
+) -> Vec<u8> {
+    let paints = |join: Option<adjoin::Join>| {
+        join.and_then(|j| roads.get(j.partner))
+            .is_some_and(|partner| road.id < partner.id)
+    };
+    let bits: Vec<u8> = joins
+        .map(|j| {
+            SharedEdges {
+                left: j.left.is_some(),
+                right: j.right.is_some(),
+                divider_left: paints(j.left),
+                divider_right: paints(j.right),
+            }
+            .bits()
+        })
+        .collect();
+    if bits.iter().all(|b| *b == 0) {
+        Vec::new()
+    } else {
+        bits
+    }
+}
+
 /// Drops exact-duplicate centrelines and narrows ribbons where they would overlap a parallel
 /// neighbour of equal or higher rank (equal rank: half the gap each; higher rank: whatever
-/// room is left beside it). Ribbons whose every vertex collapses are removed.
+/// room is left beside it). Same-direction one-way carriageways running edge to edge are made
+/// to meet at half their separation and flagged as sharing that edge. Ribbons whose every
+/// vertex collapses are removed.
 #[must_use]
 pub fn resolve_road_overlaps(roads: Vec<RoadSegment>) -> Vec<RoadSegment> {
     let mut roads = drop_duplicates(roads);
@@ -295,16 +338,31 @@ pub fn resolve_road_overlaps(roads: Vec<RoadSegment>) -> Vec<RoadSegment> {
             .map(|r| r.points.iter().map(|p| local.xy(*p)).collect())
             .collect(),
     );
+    let joins = adjoin::find_joins(&idx, &roads);
     let mut junctions = JunctionCache::new();
     let mut caps: Vec<Vec<f32>> = Vec::with_capacity(roads.len());
+    let mut shared: Vec<Vec<u8>> = Vec::with_capacity(roads.len());
     for (ri, road) in roads.iter().enumerate() {
+        let at = |i: usize| {
+            joins
+                .get(ri)
+                .and_then(|j| j.get(i))
+                .copied()
+                .unwrap_or_default()
+        };
         let raw: Vec<Option<f64>> = (0..road.points.len())
-            .map(|i| vertex_cap(&idx, &mut junctions, &roads, (ri, i)))
+            .map(|i| vertex_cap(&idx, &mut junctions, &roads, (ri, i, at(i))))
             .collect();
         caps.push(finish_caps(&raw, road.width_m * 0.5));
+        shared.push(shared_edge_bits(
+            &roads,
+            road,
+            (0..road.points.len()).map(at),
+        ));
     }
-    for (road, cap) in roads.iter_mut().zip(caps) {
+    for ((road, cap), edges) in roads.iter_mut().zip(caps).zip(shared) {
         road.half_width_m = cap;
+        road.shared_edges = edges;
     }
     roads.retain(|r| (0..r.points.len()).any(|i| r.half_width_at(i) > 0.0));
     roads

@@ -137,10 +137,10 @@ fn untagged_beam_bridge_has_no_towers_and_a_concrete_default() {
 }
 
 #[test]
-fn boardwalks_floating_and_short_crossings_are_dropped() {
+fn boardwalks_floating_and_joint_length_crossings_are_dropped() {
     let ways = [
         deck(1, 0.0, 300.0, &[("bridge", "boardwalk")]),
-        deck(2, 100.0, 30.0, &[]),
+        deck(2, 100.0, 4.0, &[]),
         outline(3, "floating", 200.0),
     ];
     assert!(bridges_from_osm(&ways, bbox(), None).is_empty());

@@ -1049,7 +1049,10 @@
              diffuseColor.rgb = vec3(0.16, 0.17, 0.19) * (1.0 + (hash12(floor(dUv * 9.0)) - 0.5) * 0.12 * dGrainFade);
            } else if (styleId < 9.5) {
              // Bridge granite towers, steel trusses, arches, cables & promenade
-             float course = step(fract(vWorldPos.y * 0.75), 0.08) + step(fract(wallU * 0.35), 0.05);
+             // Courses are joints of upright masonry: on a rail top or a sloping deck edge the
+             // height bands would cut across the face as dark wedges.
+             float upright = 1.0 - smoothstep(0.5, 0.8, abs(vWorldNormal.y));
+             float course = (step(fract(vWorldPos.y * 0.75), 0.08) + step(fract(wallU * 0.35), 0.05)) * upright;
              float isStone = step(0.42, diffuseColor.r);
              diffuseColor.rgb *= mix(1.0, 0.82, clamp(course, 0.0, 1.0) * isStone * 0.55);
              facadeRelief = course * isStone * 0.18;
@@ -1112,7 +1115,8 @@
     //   TEXCOORD_0 = (u across from centreline, v along) metres
     //   TEXCOORD_1 = (half_width_m, class_id) 0 motorway .. 5 rail, +8 when one-way, +16 when seated on a
     //                bridge deck; COLOR_0 = base tone
-    //   TEXCOORD_2 = (lanes + 32 * lanes against the centreline direction, half width of the marked lanes)
+    //   TEXCOORD_2 = (lanes + 32 * lanes against the centreline direction + 512 * shared-edge bits
+    //                (left, right, paints left divider, paints right divider), half width of the marked lanes)
     // ---------------------------------------------------------------------------------
     const roadMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -1250,7 +1254,13 @@
            // the marked lanes can be narrower than the paving when parking or cycle lanes flank them.
            float lCode = floor(vRoadLane.x + 0.5);
            float nl = mod(lCode, 32.0);
-           float nBack = floor(lCode / 32.0);
+           float nBack = mod(floor(lCode / 32.0), 16.0);
+           // A same-direction carriageway running edge to edge is the next lane of one roadway:
+           // that edge is a dashed divider, painted by one ribbon of the pair
+           float sCode = floor(lCode / 512.0);
+           bool leftSide = vRoadUv.x < 0.0;
+           bool sharedEdge = mod(floor(sCode / (leftSide ? 1.0 : 2.0)), 2.0) > 0.5;
+           bool paintsDivider = mod(floor(sCode / (leftSide ? 4.0 : 8.0)), 2.0) > 0.5;
            float tHw = clamp(vRoadLane.y, 0.3, rHw);
            float ru = vRoadUv.x;
            float rv = vRoadUv.y;
@@ -1268,10 +1278,13 @@
            if (rCls < 2.5) {
              rBase *= 1.0 + grain * 0.16 * grainFade;
              // Darker wheel tracks and gutter seams give lanes some wear
-             rBase *= 1.0 - 0.06 * smoothstep(rHw - 0.6, rHw, abs(ru));
+             if (!sharedEdge) rBase *= 1.0 - 0.06 * smoothstep(rHw - 0.6, rHw, abs(ru));
              // Ribbons narrow to nothing where parallel carriageways meet; their tips carry no paint
              float edgeAt = tHw < rHw - 0.5 ? tHw : rHw - 0.35;
              float edge = boxCov(abs(ru), edgeAt, 0.075, fu) * smoothstep(0.8, 1.6, rHw);
+             // A way tagged as carrying no lane markings has no edge lines either
+             if (nl < 0.5) edge = 0.0;
+             if (sharedEdge) edge = paintsDivider ? boxCov(abs(ru), rHw - 0.075, 0.075, fu) * dashCov(rv, 3.0, 12.0, fv) * smoothstep(0.8, 1.6, rHw) : 0.0;
              paint = max(paint, edge);
              if (nl > 1.5) {
                float lw = 2.0 * tHw / nl;
@@ -2304,7 +2317,8 @@
     }
 
     // Tunnels are excluded from road tiles upstream, and ribbons carried by a bridge deck are flagged
-    // and keep their deck height; for every other vertex the viewer's terrain is the ground authority.
+    // and keep their deck height where it clears this terrain; everywhere else the viewer's terrain
+    // is the ground authority.
     // The producer's heights come from DEM samples on the centreline; where a bare-earth DEM still
     // holds an overpass or a deck over a cutting, a ribbon edge would otherwise keep that height
     // while its other edge drops to the ground, standing up as a vertical shard. Major classes sit
@@ -2345,11 +2359,14 @@
       for (let i = 0; i < pos.count; i++) {
         v.set(w[i * 3], w[i * 3 + 1], w[i * 3 + 2]);
         const code = attr ? Math.round(attr.getY(i)) : 3;
-        // Ribbons seated on a bridge deck keep the producer's deck height
-        if ((code & 16) === 0) {
-          const ll = sceneToLonLat(v.x, v.z);
-          const sy = terrainSurfaceY(ll.lon, ll.lat);
-          if (sy !== null) v.y = sy + ROAD_CLASS_LIFT_M[THREE.MathUtils.clamp(code % 8, 0, 5)];
+        const ll = sceneToLonLat(v.x, v.z);
+        const sy = terrainSurfaceY(ll.lon, ll.lat);
+        if (sy !== null) {
+          const draped = sy + ROAD_CLASS_LIFT_M[THREE.MathUtils.clamp(code % 8, 0, 5)];
+          // Ribbons seated on a bridge deck keep the producer's deck height, except where this
+          // terrain stands above it: the producer's DEM samples need not match the ground drawn
+          // here, and a deck at grade would otherwise run under it
+          v.y = (code & 16) === 0 ? draped : Math.max(v.y, draped);
         }
         v.applyMatrix4(inv);
         pos.setXYZ(i, v.x, v.y, v.z);

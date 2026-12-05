@@ -102,7 +102,13 @@ pub fn append_road_ribbon(
     let rgb = road.class.base_rgb();
     let rgba = [rgb[0], rgb[1], rgb[2], 255];
     let (paint_code, lane_code) = road.paint().encode();
-    let base = u32::try_from(mesh.positions.len()).ok()?;
+    // The lane code is decoded per fragment, so it must be constant across a triangle: where
+    // the shared edges change, the vertex pair is doubled and each stretch keeps its own code.
+    let last_stretch = road.points.len().saturating_sub(2);
+    let stretch_code =
+        |k: usize| lane_code + road.shared_edges_along(k.min(last_stretch)).lane_code();
+    let mut starts: Vec<u32> = Vec::with_capacity(road.points.len());
+    let mut ends: Vec<u32> = Vec::with_capacity(road.points.len());
 
     let mut v = road.v_start_m;
     for (i, p) in enu.iter().enumerate() {
@@ -115,21 +121,32 @@ pub fn append_road_ribbon(
         let center = Vec2::new(p[0] as f32, p[1] as f32);
         let (l, r) = (center + m, center - m);
         let normal = slope_normal(&enu, i);
-        let mut attrs = VertexAttrs {
-            rgba,
-            uv0: [-half, v],
-            uv1: [half, paint_code],
-            uv2: [lane_code, road.lanes.travel_half_m(half)],
+        let mut push_pair = |code: f32| -> Option<u32> {
+            let at = u32::try_from(mesh.positions.len()).ok()?;
+            let mut attrs = VertexAttrs {
+                rgba,
+                uv0: [-half, v],
+                uv1: [half, paint_code],
+                uv2: [code, road.lanes.travel_half_m(half)],
+            };
+            push_vertex(mesh, Vec3::new(l.x, up, -l.y), normal, &attrs);
+            attrs.uv0 = [half, v];
+            push_vertex(mesh, Vec3::new(r.x, up, -r.y), normal, &attrs);
+            Some(at)
         };
-        push_vertex(mesh, Vec3::new(l.x, up, -l.y), normal, &attrs);
-        attrs.uv0 = [half, v];
-        push_vertex(mesh, Vec3::new(r.x, up, -r.y), normal, &attrs);
+        let (before, after) = (stretch_code(i.saturating_sub(1)), stretch_code(i));
+        let end = push_pair(before)?;
+        ends.push(end);
+        starts.push(if i > 0 && after != before {
+            push_pair(after)?
+        } else {
+            end
+        });
     }
-    for i in 0..(road.points.len() as u32).saturating_sub(1) {
-        let (l0, r0) = (base + 2 * i, base + 2 * i + 1);
-        let (l1, r1) = (l0 + 2, r0 + 2);
-        push_up_triangle(mesh, l0, r0, l1);
-        push_up_triangle(mesh, l1, r0, r1);
+    for (l0, l1) in starts.iter().zip(ends.iter().skip(1)) {
+        let (r0, r1) = (l0 + 1, l1 + 1);
+        push_up_triangle(mesh, *l0, r0, *l1);
+        push_up_triangle(mesh, *l1, r0, r1);
     }
     let lo = heights.iter().copied().fold(f32::INFINITY, f32::min);
     let hi = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);

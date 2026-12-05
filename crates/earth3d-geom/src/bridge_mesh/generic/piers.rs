@@ -1,7 +1,7 @@
 //! Regularly spaced hammerhead piers carrying the generic deck down to the terrain or seabed.
 
+use super::EMBANKMENT_MAX_M;
 use super::Plan;
-use super::deck::EMBANKMENT_MAX_M;
 use crate::bridge_mesh::shape::{Frame, push_column, push_oriented_box, shade};
 use crate::mesh::BuildingMesh;
 use glam::Vec3;

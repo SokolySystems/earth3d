@@ -9,14 +9,13 @@ use crate::bridge_mesh::{BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, DeckSample};
 use crate::mesh::BuildingMesh;
 use earth3d_core::{BridgeSpec, MeshSurfaceKind};
 
-const SIDEWALK_M: f32 = 1.5;
 const KERB_M: f32 = 0.18;
 const PARAPET_W_M: f32 = 0.35;
 const PARAPET_H_M: f32 = 0.95;
 /// Slab depth of a roadway hung below the main deck.
 const LOWER_SLAB_M: f32 = 1.2;
 /// Approach fill is walled solid up to this height under the girder; taller spans get piers.
-pub(super) const EMBANKMENT_MAX_M: f32 = 4.5;
+pub(crate) const EMBANKMENT_MAX_M: f32 = 4.5;
 /// A merged slab may deviate this far from its straight chord and bend this little in plan.
 const CHORD_TOL_M: f32 = 0.12;
 const GROUND_TOL_M: f32 = 0.3;
@@ -137,7 +136,7 @@ fn append_run(
     mesh: &mut BuildingMesh,
 ) {
     let hw = plan.width * 0.5;
-    let ah = hw - SIDEWALK_M;
+    let ah = hw - plan.walk;
     let ds = (b.s_m - a.s_m).max(1.0);
     let edge = |s: &DeckSample, r: f32, dy: f32| s.pos + s.right * r + Vec3::Y * dy;
     push_quad(
@@ -183,7 +182,7 @@ fn append_edge(
 ) {
     let walk = shade(trim, -22);
     let hw = plan.width * 0.5;
-    let ah = hw - SIDEWALK_M;
+    let ah = hw - plan.walk;
     let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     let edge = |s: &DeckSample, r: f32, dy: f32| s.pos + s.right * r + Vec3::Y * dy;
     let sidewalk = [
@@ -192,7 +191,9 @@ fn append_edge(
         edge(b, sgn * hw, KERB_M),
         edge(b, sgn * ah, KERB_M),
     ];
-    push_quad(mesh, sidewalk, uv, walk, MeshSurfaceKind::Roof, fid);
+    if plan.walk > 0.0 {
+        push_quad(mesh, sidewalk, uv, walk, MeshSurfaceKind::Roof, fid);
+    }
     let rail = |s: &DeckSample| {
         edge(
             s,

@@ -1,4 +1,4 @@
-use earth3d_core::RoadClass;
+use earth3d_core::{LaneSource, RoadClass};
 
 use super::*;
 
@@ -45,7 +45,7 @@ fn remark_response_is_an_error() {
 fn tagged_lanes_fix_count_direction_split_and_width() {
     let idx = index();
     let avenue = resolve_lanes(idx.get(5), RoadClass::Arterial, false, None, 13.6);
-    assert!(avenue.lanes.tagged && !avenue.is_oneway);
+    assert!(avenue.lanes.is_tagged() && !avenue.is_oneway);
     assert_eq!((avenue.lanes.total, avenue.lanes.backward), (5, 2));
     assert!((avenue.lanes.travel_width_m - 16.0).abs() < 1e-4);
     assert!(
@@ -76,7 +76,7 @@ fn untagged_and_unknown_ways_fall_back_to_the_class_default() {
     let idx = index();
     for way in [idx.get(8), idx.get(424_242)] {
         let r = resolve_lanes(way, RoadClass::Local, true, None, 7.2);
-        assert!(!r.lanes.tagged);
+        assert!(!r.lanes.is_tagged());
         assert!(r.is_oneway, "the segment's own one-way flag stands");
         assert!((r.width_m - 7.2).abs() < 1e-4);
         assert_eq!((r.lanes.total, r.lanes.backward), (2, 0));
@@ -96,7 +96,12 @@ fn odd_values_do_not_poison_the_count() {
     assert_eq!(lanes("many"), None);
     let width = |v: &'static str| WayLanes::from_tags(|k| (k == "width").then_some(v)).width_m;
     assert_eq!(width("7 m"), Some(7.0));
-    assert_eq!(width("24'"), None);
+    let feet = |v: &'static str| width(v).map(|w| (w * 100.0).round() as i32);
+    assert_eq!(feet("24'"), Some(732));
+    assert_eq!(feet("25'4\""), Some(772));
+    assert_eq!(width("24 ft"), None);
+    let est = WayLanes::from_tags(|k| (k == "est_width").then_some("6")).width_m;
+    assert_eq!(est, Some(6.0));
 }
 
 #[test]
@@ -112,4 +117,51 @@ fn query_names_vehicle_classes_and_asks_for_tags_only() {
         assert!(q.contains(needle), "{needle}");
     }
     assert!(!q.contains("geom"));
+}
+
+#[test]
+fn a_mapped_width_decides_the_lanes_before_the_class_default_does() {
+    // Ten metres kerb to kerb with parking on both sides leaves room for two lanes, not three.
+    let way = WayLanes::from_tags(|k| match k {
+        "width" => Some("10"),
+        "parking:both" => Some("lane"),
+        _ => None,
+    });
+    let r = resolve_lanes(Some(&way), RoadClass::Local, false, None, 7.2);
+    assert_eq!(r.width_m, 10.0);
+    assert_eq!((r.lanes.total, r.lanes.backward), (2, 1));
+    assert_eq!(r.lanes.source, LaneSource::Width);
+    assert!((r.lanes.travel_width_m - 5.6).abs() < 1e-4);
+    // A service way has no marked lanes whatever its width.
+    let s = resolve_lanes(Some(&way), RoadClass::Service, false, None, 4.0);
+    assert_eq!(
+        (s.lanes.total, s.lanes.source),
+        (0, LaneSource::ClassDefault)
+    );
+}
+
+#[test]
+fn a_way_tagged_without_lane_markings_is_painted_bare() {
+    let way = WayLanes::from_tags(|k| match k {
+        "lanes" => Some("2"),
+        "lane_markings" => Some("no"),
+        _ => None,
+    });
+    let r = resolve_lanes(Some(&way), RoadClass::Local, false, None, 7.2);
+    assert_eq!(r.width_m, 6.4, "the tagged lanes still size the ribbon");
+    assert_eq!((r.lanes.total, r.lanes.backward), (0, 0));
+    assert!(r.lanes.is_tagged());
+}
+
+#[test]
+fn forward_lanes_alone_count_only_on_a_one_way() {
+    let tags = |oneway: Option<&'static str>| {
+        WayLanes::from_tags(move |k| match k {
+            "lanes:forward" => Some("2"),
+            "oneway" => oneway,
+            _ => None,
+        })
+    };
+    assert_eq!(tags(Some("yes")).tagged_total(), Some(2));
+    assert_eq!(tags(None).tagged_total(), None);
 }

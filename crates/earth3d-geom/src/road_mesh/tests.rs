@@ -25,6 +25,7 @@ fn road(points: Vec<LonLat>, width_m: f32, class: RoadClass) -> RoadSegment {
         osm_way_id: None,
         on_structure: false,
         half_width_m: Vec::new(),
+        shared_edges: Vec::new(),
         points,
         elev_m: Vec::new(),
     }

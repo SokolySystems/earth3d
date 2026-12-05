@@ -7,6 +7,7 @@ use crate::osm_infra::OsmWay;
 
 /// Ends of a span fan out into ramps; only this central share of the axis decides the width.
 const CENTRAL_MARGIN: f64 = 0.2;
+/// Longest sampling step; short spans are sampled finer so they still yield a cross-section.
 const SAMPLE_STEP_M: f64 = 10.0;
 /// Ways that wander laterally more than this are ramps diverging from the main axis.
 const MAX_LATERAL_STD_M: f64 = 8.0;
@@ -75,11 +76,12 @@ fn dominant_span(mut carried: Vec<Carried>) -> (f64, f64) {
 
 fn central_lateral(way: &OsmWay, axis: &Axis, frame: &LocalFrame) -> Option<Carried> {
     let len = axis.length();
+    let step = (len / 8.0).clamp(1.0, SAMPLE_STEP_M);
     let mut vs: Vec<f64> = Vec::new();
     for pair in way.geom.windows(2) {
         let (a, b) = (frame.to_xy(*pair.first()?), frame.to_xy(*pair.get(1)?));
         let seg = (b.0 - a.0).hypot(b.1 - a.1);
-        let steps = (seg / SAMPLE_STEP_M).ceil().max(1.0) as usize;
+        let steps = (seg / step).ceil().max(1.0) as usize;
         for k in 0..steps {
             let t = (k as f64) / (steps as f64);
             let (u, v) = axis.to_uv((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
@@ -100,6 +102,6 @@ fn central_lateral(way: &OsmWay, axis: &Axis, frame: &LocalFrame) -> Option<Carr
     (std <= MAX_LATERAL_STD_M).then(|| Carried {
         v: mean,
         width: f64::from(class_width_m(way)),
-        len: n * SAMPLE_STEP_M,
+        len: n * step,
     })
 }
