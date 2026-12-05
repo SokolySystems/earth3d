@@ -67,6 +67,18 @@ jobs:
             --cache-dir cache \
             --out-dir dist/nyc-harbor
 
+      - name: Estimate monthly storage cost
+        run: |
+          {
+            echo '### Estimated monthly storage cost'
+            echo '```'
+            for region in nyc-manhattan rotterdam-centre; do
+              ./target/release/earth3d estimate-cost --dist "dist/$region"
+              echo
+            done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Build mdBook
         run: mdbook build book
 

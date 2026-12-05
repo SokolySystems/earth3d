@@ -111,6 +111,15 @@ jobs:
             --manifest "dist/$OUT/manifest.json" \
             --ml "dist/$OUT/ml_ground_truth.jsonl"
 
+      - name: Estimate monthly storage cost
+        run: |
+          {
+            echo '### Estimated monthly storage cost'
+            echo '```'
+            ./target/release/earth3d estimate-cost --dist "dist/$OUT"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Publish to Cloudflare R2 (or dry-run if secrets unset)
         env:
           FORCE_DRY_RUN: ${{ inputs.dry_run }}

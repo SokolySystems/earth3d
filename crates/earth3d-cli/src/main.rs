@@ -2,6 +2,7 @@
 
 mod cmd_build;
 mod cmd_catalog;
+mod cmd_cost;
 mod cmd_ingest;
 mod cmd_inspect;
 mod cmd_publish;
@@ -41,6 +42,7 @@ fn build_cli() -> Command {
         .subcommand(cmd_build_region_def())
         .subcommand(cmd_inspect_def())
         .subcommand(cmd_publish_def())
+        .subcommand(cmd_cost::cmd_estimate_cost_def())
         .subcommand(cmd_serve_def())
         .subcommand(cmd_export_catalog_def())
         .subcommand(cmd_download_pack_def())
@@ -243,6 +245,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             m.get_flag("dry-run"),
             m.get_flag("verify"),
         ),
+        Some(("estimate-cost", m)) => cmd_cost::run_estimate_cost(&req_path(m, "dist")?, m),
         Some(("serve", m)) => cmd_serve::run_serve(&req_path(m, "dist")?, parse_u16(m, "port")?),
         Some(("export-catalog", m)) => cmd_catalog::run_export_catalog(
             &req_path(m, "dist")?,

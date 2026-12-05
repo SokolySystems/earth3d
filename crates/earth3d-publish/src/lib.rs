@@ -1,6 +1,7 @@
 //! Manifest verification, deterministic Kubo IPFS pinning, and Cloudflare R2 SigV4 publishing.
 
 pub mod catalog;
+pub mod cost;
 pub mod download;
 pub mod error;
 pub mod ipfs;
@@ -8,6 +9,10 @@ pub mod manifest;
 pub mod r2;
 
 pub use catalog::{build_global_catalog, write_catalog_bundle};
+pub use cost::{
+    CostEstimate, StoragePricing, UsageAssumptions, bounds_area_km2, estimate_monthly_cost,
+    monthly_usd,
+};
 pub use download::download_and_verify_pack;
 pub use error::PublishError;
 pub use ipfs::{compute_or_pin_cid, verify_gateway_range};

@@ -61,6 +61,9 @@ cargo run --release -p earth3d-cli -- inspect \
   --manifest dist/nyc-midtown/manifest.json \
   --ml dist/nyc-midtown/ml_ground_truth.jsonl
 
+# Estimate monthly object-storage cost (Cloudflare R2 list prices) for this region and larger areas
+cargo run --release -p earth3d-cli -- estimate-cost --dist dist/nyc-midtown
+
 # Preview locally in browser (http://127.0.0.1:8765/viewer.html)
 cargo run --release -p earth3d-cli -- serve --dist dist/nyc-midtown --port 8765
 ```
