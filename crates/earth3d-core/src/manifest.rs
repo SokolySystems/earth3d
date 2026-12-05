@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::building::GeoBbox;
+use crate::viewer::ViewerHints;
 
 /// Preset geographic test region definition.
 #[derive(Clone, Copy, Debug)]
@@ -206,4 +207,7 @@ pub struct RegionManifest {
     pub artifacts: Vec<ArtifactRecord>,
     /// Build statistics.
     pub stats: RegionStats,
+    /// Viewer framing hints; optional so manifests without them still parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<ViewerHints>,
 }

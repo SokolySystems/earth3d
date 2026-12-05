@@ -1,8 +1,15 @@
-//! Multi-typology 3D bridge mesh generator (`GothicSuspension`, `BeauxArtsSuspension`, `LatticeSuspension`, `CantileverTruss`, `SteelArch`, `Viaduct`).
+//! Multi-typology 3D bridge mesh generator (`MasonrySuspension`, `SteelSuspension`, `CableStayed`, `Truss`, `Arch`, `Beam`).
 
 mod cables;
+mod generic;
+pub(crate) mod shape;
 pub(crate) mod towers;
 mod truss;
+
+#[cfg(test)]
+pub(crate) mod raycast;
+#[cfg(test)]
+mod tests;
 
 use earth3d_core::{
     BridgeSpec, BridgeStyle, BuildingRecord, LonLat, MeshSurfaceKind, geodetic_to_enu,
@@ -11,7 +18,8 @@ use glam::Vec3;
 
 use crate::mesh::BuildingMesh;
 use cables::append_suspension_cables;
-use towers::{append_anchorages, append_bridge_towers, push_oriented_box, push_prism, push_quad};
+use shape::{push_oriented_box, push_prism, push_quad};
+use towers::{append_anchorages, append_bridge_towers};
 use truss::{append_arch_ribs, append_cantilever_truss, append_open_deck_truss};
 
 /// Vertex alpha marker for paved bridge roadway asphalt surfaces (`COLOR_0.a == 8`).
@@ -59,6 +67,7 @@ pub fn suppress_buildings_overlapping_bridges(
         for &ac in &br.anchorage_coords {
             clear_sites.push((ac, f64::from(br.deck_width_m.max(24.0)) * 0.95));
         }
+        push_water_corridor_sites(br, &mut clear_sites);
     }
     if clear_sites.is_empty() {
         return 0;
@@ -75,6 +84,26 @@ pub fn suppress_buildings_overlapping_bridges(
     before.saturating_sub(buildings.len())
 }
 
+/// Footprints standing in the water under a span are pier or pontoon stand-ins from building data;
+/// the sculpted bridge draws its own supports, so the corridor over open water is cleared.
+pub(crate) fn push_water_corridor_sites(br: &BridgeSpec, sites: &mut Vec<(LonLat, f64)>) {
+    const STEP_M: f64 = 10.0;
+    const WATER_LEVEL_M: f32 = 1.5;
+    let (Some(&a), Some(&b)) = (br.centerline.first(), br.centerline.last()) else {
+        return;
+    };
+    let len_m = approx_dist_m(a, b);
+    let radius = f64::from(br.deck_width_m) * 0.5 + 6.0;
+    let steps = (len_m / STEP_M).ceil().max(1.0) as usize;
+    for i in 0..=steps {
+        let t = (i as f64) / (steps as f64);
+        let over_water = br.ground_at(t as f32).is_some_and(|g| g <= WATER_LEVEL_M);
+        if over_water {
+            sites.push((interpolate_lonlat(&br.centerline, t as f32), radius));
+        }
+    }
+}
+
 fn append_single_bridge(
     br: &BridgeSpec,
     origin: (f64, f64, f64),
@@ -87,6 +116,10 @@ fn append_single_bridge(
         .map(|p| to_yup(geodetic_to_enu(p.lon, p.lat, origin.2, origin)))
         .collect();
     if pts.len() < 2 {
+        return;
+    }
+    if !br.ground_profile_m.is_empty() {
+        generic::append_generic_bridge(br, &pts, origin.2 as f32, fid, mesh);
         return;
     }
     let samples = sample_centerline(&pts, br, origin.2 as f32);
@@ -119,21 +152,20 @@ fn append_single_bridge(
     );
 
     match br.style {
-        BridgeStyle::GothicSuspension
-        | BridgeStyle::BeauxArtsSuspension
-        | BridgeStyle::LatticeSuspension
+        BridgeStyle::MasonrySuspension
+        | BridgeStyle::SteelSuspension
         | BridgeStyle::CableStayed => {
             append_open_deck_truss(br, &samples, trim_rgba, fid, mesh);
             append_suspension_cables(br, &samples, &tower_locs, struct_rgb, origin, fid, mesh);
         }
-        BridgeStyle::CantileverTruss => {
+        BridgeStyle::Truss => {
             append_open_deck_truss(br, &samples, trim_rgba, fid, mesh);
             append_cantilever_truss(br, &samples, &tower_locs, trim_rgba, fid, mesh);
         }
-        BridgeStyle::SteelArch => {
+        BridgeStyle::Arch => {
             append_arch_ribs(br, &samples, trim_rgba, origin.2 as f32, fid, mesh);
         }
-        BridgeStyle::Viaduct => {
+        BridgeStyle::Beam => {
             append_viaduct_fascia(br, &samples, trim_rgba, fid, mesh);
         }
     }
@@ -187,6 +219,16 @@ fn append_roadway_decks(
                 MeshSurfaceKind::Wall,
                 fid,
             );
+            for (pa, pb) in [(a_l, b_l), (a_r, b_r)] {
+                push_quad(
+                    mesh,
+                    [pa, pb, pb + down, pa + down],
+                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    trim_rgba,
+                    MeshSurfaceKind::Wall,
+                    fid,
+                );
+            }
         }
     }
 }
@@ -279,7 +321,8 @@ fn append_approach_piers(
     }
 }
 
-fn sample_centerline(pts: &[Vec3], br: &BridgeSpec, origin_alt: f32) -> Vec<DeckSample> {
+/// Cumulative horizontal distance at each polyline vertex, and the total length.
+fn polyline_lengths(pts: &[Vec3]) -> (Vec<f32>, f32) {
     let mut total = 0.0_f32;
     let mut cum = vec![0.0_f32];
     for win in pts.windows(2) {
@@ -288,10 +331,15 @@ fn sample_centerline(pts: &[Vec3], br: &BridgeSpec, origin_alt: f32) -> Vec<Deck
             cum.push(total);
         }
     }
+    (cum, total)
+}
+
+fn sample_centerline(pts: &[Vec3], br: &BridgeSpec, origin_alt: f32) -> Vec<DeckSample> {
+    let (cum, total) = polyline_lengths(pts);
     if total < 10.0 {
         return Vec::new();
     }
-    let steps = if br.style == BridgeStyle::Viaduct {
+    let steps = if br.style == BridgeStyle::Beam {
         (total / 36.0).ceil().clamp(6.0, 28.0) as usize
     } else {
         (total / 24.0).ceil().clamp(24.0, 110.0) as usize
@@ -366,64 +414,4 @@ fn approx_dist_m(a: LonLat, b: LonLat) -> f64 {
 
 pub(super) fn to_yup(enu: [f64; 3]) -> Vec3 {
     Vec3::new(enu[0] as f32, enu[2] as f32, -(enu[1] as f32))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use earth3d_core::BridgeMaterial;
-
-    #[test]
-    fn generates_valid_brooklyn_and_queensboro_bridges() {
-        let bk = BridgeSpec {
-            id: "test-bk".to_string(),
-            name: "Brooklyn Bridge".to_string(),
-            style: BridgeStyle::GothicSuspension,
-            material: BridgeMaterial::GothicStone,
-            centerline: vec![
-                LonLat {
-                    lon: -74.0038,
-                    lat: 40.7113,
-                },
-                LonLat {
-                    lon: -73.9969,
-                    lat: 40.7061,
-                },
-                LonLat {
-                    lon: -73.9898,
-                    lat: 40.7006,
-                },
-            ],
-            tower_coords: vec![
-                LonLat {
-                    lon: -73.9988,
-                    lat: 40.7075,
-                },
-                LonLat {
-                    lon: -73.9945,
-                    lat: 40.7042,
-                },
-            ],
-            anchorage_coords: vec![],
-            deck_width_m: 26.0,
-            deck_thickness_m: 5.2,
-            deck_clearance_m: 41.0,
-            approach_elev_m: 14.0,
-            deck_levels: 1,
-            has_central_promenade: true,
-            cable_count: 4,
-            tower_fractions: vec![0.34, 0.66],
-            tower_height_m: 84.3,
-            tower_width_m: 42.5,
-            cable_sag_m: 45.0,
-            structure_rgb_override: None,
-        };
-        let mesh = generate_bridges_mesh(&[bk], (-74.005, 40.714, 0.0));
-        assert!(!mesh.positions.is_empty());
-        assert!(!mesh.indices.is_empty());
-        let max_y = mesh.positions.iter().map(|p| p[1]).fold(0.0_f32, f32::max);
-        assert!(max_y >= 80.0, "expected tower >= 80m, got {max_y}");
-        assert!(mesh.colors.iter().any(|c| c[3] == BRIDGE_DECK_ALPHA));
-        assert!(mesh.colors.iter().any(|c| c[3] == BRIDGE_STRUCT_ALPHA));
-    }
 }

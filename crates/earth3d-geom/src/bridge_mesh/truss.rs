@@ -4,7 +4,8 @@ use earth3d_core::BridgeSpec;
 use glam::Vec3;
 
 use super::DeckSample;
-use super::towers::{TowerLoc, push_prism};
+use super::shape::push_prism;
+use super::towers::TowerLoc;
 use crate::mesh::BuildingMesh;
 
 pub(super) fn append_open_deck_truss(

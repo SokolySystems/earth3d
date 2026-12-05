@@ -1,0 +1,205 @@
+use std::collections::BTreeMap;
+
+use earth3d_core::{BridgeStyle, GeoBbox, LonLat};
+
+use super::*;
+
+const LAT0: f64 = 10.0;
+const LON0: f64 = 5.0;
+
+fn bbox() -> GeoBbox {
+    GeoBbox {
+        min_lon: LON0 - 0.05,
+        min_lat: LAT0 - 0.05,
+        max_lon: LON0 + 0.05,
+        max_lat: LAT0 + 0.05,
+    }
+}
+
+/// East/north metres from the fixture origin to a coordinate.
+fn at(east_m: f64, north_m: f64) -> LonLat {
+    LonLat {
+        lon: LON0 + east_m / (111_320.0 * LAT0.to_radians().cos()),
+        lat: LAT0 + north_m / 110_574.0,
+    }
+}
+
+fn way(id: i64, tags: &[(&str, &str)], pts: &[(f64, f64)]) -> OsmWay {
+    OsmWay {
+        id,
+        tags: tags
+            .iter()
+            .map(|&(k, v)| (k.to_string(), v.to_string()))
+            .collect::<BTreeMap<_, _>>(),
+        nodes: (0..pts.len() as i64).map(|i| id * 1000 + i).collect(),
+        geom: pts.iter().map(|&(e, n)| at(e, n)).collect(),
+    }
+}
+
+fn deck(id: i64, north_m: f64, len_m: f64, extra: &[(&str, &str)]) -> OsmWay {
+    let mut tags = vec![("highway", "primary"), ("bridge", "yes"), ("name", "Span")];
+    tags.extend_from_slice(extra);
+    way(
+        id,
+        &tags,
+        &[(0.0, north_m), (len_m * 0.5, north_m), (len_m, north_m)],
+    )
+}
+
+fn pylon(id: i64, east_m: f64, extra: &[(&str, &str)]) -> OsmWay {
+    let mut tags = vec![("bridge:support", "pylon"), ("height", "90")];
+    tags.extend_from_slice(extra);
+    let c = (east_m, 0.0);
+    way(
+        id,
+        &tags,
+        &[
+            (c.0 - 8.0, c.1 - 8.0),
+            (c.0 + 8.0, c.1 - 8.0),
+            (c.0 + 8.0, c.1 + 8.0),
+            (c.0 - 8.0, c.1 + 8.0),
+            (c.0 - 8.0, c.1 - 8.0),
+        ],
+    )
+}
+
+fn outline(id: i64, structure: &str, len_m: f64) -> OsmWay {
+    way(
+        id,
+        &[("man_made", "bridge"), ("bridge:structure", structure)],
+        &[
+            (-5.0, -14.0),
+            (len_m + 5.0, -14.0),
+            (len_m + 5.0, 14.0),
+            (-5.0, 14.0),
+            (-5.0, -14.0),
+        ],
+    )
+}
+
+fn one(ways: &[OsmWay]) -> BridgeSpec {
+    let bridges = bridges_from_osm(ways, bbox(), None);
+    assert_eq!(bridges.len(), 1, "{bridges:?}");
+    bridges.into_iter().next().expect("one bridge")
+}
+
+#[test]
+fn parallel_carriageways_and_outline_merge_into_one_suspension_bridge() {
+    let ways = [
+        deck(1, -6.0, 1000.0, &[]),
+        deck(2, 6.0, 1000.0, &[]),
+        outline(3, "suspension", 1000.0),
+        pylon(4, 250.0, &[("material", "steel")]),
+        pylon(5, 750.0, &[("material", "steel")]),
+    ];
+    let b = one(&ways);
+    assert_eq!(b.style, BridgeStyle::SteelSuspension);
+    assert_eq!(b.tower_coords.len(), 2);
+    assert!((b.tower_height_m - 90.0).abs() < 1e-3);
+    assert!(
+        b.deck_width_m > 18.0,
+        "two carriageways span {}",
+        b.deck_width_m
+    );
+    let frac = &b.tower_fractions;
+    assert!(
+        (frac[0] - 0.25).abs() < 0.03 && (frac[1] - 0.75).abs() < 0.03,
+        "{frac:?}"
+    );
+}
+
+#[test]
+fn stone_pylons_select_masonry_towers() {
+    let ways = [
+        deck(1, 0.0, 800.0, &[]),
+        pylon(4, 200.0, &[("material", "stone")]),
+        pylon(5, 600.0, &[("material", "stone")]),
+    ];
+    assert_eq!(one(&ways).style, BridgeStyle::MasonrySuspension);
+}
+
+#[test]
+fn suspension_tag_with_a_single_pylon_is_cable_stayed() {
+    let ways = [
+        deck(1, 0.0, 400.0, &[("bridge:structure", "suspension")]),
+        pylon(4, 150.0, &[]),
+    ];
+    let b = one(&ways);
+    assert_eq!(b.style, BridgeStyle::CableStayed);
+    assert_eq!(b.tower_coords.len(), 1);
+}
+
+#[test]
+fn untagged_beam_bridge_has_no_towers_and_a_concrete_default() {
+    let b = one(&[deck(1, 0.0, 120.0, &[("bridge", "viaduct")])]);
+    assert_eq!(b.style, BridgeStyle::Beam);
+    assert!(b.tower_coords.is_empty());
+}
+
+#[test]
+fn boardwalks_floating_and_short_crossings_are_dropped() {
+    let ways = [
+        deck(1, 0.0, 300.0, &[("bridge", "boardwalk")]),
+        deck(2, 100.0, 30.0, &[]),
+        outline(3, "floating", 200.0),
+    ];
+    assert!(bridges_from_osm(&ways, bbox(), None).is_empty());
+}
+
+#[test]
+fn separate_unnamed_bridges_are_not_merged() {
+    let mut a = deck(1, 0.0, 200.0, &[]);
+    let mut b = deck(2, 300.0, 200.0, &[]);
+    a.tags.remove("name");
+    b.tags.remove("name");
+    assert_eq!(bridges_from_osm(&[a, b], bbox(), None).len(), 2);
+}
+
+#[test]
+fn no_input_features_means_no_bridges() {
+    assert!(bridges_from_osm(&[], bbox(), None).is_empty());
+}
+
+#[test]
+fn every_spec_traces_to_an_input_way() {
+    let ways = [
+        deck(11, 0.0, 500.0, &[]),
+        deck(12, 600.0, 300.0, &[("name", "Other")]),
+    ];
+    let ids: Vec<String> = ways
+        .iter()
+        .map(|w| format!("osm-bridge-{}", w.id))
+        .collect();
+    for spec in bridges_from_osm(&ways, bbox(), None) {
+        assert!(ids.contains(&spec.id), "{}", spec.id);
+    }
+}
+
+/// Coordinates typed into the ingest sources would be a landmark table; lat/lon-magnitude decimals
+/// must not appear in non-test code of the bridge and tunnel builders.
+#[test]
+fn builders_contain_no_coordinate_literals() {
+    let sources = [
+        include_str!("../bridges.rs"),
+        include_str!("axis.rs"),
+        include_str!("cluster.rs"),
+        include_str!("generic.rs"),
+        include_str!("osm.rs"),
+        include_str!("osm/assemble.rs"),
+        include_str!("typology.rs"),
+        include_str!("../tunnels.rs"),
+        include_str!("../tunnels/chains.rs"),
+        include_str!("../tunnels/sources.rs"),
+    ];
+    for src in sources {
+        for tok in src.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+            let decimals = tok.split_once('.').map_or(0, |(_, d)| d.len());
+            if let Ok(v) = tok.parse::<f64>()
+                && decimals >= 3
+                && (10.0..=180.0).contains(&v.abs())
+            {
+                panic!("coordinate-like literal {tok} in a bridge/tunnel builder");
+            }
+        }
+    }
+}

@@ -3,13 +3,14 @@
 use std::path::Path;
 
 use earth3d_core::{
-    BridgeSpec, BuildingRecord, GeoBbox, SourceProvenance, TunnelPortalSpec, WaterPolygon,
-    find_clip_corridor,
+    BridgeSpec, BuildingRecord, GeoBbox, ImageryLayer, SourceProvenance, TunnelPortalSpec,
+    WaterPolygon, find_clip_corridor, imagery_layers_for_bbox,
 };
 use earth3d_geom::{EnrichOptions, enrich_buildings, suppress_buildings_overlapping_bridges};
 use earth3d_ingest::{
-    AerialRoofSampler, DEFAULT_OVERTURE_STAC_URL, HttpCache, TerrariumDemSampler, TreeTuple,
-    fetch_bridges_in_bbox, fetch_overture_trees, fetch_overture_water, fetch_tunnels_in_bbox,
+    AerialRoofSampler, DEFAULT_OVERTURE_STAC_URL, HttpCache, RoofImageryLayer, TerrariumDemSampler,
+    TreeTuple, fetch_bridges_in_bbox, fetch_overture_trees, fetch_overture_water,
+    fetch_tunnels_in_bbox, xyz_tile_available,
 };
 
 use crate::error::CliError;
@@ -140,8 +141,8 @@ pub(super) fn maybe_fetch_tunnels(
     let cache = HttpCache::new(cache_dir)?;
     let dem = requested
         .contains(&"dem")
-        .then(|| TerrariumDemSampler::new(cache, 12));
-    let (tunnels, prov) = fetch_tunnels_in_bbox(bbox, dem.as_ref());
+        .then(|| TerrariumDemSampler::new(cache.clone(), 12));
+    let (tunnels, prov) = fetch_tunnels_in_bbox(&cache, bbox, dem.as_ref());
     println!(
         "ingested {} 3D tunnel portals from {}",
         tunnels.len(),
@@ -209,21 +210,86 @@ pub(super) fn maybe_fetch_trees(
     Ok(trees)
 }
 
+/// Zoom at which registry imagery is confirmed; USGS serves low-zoom tiles worldwide.
+const IMAGERY_PROBE_ZOOM: u8 = 16;
+
+/// Registry imagery layers for `bbox` that answer with a real tile at full resolution
+/// (probed at the centre and the four quadrant centres).
+pub(super) fn verified_imagery_layers(
+    cache_dir: &Path,
+    bbox: GeoBbox,
+) -> Result<Vec<ImageryLayer>, CliError> {
+    let cache = HttpCache::new(cache_dir)?;
+    let c = bbox.center();
+    let (qx, qy) = (
+        (bbox.max_lon - bbox.min_lon) * 0.25,
+        (bbox.max_lat - bbox.min_lat) * 0.25,
+    );
+    let probes = [
+        (c.lon, c.lat),
+        (c.lon - qx, c.lat - qy),
+        (c.lon + qx, c.lat - qy),
+        (c.lon - qx, c.lat + qy),
+        (c.lon + qx, c.lat + qy),
+    ];
+    let mut layers = imagery_layers_for_bbox(bbox);
+    layers.retain(|l| {
+        let zoom = l.max_zoom.min(IMAGERY_PROBE_ZOOM);
+        xyz_tile_available(&cache, &l.url_template, &probes, zoom)
+    });
+    Ok(layers)
+}
+
+/// DEM zoom used to seat buildings on the ground.
+const ENRICH_DEM_ZOOM: u8 = 12;
+
+/// Provenance id naming the Terrarium zoom actually sampled.
+pub(super) fn terrarium_source_label(zoom: u8) -> String {
+    format!("aws-terrarium-dem-z{zoom}")
+}
+
+/// Roof-colour sampling zoom cap: ~1 m pixels resolve individual roofs; finer tiles only add
+/// download volume.
+const ROOF_SAMPLE_MAX_ZOOM: u8 = 17;
+
+/// Verified imagery as roof-sampler layers, most detailed (last registered) first.
+fn roof_imagery_layers(imagery: &[ImageryLayer]) -> Vec<RoofImageryLayer> {
+    imagery
+        .iter()
+        .rev()
+        .map(|l| RoofImageryLayer {
+            url_template: l.url_template.clone(),
+            zoom: l.max_zoom.saturating_sub(1).min(ROOF_SAMPLE_MAX_ZOOM),
+            bounds: l.bounds.map(|[w, s, e, n]| GeoBbox {
+                min_lon: w,
+                min_lat: s,
+                max_lon: e,
+                max_lat: n,
+            }),
+        })
+        .collect()
+}
+
 pub(super) fn enrich_region_rasters(
     sources_csv: &str,
     cache_dir: &Path,
+    imagery: &[ImageryLayer],
     fused: &mut [BuildingRecord],
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<(), CliError> {
     let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
     let enable_dem = requested.contains(&"dem");
-    let enable_imagery = requested.contains(&"imagery");
+    let enable_imagery = requested.contains(&"imagery") && !imagery.is_empty();
+    if requested.contains(&"imagery") && !enable_imagery {
+        println!("imagery: no registered orthophoto service covers this bbox; skipping");
+    }
     if !enable_dem && !enable_imagery {
         return Ok(());
     }
     let cache = HttpCache::new(cache_dir)?;
-    let dem = enable_dem.then(|| TerrariumDemSampler::new(cache.clone(), 12));
-    let aerial = enable_imagery.then(|| AerialRoofSampler::new(cache, 15));
+    let dem = enable_dem.then(|| TerrariumDemSampler::new(cache.clone(), ENRICH_DEM_ZOOM));
+    let aerial =
+        enable_imagery.then(|| AerialRoofSampler::new(cache, roof_imagery_layers(imagery)));
     enrich_buildings(
         fused,
         dem.as_ref(),
@@ -235,7 +301,7 @@ pub(super) fn enrich_region_rasters(
     );
     if enable_dem {
         sources.push(SourceProvenance {
-            source: "aws-terrarium-dem-z12".to_string(),
+            source: terrarium_source_label(ENRICH_DEM_ZOOM),
             license: "Open Terrain / Public".to_string(),
             reference: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
                 .to_string(),
@@ -243,14 +309,12 @@ pub(super) fn enrich_region_rasters(
         });
     }
     if enable_imagery {
-        sources.push(SourceProvenance {
-            source: "usgs-imagery-only-z15".to_string(),
-            license: "Public Domain / CC0".to_string(),
-            reference:
-                "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer"
-                    .to_string(),
+        sources.extend(imagery.iter().map(|l| SourceProvenance {
+            source: format!("{}-roof-colour", l.id),
+            license: l.attribution.clone(),
+            reference: l.url_template.clone(),
             feature_count: fused.len(),
-        });
+        }));
     }
     Ok(())
 }

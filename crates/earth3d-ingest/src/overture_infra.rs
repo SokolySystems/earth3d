@@ -129,7 +129,7 @@ fn bridge_from_polygon(
     Some(BridgeSpec {
         id: format!("ov-bridge-{id}"),
         name: "Viaduct Bridge".to_string(),
-        style: BridgeStyle::Viaduct,
+        style: BridgeStyle::Beam,
         material: BridgeMaterial::Concrete,
         centerline: vec![p0, p1],
         tower_coords: Vec::new(),
@@ -145,7 +145,7 @@ fn bridge_from_polygon(
         tower_height_m: 0.0,
         tower_width_m: 0.0,
         cable_sag_m: 0.0,
-        structure_rgb_override: None,
+        ground_profile_m: Vec::new(),
     })
 }
 

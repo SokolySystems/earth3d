@@ -238,6 +238,7 @@ mod tests {
                 pmtiles_tile_count: 1,
                 tiles3d_glb_count: 0,
             },
+            viewer: None,
         };
         if let Ok(bytes) = serde_json::to_vec_pretty(&manifest) {
             fs::write(region_src.join("manifest.json"), bytes).ok();

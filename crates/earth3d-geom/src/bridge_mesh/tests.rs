@@ -1,0 +1,150 @@
+use super::*;
+use earth3d_core::BridgeMaterial;
+
+fn stone_suspension() -> BridgeSpec {
+    BridgeSpec {
+        id: "test-bk".to_string(),
+        name: "Stone suspension fixture".to_string(),
+        style: BridgeStyle::MasonrySuspension,
+        material: BridgeMaterial::Stone,
+        centerline: vec![
+            LonLat {
+                lon: 10.00091,
+                lat: -0.0027,
+            },
+            LonLat {
+                lon: 10.00614,
+                lat: -0.0079,
+            },
+            LonLat {
+                lon: 10.011522,
+                lat: -0.0134,
+            },
+        ],
+        tower_coords: vec![
+            LonLat {
+                lon: 10.0047,
+                lat: -0.0065,
+            },
+            LonLat {
+                lon: 10.007959,
+                lat: -0.0098,
+            },
+        ],
+        anchorage_coords: vec![],
+        deck_width_m: 26.0,
+        deck_thickness_m: 5.2,
+        deck_clearance_m: 41.0,
+        approach_elev_m: 14.0,
+        deck_levels: 1,
+        has_central_promenade: true,
+        cable_count: 4,
+        tower_fractions: vec![0.34, 0.66],
+        tower_height_m: 84.3,
+        tower_width_m: 42.5,
+        cable_sag_m: 45.0,
+        ground_profile_m: Vec::new(),
+    }
+}
+
+#[test]
+fn generates_valid_masonry_suspension_bridge() {
+    let mesh = generate_bridges_mesh(&[stone_suspension()], (10.0, 0.0, 0.0));
+    assert!(!mesh.positions.is_empty());
+    assert!(!mesh.indices.is_empty());
+    let max_y = mesh.positions.iter().map(|p| p[1]).fold(0.0_f32, f32::max);
+    assert!(max_y >= 80.0, "expected tower >= 80m, got {max_y}");
+    assert!(mesh.colors.iter().any(|c| c[3] == BRIDGE_DECK_ALPHA));
+    assert!(mesh.colors.iter().any(|c| c[3] == BRIDGE_STRUCT_ALPHA));
+}
+
+const DECK_Y: f32 = 38.0;
+
+fn tower_mesh(style: BridgeStyle, deck_w: f32, tower_w: f32, top: f32) -> BuildingMesh {
+    let mut br = stone_suspension();
+    br.style = style;
+    br.deck_width_m = deck_w;
+    br.tower_width_m = tower_w;
+    br.tower_height_m = top;
+    br.tower_coords.clear();
+    br.tower_fractions = vec![0.5];
+    br.approach_elev_m = 14.0;
+    let samples: Vec<DeckSample> = (0..=10)
+        .map(|i| DeckSample {
+            pos: Vec3::new(-100.0 + 20.0 * (i as f32), DECK_Y, 0.0),
+            right: Vec3::Z,
+            s_m: 20.0 * (i as f32),
+        })
+        .collect();
+    let mut mesh = BuildingMesh::default();
+    let rgba = [150, 140, 120, BRIDGE_STRUCT_ALPHA];
+    towers::append_bridge_towers(&br, &samples, (0.0, 0.0, 0.0), rgba, 0, &mut mesh);
+    mesh
+}
+
+/// Hit test for a ray running along the bridge axis at lateral offset `r` and height `y`.
+fn axis_hit(mesh: &BuildingMesh, r: f32, y: f32) -> bool {
+    raycast::first_hit(mesh, Vec3::new(-100.0, y, r), Vec3::X).is_some()
+}
+
+fn assert_deck_corridor_open(mesh: &BuildingMesh, offsets: &[f32]) {
+    for &r in offsets {
+        for dy in [1.0, 3.0, 5.0] {
+            assert!(
+                !axis_hit(mesh, r, DECK_Y + dy),
+                "tower blocks r={r} dy={dy}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gothic_tower_has_open_portals_and_pointed_crowns() {
+    let mesh = tower_mesh(BridgeStyle::MasonrySuspension, 26.0, 42.5, 84.3);
+    assert_deck_corridor_open(&mesh, &[0.0, -8.5, 8.5, -12.0, 12.0, 3.5, -3.5]);
+    assert!(
+        axis_hit(&mesh, 0.0, DECK_Y + 30.0),
+        "central pier mass above the notch"
+    );
+    assert!(axis_hit(&mesh, 19.0, DECK_Y + 5.0), "outer piers are solid");
+    assert!(
+        axis_hit(&mesh, 0.0, DECK_Y - 8.0),
+        "base below the roadway is solid"
+    );
+    assert!(
+        !axis_hit(&mesh, 8.5, DECK_Y + 25.0),
+        "pointed arch is open on its axis well above the springing"
+    );
+    assert!(
+        axis_hit(&mesh, 8.5 + 4.0, 69.0),
+        "pointed crown narrows: off-axis point near the apex is masonry"
+    );
+    assert!(
+        !axis_hit(&mesh, 8.5 + 4.0, DECK_Y + 14.0),
+        "arch is full width just above the springing"
+    );
+}
+
+#[test]
+fn lattice_tower_leaves_the_roadway_clear_and_braces_above() {
+    let mesh = tower_mesh(BridgeStyle::SteelSuspension, 36.0, 42.0, 94.0);
+    assert_deck_corridor_open(&mesh, &[0.0, -10.0, 10.0, -17.0, 17.0]);
+    assert!(axis_hit(&mesh, 18.8, DECK_Y + 5.0), "legs flank the deck");
+    assert!(axis_hit(&mesh, 0.0, 94.0), "top strut spans the legs");
+}
+
+#[test]
+fn anchorage_carries_pilasters_and_recessed_niches() {
+    let mut br = stone_suspension();
+    br.anchorage_coords = vec![LonLat {
+        lon: 10.00091,
+        lat: -0.0027,
+    }];
+    let mesh = generate_bridges_mesh(&[br], (10.0, 0.0, 0.0));
+    let dark = mesh
+        .colors
+        .iter()
+        .filter(|c| c[3] == BRIDGE_STRUCT_ALPHA && c[0] < 110)
+        .count();
+    assert!(dark > 0, "niche panels use a darker stone shade");
+}

@@ -6,6 +6,7 @@ mod hash;
 pub mod ml_export;
 pub mod mvt;
 pub mod pmtiles_out;
+pub mod road_glb;
 pub mod tiles3d;
 
 pub use error::PackError;
@@ -15,7 +16,9 @@ pub use mvt::{
     AttributeValue, EncodedFeature, FeatureGeometry, MvtLayerInput, TilePolygon, encode_tile,
 };
 pub use pmtiles_out::{PmtilesBuildConfig, PmtilesBuildStats, build_pmtiles_archive};
+pub use road_glb::encode_road_glb;
 pub use tiles3d::{
-    Tiles3dBuildConfig, Tiles3dBuildStats, build_3dtiles_bundle, build_3dtiles_bundle_full,
-    build_3dtiles_bundle_with_bridges, build_3dtiles_bundle_with_tunnels,
+    OverlayLayers, Tiles3dBuildConfig, Tiles3dBuildStats, build_3dtiles_bundle,
+    build_3dtiles_bundle_full, build_3dtiles_bundle_layers, build_3dtiles_bundle_with_bridges,
+    build_3dtiles_bundle_with_tunnels,
 };

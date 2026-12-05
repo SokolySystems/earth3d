@@ -22,6 +22,9 @@ pub enum CliError {
     /// Ingestion error.
     #[error(transparent)]
     Ingest(#[from] earth3d_ingest::IngestError),
+    /// 3DBAG source error.
+    #[error(transparent)]
+    Bag3d(#[from] earth3d_ingest::Bag3dError),
     /// Geometry error.
     #[error(transparent)]
     Geom(#[from] earth3d_geom::GeomError),

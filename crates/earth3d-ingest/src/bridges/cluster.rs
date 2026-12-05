@@ -1,0 +1,251 @@
+//! Groups OSM deck ways and `man_made=bridge` outlines that belong to one physical bridge.
+
+use std::collections::HashMap;
+
+use super::axis::Axis;
+use crate::local_frame::LocalFrame;
+use crate::osm_infra::OsmWay;
+
+/// Parallel carriageways of one bridge sit closer than this.
+const SAME_NAME_GAP_M: f64 = 40.0;
+/// A deck vertex this close to an outline ring still counts as on the bridge.
+const OUTLINE_SNAP_M: f64 = 5.0;
+/// Differently named decks this close and parallel are carriageway and rail of one structure.
+const REFINE_MAX_DEG: f64 = 30.0;
+const REFINE_LATERAL_M: f64 = 60.0;
+const CONTINUE_MAX_DEG: f64 = 25.0;
+const PARALLEL_GAP_M: f64 = 25.0;
+const PARALLEL_MAX_DEG: f64 = 15.0;
+const PARALLEL_MIN_LEN_M: f64 = 100.0;
+const UNNAMED_GAP_M: f64 = 15.0;
+const UNNAMED_MIN_LEN_M: f64 = 60.0;
+
+/// A way prepared for clustering.
+pub(super) struct Item<'a> {
+    pub way: &'a OsmWay,
+    pub is_outline: bool,
+    pub xy: Vec<(f64, f64)>,
+    /// Fitted direction and length; `None` for degenerate ways.
+    pub dir_len: Option<(f64, f64)>,
+    /// Fitted axis of this way alone.
+    pub axis: Option<Axis>,
+}
+
+impl<'a> Item<'a> {
+    pub(super) fn new(way: &'a OsmWay, is_outline: bool, frame: &LocalFrame) -> Self {
+        let xy: Vec<(f64, f64)> = way.geom.iter().map(|&p| frame.to_xy(p)).collect();
+        let axis = Axis::fit(&xy);
+        let dir_len = axis.map(|a| (a.angle_deg(), a.length()));
+        Self {
+            way,
+            is_outline,
+            xy,
+            dir_len,
+            axis,
+        }
+    }
+}
+
+struct Dsu(Vec<usize>);
+
+impl Dsu {
+    fn find(&mut self, i: usize) -> usize {
+        let mut root = i;
+        while let Some(&p) = self.0.get(root) {
+            if p == root {
+                break;
+            }
+            root = p;
+        }
+        let mut cur = i;
+        while let Some(&p) = self.0.get(cur) {
+            if p == root {
+                break;
+            }
+            if let Some(slot) = self.0.get_mut(cur) {
+                *slot = root;
+            }
+            cur = p;
+        }
+        root
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if let Some(slot) = self.0.get_mut(ra) {
+            *slot = rb;
+        }
+    }
+}
+
+/// Partitions `items` into bridges; each returned group lists item indices.
+pub(super) fn cluster(items: &[Item<'_>]) -> Vec<Vec<usize>> {
+    let mut dsu = Dsu((0..items.len()).collect());
+    union_shared_nodes(items, &mut dsu);
+    for (i, a) in items.iter().enumerate() {
+        for (j, b) in items.iter().enumerate().skip(i + 1) {
+            if related(a, b) {
+                dsu.union(i, j);
+            }
+        }
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..items.len() {
+        let root = dsu.find(i);
+        groups.entry(root).or_default().push(i);
+    }
+    let mut out: Vec<Vec<usize>> = groups
+        .into_values()
+        .flat_map(|g| refine(items, g))
+        .collect();
+    out.sort_by_key(|g| g.first().copied());
+    out
+}
+
+/// Ways meeting at a node are one structure only when they continue each other: compatible names
+/// and nearly the same heading. Ramps and cross streets that merely touch stay separate.
+/// Splits a chain-merged group into straight structures: members must run within
+/// `REFINE_MAX_DEG` of the longest way and within `REFINE_LATERAL_M` of its line; the rest are
+/// refined again on their own.
+fn refine(items: &[Item<'_>], group: Vec<usize>) -> Vec<Vec<usize>> {
+    let seed = group
+        .iter()
+        .filter_map(|&i| items.get(i).and_then(|it| Some((i, it.dir_len?))))
+        .max_by(|a, b| a.1.1.total_cmp(&b.1.1))
+        .and_then(|(i, _)| items.get(i));
+    let Some(seed) = seed.and_then(|s| Some((s.axis?, s.dir_len?.0))) else {
+        return vec![group];
+    };
+    let (seed_axis, seed_angle) = seed;
+    let (keep, rest): (Vec<usize>, Vec<usize>) = group.into_iter().partition(|&i| {
+        items.get(i).is_some_and(|it| match (it.axis, it.dir_len) {
+            (Some(a), Some((ang, _))) => {
+                let turn = (ang - seed_angle).abs();
+                let mid = a.to_xy(0.5 * (a.u0 + a.u1), a.v_mid);
+                turn.min(180.0 - turn) <= REFINE_MAX_DEG
+                    && seed_axis.lateral_m(mid) <= REFINE_LATERAL_M
+            }
+            _ => it.is_outline,
+        })
+    });
+    let mut out = vec![keep];
+    if !rest.is_empty() {
+        out.extend(refine(items, rest));
+    }
+    out
+}
+
+fn union_shared_nodes(items: &[Item<'_>], dsu: &mut Dsu) {
+    let mut at_node: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (i, item) in items.iter().enumerate().filter(|(_, it)| !it.is_outline) {
+        for &n in &item.way.nodes {
+            at_node.entry(n).or_default().push(i);
+        }
+    }
+    for group in at_node.values() {
+        for (k, &i) in group.iter().enumerate() {
+            for &j in group.iter().skip(k + 1) {
+                if let (Some(a), Some(b)) = (items.get(i), items.get(j))
+                    && continues(a, b)
+                {
+                    dsu.union(i, j);
+                }
+            }
+        }
+    }
+}
+
+fn continues(a: &Item<'_>, b: &Item<'_>) -> bool {
+    let names_ok = match (name_of(a), name_of(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => true,
+        _ => false,
+    };
+    let (Some((da, _)), Some((db, _))) = (a.dir_len, b.dir_len) else {
+        return false;
+    };
+    let turn = (da - db).abs();
+    names_ok && turn.min(180.0 - turn) <= CONTINUE_MAX_DEG
+}
+
+fn related(a: &Item<'_>, b: &Item<'_>) -> bool {
+    match (a.is_outline, b.is_outline) {
+        (false, false) => decks_related(a, b),
+        (true, false) => deck_on_outline(&b.xy, &a.xy),
+        (false, true) => deck_on_outline(&a.xy, &b.xy),
+        (true, true) => false,
+    }
+}
+
+fn name_of<'a>(item: &'a Item<'_>) -> Option<&'a str> {
+    item.way.tag("name").filter(|n| !n.is_empty())
+}
+
+/// Same-named decks join across carriageway gaps; differently named or unnamed decks join only when
+/// they run parallel and close together (rail beside a roadway, unlabelled carriageways).
+fn decks_related(a: &Item<'_>, b: &Item<'_>) -> bool {
+    let gap = min_gap_m(&a.xy, &b.xy);
+    if same_name(a, b) {
+        return gap <= SAME_NAME_GAP_M;
+    }
+    let (max_gap, min_len) = if name_of(a).is_some() && name_of(b).is_some() {
+        (PARALLEL_GAP_M, PARALLEL_MIN_LEN_M)
+    } else {
+        (UNNAMED_GAP_M, UNNAMED_MIN_LEN_M)
+    };
+    let (Some((da, la)), Some((db, lb))) = (a.dir_len, b.dir_len) else {
+        return false;
+    };
+    let turn = (da - db).abs();
+    let turn = turn.min(180.0 - turn);
+    gap <= max_gap && turn <= PARALLEL_MAX_DEG && la >= min_len && lb >= min_len
+}
+
+fn same_name(a: &Item<'_>, b: &Item<'_>) -> bool {
+    matches!((a.way.tag("name"), b.way.tag("name")), (Some(x), Some(y)) if !x.is_empty() && x == y)
+}
+
+fn deck_on_outline(deck: &[(f64, f64)], ring: &[(f64, f64)]) -> bool {
+    deck.iter()
+        .any(|&p| point_in_ring(p, ring) || dist_to_polyline(p, ring) <= OUTLINE_SNAP_M)
+}
+
+/// Smallest vertex-to-polyline distance between two polylines, in both directions.
+pub(super) fn min_gap_m(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+    let ab = a.iter().map(|&p| dist_to_polyline(p, b));
+    let ba = b.iter().map(|&p| dist_to_polyline(p, a));
+    ab.chain(ba).fold(f64::INFINITY, f64::min)
+}
+
+fn dist_to_polyline(p: (f64, f64), line: &[(f64, f64)]) -> f64 {
+    line.windows(2)
+        .filter_map(|w| Some(dist_to_segment(p, *w.first()?, *w.get(1)?)))
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn dist_to_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 < 1e-9 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+    };
+    (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
+}
+
+/// Even-odd point-in-polygon test; open rings are treated as closed.
+pub(super) fn point_in_ring(p: (f64, f64), ring: &[(f64, f64)]) -> bool {
+    let mut inside = false;
+    let n = ring.len();
+    for i in 0..n {
+        let (Some(&(xi, yi)), Some(&(xj, yj))) = (ring.get(i), ring.get((i + n - 1) % n.max(1)))
+        else {
+            continue;
+        };
+        if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+    }
+    inside
+}

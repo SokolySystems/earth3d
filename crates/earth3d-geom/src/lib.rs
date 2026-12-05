@@ -6,6 +6,7 @@ pub mod enrich;
 pub mod error;
 pub mod fuse;
 pub mod mesh;
+pub mod road_mesh;
 pub mod roof;
 pub mod roof_details;
 pub mod roofer;
@@ -16,11 +17,17 @@ pub use bridge_mesh::{
     BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, generate_bridges_mesh,
     suppress_buildings_overlapping_bridges,
 };
-pub use clearance::{ExclusionPolygon, apply_airport_clearance, nyc_metro_runway_exclusions};
+pub use clearance::{
+    ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, apply_airport_clearance, runway_exclusions,
+};
 pub use enrich::{EnrichOptions, enrich_buildings};
 pub use error::GeomError;
 pub use fuse::{FusionReport, fuse_buildings};
 pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
+pub use road_mesh::{
+    ONEWAY_CLASS_OFFSET, RoadMesh, RoadTile, clip_roads_to_ring, generate_road_tile_meshes,
+    resolve_road_overlaps,
+};
 pub use roofer::run_roofer_tile;
 pub use tunnel_mesh::{TUNNEL_BORE_ALPHA, generate_tunnels_mesh};
 pub use water_mesh::{WATER_SURFACE_ALPHA, generate_water_tile_meshes};

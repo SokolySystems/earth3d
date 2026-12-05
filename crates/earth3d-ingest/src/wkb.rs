@@ -73,6 +73,40 @@ pub fn parse_wkb_polygons(bytes: &[u8]) -> Result<Vec<FootprintPolygon>, IngestE
     parse_geom(&mut cursor)
 }
 
+/// Decodes a WKB or EWKB `LineString` or `MultiLineString` into `(lon, lat)` vertex runs.
+///
+/// # Errors
+///
+/// Returns [`IngestError::Wkb`] if the buffer is malformed or not a linear geometry.
+pub fn parse_wkb_linestrings(bytes: &[u8]) -> Result<Vec<Vec<LonLat>>, IngestError> {
+    let mut cursor = Cursor::new(bytes);
+    let le = read_endian(&mut cursor)?;
+    let raw_type = cursor.read_u32(le)?;
+    let (base_type, dims) = decode_type_and_dims(&mut cursor, le, raw_type)?;
+    match base_type {
+        2 => Ok(vec![parse_ring(&mut cursor, le, dims)?]),
+        5 => {
+            let count = cursor.read_u32(le)?;
+            let mut lines = Vec::with_capacity((count as usize).min(1024));
+            for _ in 0..count {
+                let sub_le = read_endian(&mut cursor)?;
+                let sub_raw = cursor.read_u32(sub_le)?;
+                let (sub_base, sub_dims) = decode_type_and_dims(&mut cursor, sub_le, sub_raw)?;
+                if sub_base != 2 {
+                    return Err(IngestError::Wkb(format!(
+                        "MultiLineString child is type {sub_base}, expected 2"
+                    )));
+                }
+                lines.push(parse_ring(&mut cursor, sub_le, sub_dims)?);
+            }
+            Ok(lines)
+        }
+        other => Err(IngestError::Wkb(format!(
+            "unsupported linear WKB geometry type {other}"
+        ))),
+    }
+}
+
 fn parse_geom(cursor: &mut Cursor<'_>) -> Result<Vec<FootprintPolygon>, IngestError> {
     let le = read_endian(cursor)?;
     let raw_type = cursor.read_u32(le)?;
@@ -195,5 +229,32 @@ mod tests {
         let polys = parse_wkb_polygons(&buf).expect("valid wkb");
         assert_eq!(polys.len(), 1);
         assert_eq!(polys[0].exterior.len(), 4);
+    }
+
+    #[test]
+    fn decodes_wkb_linestring_and_multilinestring() {
+        let line = |buf: &mut Vec<u8>, pts: &[(f64, f64)]| {
+            buf.push(1);
+            buf.extend_from_slice(&2_u32.to_le_bytes());
+            buf.extend_from_slice(&(pts.len() as u32).to_le_bytes());
+            for (lon, lat) in pts {
+                buf.extend_from_slice(&lon.to_le_bytes());
+                buf.extend_from_slice(&lat.to_le_bytes());
+            }
+        };
+        let mut single = Vec::new();
+        line(&mut single, &[(2.0, 48.0), (2.1, 48.1)]);
+        let lines = parse_wkb_linestrings(&single).expect("linestring");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].len(), 2);
+
+        let mut multi = vec![1];
+        multi.extend_from_slice(&5_u32.to_le_bytes());
+        multi.extend_from_slice(&2_u32.to_le_bytes());
+        line(&mut multi, &[(0.0, 0.0), (1.0, 1.0)]);
+        line(&mut multi, &[(2.0, 2.0), (3.0, 3.0), (4.0, 4.0)]);
+        let lines = parse_wkb_linestrings(&multi).expect("multilinestring");
+        assert_eq!(lines.iter().map(Vec::len).collect::<Vec<_>>(), [2, 3]);
+        assert!(parse_wkb_polygons(&single).is_err());
     }
 }
