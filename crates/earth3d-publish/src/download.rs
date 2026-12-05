@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use earth3d_core::RegionManifest;
-use earth3d_core::pack_catalog::{GlobalPackCatalog, PackCatalogEntry};
+use earth3d_core::pack_catalog::{GlobalPackCatalog, PackUrls};
 use sha2::{Digest, Sha256};
 
 use crate::error::PublishError;
@@ -36,15 +36,12 @@ pub fn download_and_verify_pack(
             url: catalog_url.to_string(),
             reason: format!("region '{region_id}' not found in catalog"),
         })?;
-    if !entry.downloadable {
+    let Some(urls) = entry.urls.as_ref() else {
         return Err(PublishError::R2 {
             url: catalog_url.to_string(),
-            reason: format!(
-                "region '{region_id}' is indexed ({}) but has no built artifacts yet",
-                entry.status
-            ),
+            reason: format!("region '{region_id}' is a candidate preset with no built artifacts"),
         });
-    }
+    };
 
     fs::create_dir_all(out_dir).map_err(|source| PublishError::Io {
         path: out_dir.to_path_buf(),
@@ -52,24 +49,23 @@ pub fn download_and_verify_pack(
     })?;
 
     let root_base = resolve_catalog_root(catalog_url);
-    let manifest_url = resolve_url(&root_base, &entry.urls.manifest);
+    let manifest_url = resolve_url(&root_base, &urls.manifest);
     let manifest_bytes = fetch_bytes(&manifest_url)?;
     let manifest: RegionManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|err| PublishError::Json(err.to_string()))?;
 
-    download_manifest_artifacts(&manifest, entry, &root_base, out_dir)?;
+    download_manifest_artifacts(&manifest, urls, &root_base, out_dir)?;
     write_atomic(&out_dir.join("manifest.json"), &manifest_bytes)?;
     Ok(manifest)
 }
 
 fn download_manifest_artifacts(
     manifest: &RegionManifest,
-    entry: &PackCatalogEntry,
+    urls: &PackUrls,
     root_base: &str,
     out_dir: &Path,
 ) -> Result<(), PublishError> {
-    let pack_prefix = entry
-        .urls
+    let pack_prefix = urls
         .manifest
         .trim_end_matches("manifest.json")
         .trim_end_matches('/');
@@ -98,7 +94,7 @@ fn download_manifest_artifacts(
         write_atomic(&out_dir.join(&art.path), &bytes)?;
     }
 
-    if let Some(trees_rel) = &entry.urls.trees {
+    if let Some(trees_rel) = &urls.trees {
         let url = resolve_url(root_base, trees_rel);
         if let Ok(bytes) = fetch_bytes(&url) {
             write_atomic(&out_dir.join("trees.json"), &bytes)?;
@@ -193,7 +189,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::write_catalog_bundle;
-    use earth3d_core::{ArtifactKind, ArtifactRecord, RegionStats, SourceProvenance};
+    use earth3d_core::{ArtifactKind, ArtifactRecord, NetworkStats, RegionStats, SourceProvenance};
 
     #[test]
     fn download_and_verify_pack_checks_sha256() {
@@ -217,6 +213,7 @@ mod tests {
             license: "CC0".to_string(),
             attribution: "test".to_string(),
             bounds: [-74.028, 40.692, -73.908, 40.880],
+            footprint: Vec::new(),
             sources: vec![SourceProvenance {
                 source: "test".to_string(),
                 license: "CC0".to_string(),
@@ -237,7 +234,10 @@ mod tests {
                 max_height_m: 100.0,
                 pmtiles_tile_count: 1,
                 tiles3d_glb_count: 0,
+                network: NetworkStats::default(),
             },
+            vector_layers: Vec::new(),
+            build: None,
             viewer: None,
         };
         if let Ok(bytes) = serde_json::to_vec_pretty(&manifest) {

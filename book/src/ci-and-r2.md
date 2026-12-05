@@ -6,11 +6,11 @@ Heavy regional builds (`nyc-corridor`, `nyc-metro`, `us-delaware`, or full `nyc-
 
 - **CI Gate ([`.github/workflows/ci.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/ci.yml))**: Runs `./scripts/ci.sh` on every push to `main` and every pull request (`check-structure.sh`, `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc -D missing_docs`, and `#![no_std]` cross-compiles for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`).
 - **Production Build & Publish ([`.github/workflows/build-publish.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/build-publish.yml))**: Manual `workflow_dispatch` pipeline that builds a chosen region, verifies all outputs (`earth3d inspect`), and uploads `buildings.pmtiles`, `buildings.3tz`, `3dtiles/tileset.json`, `3dtiles/tiles/*.glb`, `ml_ground_truth.jsonl`, `viewer.html`, and `manifest.json` to Cloudflare R2 using pure-Rust AWS SigV4.
-- **GitHub Pages Book & Showcase ([`.github/workflows/pages.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/pages.yml))**: Builds the `nyc-midtown` dataset, compiles Rust API docs, builds this `mdbook`, and deploys the live site + interactive `maplibre-rs-experimental` showcase.
+- **GitHub Pages Book & Showcase ([`.github/workflows/pages.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/pages.yml))**: Builds the `nyc-manhattan`, `rotterdam-centre` and `nyc-harbor` regions, fetches the pinned `maplibre-rs-experimental` bundle into `engine/` (`scripts/fetch-map-engine.sh`, SHA-256 verified), runs `earth3d export-catalog` to write `data/catalog.json`, `data/coverage_regions.geojson`, one style per built region and the coverage tables this book includes, then compiles Rust API docs, builds this `mdbook`, and deploys the site.
 
-## Required Cloudflare R2 Repository Secrets
+## Required Cloudflare R2 Environment Secrets
 
-Configure these in **GitHub → Settings → Secrets and variables → Actions**:
+The publish job runs in the `Cloudflare-r2` environment. Configure these in **GitHub → Settings → Environments → `Cloudflare-r2` → Environment secrets**:
 
 | Secret Name | Required | Description |
 |---|---|---|

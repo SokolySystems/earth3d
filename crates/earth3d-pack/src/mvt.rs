@@ -18,6 +18,8 @@ pub enum FeatureGeometry {
     Polygons(Vec<TilePolygon>),
     /// Multi-linestring payload (`geom_type = 2`).
     Lines(Vec<Vec<(i32, i32)>>),
+    /// Multi-point payload (`geom_type = 1`).
+    Points(Vec<(i32, i32)>),
 }
 
 /// Typed MVT property value.
@@ -214,6 +216,19 @@ fn encode_geometry(geom: &FeatureGeometry) -> Option<(u64, Vec<u64>)> {
     let mut cmds = Vec::new();
     let (mut cx, mut cy) = (0_i32, 0_i32);
     match geom {
+        FeatureGeometry::Points(points) => {
+            if points.is_empty() {
+                return None;
+            }
+            cmds.push(u64::from(1_u32 | ((points.len() as u32) << 3)));
+            for &(px, py) in points {
+                cmds.push(zigzag(px - cx));
+                cmds.push(zigzag(py - cy));
+                cx = px;
+                cy = py;
+            }
+            Some((1, cmds))
+        }
         FeatureGeometry::Lines(parts) => {
             for part in parts {
                 emit_line(part, &mut cx, &mut cy, &mut cmds);

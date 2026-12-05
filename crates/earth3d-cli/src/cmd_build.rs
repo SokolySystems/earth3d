@@ -4,12 +4,11 @@ mod filters;
 mod manifest;
 mod overlays;
 mod roads;
+mod vector;
 
 use std::path::Path;
 
-use earth3d_core::{
-    GeoBbox, SourceProvenance, ViewerHints, build_viewer_hints, viewer::PresetFeatures,
-};
+use earth3d_core::{GeoBbox, SourceProvenance};
 use earth3d_geom::{apply_airport_clearance, clearance::load_exclusions_geojson, fuse_buildings};
 use earth3d_ingest::load_dataset;
 use earth3d_pack::{
@@ -24,8 +23,9 @@ use crate::viewer::write_viewer_html;
 use filters::{
     apply_region_filters, enrich_region_rasters, parse_optional_bbox, resolve_clip_ring,
 };
-use manifest::{ManifestInputs, build_region_manifest};
+use manifest::{ManifestInputs, attribution_for, build_region_manifest};
 use overlays::{RegionOverlays, fetch_region_overlays, overture_runway_exclusions};
+use vector::build_region_pmtiles;
 
 /// Builds a `PMTiles` archive from an ingested dataset directory.
 pub fn run_build_pmtiles(
@@ -175,9 +175,13 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
         &mut fused,
         &mut dataset.sources,
     )?;
+    let extent = RegionExtent {
+        id: &region_id,
+        bbox: resolved_bbox,
+        clip_ring: clip_ring.as_deref(),
+    };
     compile_region_artifacts(
-        &region_id,
-        resolved_bbox,
+        &extent,
         dataset.sources,
         &fused,
         &overlays,
@@ -186,24 +190,31 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
     )
 }
 
+/// Identity and outline of the region being built.
+struct RegionExtent<'a> {
+    id: &'a str,
+    bbox: GeoBbox,
+    clip_ring: Option<&'a [(f64, f64)]>,
+}
+
 fn compile_region_artifacts(
-    region_id: &str,
-    resolved_bbox: GeoBbox,
+    region: &RegionExtent<'_>,
     sources: Vec<SourceProvenance>,
     fused: &[earth3d_core::BuildingRecord],
     overlays: &RegionOverlays,
     airport_clipped: usize,
     args: &RegionBuildArgs<'_>,
 ) -> Result<(), CliError> {
-    let out_dir = args.out_dir;
-    let pmtiles_path = out_dir.join("buildings.pmtiles");
-    let pm_cfg = PmtilesBuildConfig {
-        min_zoom: args.zoom.0,
-        max_zoom: args.zoom.1,
-        title: format!("earth3d {region_id}"),
-        ..PmtilesBuildConfig::default()
-    };
-    let pm_stats = build_pmtiles_archive(fused, resolved_bbox, &pm_cfg, &pmtiles_path)?;
+    let (region_id, resolved_bbox, out_dir) = (region.id, region.bbox, args.out_dir);
+    let viewer = overlays.viewer_hints(resolved_bbox, fused);
+    let pm_stats = build_region_pmtiles(
+        (region_id, &attribution_for(&sources, &viewer)),
+        resolved_bbox,
+        args.zoom,
+        fused,
+        overlays,
+        &out_dir.join("buildings.pmtiles"),
+    )?;
     let water_grid = if resolved_bbox.max_lat - resolved_bbox.min_lat > 0.06 {
         (2, 4)
     } else {
@@ -232,25 +243,16 @@ fn compile_region_artifacts(
     let manifest = build_region_manifest(ManifestInputs {
         region_id,
         bbox: resolved_bbox,
+        footprint: region.clip_ring.unwrap_or_default(),
         sources,
         fused,
         airport_clipped,
+        network: overlays.network_stats(),
         pm_stats: &pm_stats,
         tz_stats: &tz_stats,
         ml_size,
         ml_sha,
-        viewer: ViewerHints {
-            imagery: overlays.imagery.clone(),
-            ..build_viewer_hints(
-                resolved_bbox,
-                fused,
-                PresetFeatures {
-                    bridges: &overlays.bridge_landmarks(),
-                    waters: &overlays.waters,
-                    streets: &overlays.street_lines(),
-                },
-            )
-        },
+        viewer,
     });
     let manifest_path = write_manifest_and_sidecars(out_dir, &manifest)?;
     write_viewer_html(out_dir, &manifest)?;

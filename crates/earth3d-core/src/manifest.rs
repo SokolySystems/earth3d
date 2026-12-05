@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::building::GeoBbox;
+use crate::vector_layer::VectorLayerInfo;
 use crate::viewer::ViewerHints;
 
 /// Preset geographic test region definition.
@@ -184,6 +185,48 @@ pub struct RegionStats {
     pub pmtiles_tile_count: usize,
     /// Number of OGC 3D Tiles `.glb` leaf payloads written.
     pub tiles3d_glb_count: usize,
+    /// Transport, water and vegetation counts.
+    #[serde(default)]
+    pub network: NetworkStats,
+}
+
+/// Counts of the non-building features a region build emitted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetworkStats {
+    /// Road and rail centreline pieces.
+    pub road_segment_count: usize,
+    /// Length in kilometres of carriageway (motorway, arterial, local and service roads).
+    pub carriageway_km: f64,
+    /// Kilometres of carriageway whose lane count comes from a source tag.
+    pub lane_tagged_km: f64,
+    /// Modelled bridge structures.
+    pub bridge_count: usize,
+    /// Tunnel portals.
+    pub tunnel_portal_count: usize,
+    /// Tunnel centreline portions of the transport network.
+    pub tunnel_way_count: usize,
+    /// Water polygons.
+    pub water_polygon_count: usize,
+    /// Tree instances.
+    pub tree_count: usize,
+}
+
+impl NetworkStats {
+    /// Share (`0.0..=1.0`) of carriageway length whose lanes are tagged; `None` without roads.
+    #[must_use]
+    pub fn lane_tagged_share(&self) -> Option<f64> {
+        (self.carriageway_km > 0.0).then(|| self.lane_tagged_km / self.carriageway_km)
+    }
+}
+
+/// The tool build that produced a pack.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildInfo {
+    /// `earth3d` crate version.
+    pub tool_version: String,
+    /// Source commit of the tool, when the build environment names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// Schema-v2 distribution manifest (`manifest.json`) aligned with `Flightbag`.
@@ -201,13 +244,40 @@ pub struct RegionManifest {
     pub attribution: String,
     /// Geographic bounds `[min_lon, min_lat, max_lon, max_lat]`.
     pub bounds: [f64; 4],
+    /// Closed `[lon, lat]` ring the build was clipped to; empty when the region is `bounds`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footprint: Vec<[f64; 2]>,
     /// Upstream open data provenance entries.
     pub sources: Vec<SourceProvenance>,
     /// Compiled output artifacts with SHA-256 digests.
     pub artifacts: Vec<ArtifactRecord>,
     /// Build statistics.
     pub stats: RegionStats,
+    /// Layers of the vector tile archive; empty in manifests that do not describe them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vector_layers: Vec<VectorLayerInfo>,
+    /// Tool build that produced the pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildInfo>,
     /// Viewer framing hints; optional so manifests without them still parse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewer: Option<ViewerHints>,
+}
+
+impl RegionManifest {
+    /// Closed `[lon, lat]` ring covered by the build: the clip ring, else the bounds rectangle.
+    #[must_use]
+    pub fn footprint_ring(&self) -> Vec<[f64; 2]> {
+        if self.footprint.len() >= 4 {
+            return self.footprint.clone();
+        }
+        let [w, s, e, n] = self.bounds;
+        alloc::vec![[w, s], [e, s], [e, n], [w, n], [w, s]]
+    }
+
+    /// Whether the vector tile archive carries layer `id`.
+    #[must_use]
+    pub fn has_vector_layer(&self, id: &str) -> bool {
+        self.vector_layers.iter().any(|l| l.id == id)
+    }
 }

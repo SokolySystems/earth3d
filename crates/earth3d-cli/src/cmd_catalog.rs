@@ -2,25 +2,35 @@
 
 use std::path::Path;
 
-use earth3d_publish::{download_and_verify_pack, write_catalog_bundle};
+use earth3d_publish::{download_and_verify_pack, write_catalog_bundle, write_coverage_markdown};
 
 use crate::error::CliError;
 
-/// Generates `data/catalog.json`, `data/coverage_regions.geojson`, and `styles/coverage_globe.json`.
+/// Generates `data/catalog.json`, `data/coverage_regions.geojson`, `styles/coverage_globe.json`
+/// and one `styles/<region>.json` per built region; with `markdown`, also the coverage tables
+/// the book includes.
 pub(crate) fn run_export_catalog(
     dist_dir: &Path,
     out_dir: &Path,
-    base_url: &str,
-    pack_prefix: &str,
+    (base_url, pack_prefix): (&str, &str),
+    markdown: Option<&Path>,
 ) -> Result<(), CliError> {
     let catalog = write_catalog_bundle(dist_dir, out_dir, base_url, pack_prefix)?;
-    let downloadable = catalog.entries.iter().filter(|e| e.downloadable).count();
     println!(
-        "exported catalog ({} regions, {} built/downloadable) -> {}/data/catalog.json",
-        catalog.entries.len(),
-        downloadable,
+        "exported catalog ({} built regions, {} candidate presets) -> {}/data/catalog.json",
+        catalog.built().count(),
+        catalog.candidates().count(),
         out_dir.display()
     );
+    for (entry, _) in catalog.built() {
+        if let Some(style) = entry.urls.as_ref().and_then(|u| u.style.as_deref()) {
+            println!("  {}: style {style}", entry.id);
+        }
+    }
+    if let Some(path) = markdown {
+        write_coverage_markdown(&catalog, path)?;
+        println!("wrote coverage tables -> {}", path.display());
+    }
     Ok(())
 }
 

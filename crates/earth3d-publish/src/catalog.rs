@@ -1,375 +1,211 @@
-//! Global S3/R2 pack catalog compiler emitting `catalog.json`, `coverage_regions.geojson`, and `coverage_globe.json`.
+//! Compiles the pack catalog and everything a site derives from it: `data/catalog.json`,
+//! `data/coverage_regions.geojson`, `styles/coverage_globe.json`, one generated style per
+//! built region and the coverage tables of the book.
+
+mod entry;
+mod geojson;
+mod markdown;
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use earth3d_core::pack_catalog::{
-    GlobalPackCatalog, PackCatalogEntry, PackUrls, coverage_globe_style_json,
-    coverage_regions_geojson,
-};
-use earth3d_core::{
-    ArtifactKind, CoverageRegion, GLOBAL_COVERAGE_CATALOG, ReadinessLevel, RegionManifest,
-};
+use earth3d_core::pack_catalog::GlobalPackCatalog;
+use earth3d_core::{GLOBAL_COVERAGE_CATALOG, RegionManifest};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::error::PublishError;
+use crate::style::{coverage_globe_style, region_style};
 
-/// Scans `dist_root` for compiled region manifests and merges them with [`GLOBAL_COVERAGE_CATALOG`]
-/// into a single S3/R2-ready [`GlobalPackCatalog`].
+pub use geojson::coverage_regions_geojson;
+pub use markdown::coverage_markdown;
+
+/// A region directory holding a `manifest.json`.
+pub(crate) struct BuiltPack {
+    /// Directory on disk.
+    pub dir: PathBuf,
+    /// Directory name the pack is served under; `None` when the dist root itself is the pack.
+    pub served_as: Option<String>,
+    pub manifest: RegionManifest,
+}
+
+impl BuiltPack {
+    /// File stem of the pack's generated style.
+    fn style_name(&self) -> &str {
+        self.served_as
+            .as_deref()
+            .unwrap_or(&self.manifest.region_id)
+    }
+}
+
+/// Where the catalog's URLs point.
+#[derive(Clone, Copy)]
+struct CatalogTarget<'a> {
+    /// Site base URL, or `"."` for URLs relative to the site root.
+    base_url: &'a str,
+    /// Path under the base that holds the region directories (e.g. `"data"`).
+    pack_prefix: &'a str,
+}
+
+/// Packs under `dist_root`: the root itself when it holds a manifest, and every direct
+/// subdirectory that does, in name order.
+fn scan_built_packs(dist_root: &Path) -> Result<Vec<BuiltPack>, PublishError> {
+    let mut packs = Vec::new();
+    let root_manifest = dist_root.join("manifest.json");
+    if root_manifest.is_file() {
+        packs.push(BuiltPack {
+            dir: dist_root.to_path_buf(),
+            served_as: None,
+            manifest: read_manifest(&root_manifest)?,
+        });
+    }
+    let mut dirs: Vec<PathBuf> = fs::read_dir(dist_root)
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    dirs.sort();
+    for dir in dirs {
+        let manifest_path = dir.join("manifest.json");
+        let Some(name) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if dir.is_dir() && manifest_path.is_file() {
+            packs.push(BuiltPack {
+                manifest: read_manifest(&manifest_path)?,
+                served_as: Some(name),
+                dir,
+            });
+        }
+    }
+    Ok(packs)
+}
+
+fn compile_catalog(packs: &[BuiltPack], target: CatalogTarget<'_>) -> GlobalPackCatalog {
+    let base = normalize_base_url(target.base_url);
+    let pack_base = join_prefix(&base, target.pack_prefix);
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for pack in packs {
+        if seen.insert(pack.manifest.region_id.clone()) {
+            let style_url = join_url(&base, &format!("styles/{}.json", pack.style_name()));
+            entries.push(entry::built_entry(pack, &pack_base, style_url));
+        }
+    }
+    let mut candidates: Vec<_> = GLOBAL_COVERAGE_CATALOG
+        .iter()
+        .filter(|region| !seen.contains(region.id))
+        .map(entry::candidate_entry)
+        .collect();
+    candidates.sort_by(|a, b| {
+        let level = |e: &earth3d_core::pack_catalog::PackCatalogEntry| {
+            e.candidate.as_ref().map_or(0, |c| c.level.code())
+        };
+        level(b).cmp(&level(a)).then_with(|| a.id.cmp(&b.id))
+    });
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    entries.extend(candidates);
+
+    GlobalPackCatalog {
+        schema_version: 2,
+        generated_utc: OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default(),
+        base_url: base,
+        entries,
+    }
+}
+
+/// Scans `dist_root` for built packs and lists them, followed by every preset of
+/// [`GLOBAL_COVERAGE_CATALOG`] that has no built pack as a candidate.
 ///
 /// # Errors
 ///
-/// Returns [`PublishError`] if any existing `manifest.json` fails to parse or filesystem
-/// metadata cannot be read.
+/// Returns [`PublishError`] if a `manifest.json` under `dist_root` cannot be read or parsed.
 pub fn build_global_catalog(
     dist_root: &Path,
     base_url: &str,
     pack_prefix: &str,
 ) -> Result<GlobalPackCatalog, PublishError> {
-    let base = normalize_base_url(base_url);
-    let pack_base = join_prefix(&base, pack_prefix);
-    let mut entries = Vec::new();
-    let mut seen_ids = HashSet::new();
-
-    for region in GLOBAL_COVERAGE_CATALOG {
-        seen_ids.insert(region.id.to_string());
-        let region_dir = find_region_dir(dist_root, region.id);
-        let entry = build_catalog_entry(region, region_dir.as_deref(), &pack_base)?;
-        entries.push(entry);
-    }
-
-    if let Ok(dir_entries) = fs::read_dir(dist_root) {
-        for item in dir_entries.flatten() {
-            let path = item.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let manifest_path = path.join("manifest.json");
-            if !manifest_path.is_file() {
-                continue;
-            }
-            let manifest = read_manifest(&manifest_path)?;
-            if seen_ids.contains(&manifest.region_id) {
-                continue;
-            }
-            seen_ids.insert(manifest.region_id.clone());
-            entries.push(entry_from_manifest_only(&manifest, &path, &pack_base));
-        }
-    }
-
-    entries.sort_by(|a, b| {
-        b.downloadable
-            .cmp(&a.downloadable)
-            .then_with(|| b.level.code().cmp(&a.level.code()))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-
-    let generated_utc = OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .unwrap_or_else(|_| "2026-12-04T00:00:00Z".to_string());
-
-    Ok(GlobalPackCatalog {
-        schema_version: 1,
-        generated_utc,
-        base_url: base,
-        entries,
-    })
+    let target = CatalogTarget {
+        base_url,
+        pack_prefix,
+    };
+    Ok(compile_catalog(&scan_built_packs(dist_root)?, target))
 }
 
-/// Builds the global catalog and writes `data/catalog.json`, `data/coverage_regions.geojson`,
-/// and `styles/coverage_globe.json` under `out_dir`.
+/// Builds the catalog and writes `data/catalog.json`, `data/coverage_regions.geojson`,
+/// `styles/coverage_globe.json` and `styles/<region>.json` for every built pack under
+/// `out_dir`.
 ///
 /// # Errors
 ///
-/// Returns [`PublishError`] on catalog construction, JSON serialization, or file write failures.
+/// Returns [`PublishError`] on manifest read, JSON serialization or file write failures.
 pub fn write_catalog_bundle(
     dist_root: &Path,
     out_dir: &Path,
     base_url: &str,
     pack_prefix: &str,
 ) -> Result<GlobalPackCatalog, PublishError> {
-    let catalog = build_global_catalog(dist_root, base_url, pack_prefix)?;
+    let target = CatalogTarget {
+        base_url,
+        pack_prefix,
+    };
+    let packs = scan_built_packs(dist_root)?;
+    let catalog = compile_catalog(&packs, target);
     let data_dir = out_dir.join("data");
     let styles_dir = out_dir.join("styles");
     create_dir(&data_dir)?;
     create_dir(&styles_dir)?;
 
-    let catalog_bytes =
-        serde_json::to_vec_pretty(&catalog).map_err(|err| PublishError::Json(err.to_string()))?;
-    write_bytes(&data_dir.join("catalog.json"), &catalog_bytes)?;
-
-    let geojson = coverage_regions_geojson(&catalog);
-    write_bytes(
+    write_json(&data_dir.join("catalog.json"), &catalog)?;
+    write_json(
         &data_dir.join("coverage_regions.geojson"),
-        geojson.as_bytes(),
+        &coverage_regions_geojson(&catalog),
     )?;
-
-    let geojson_url = if catalog.base_url == "." {
-        "../data/coverage_regions.geojson".to_string()
-    } else {
-        format!("{}/data/coverage_regions.geojson", catalog.base_url)
-    };
-    let style_json = coverage_globe_style_json(&geojson_url);
-    write_bytes(
+    let geojson_url = join_url(&catalog.base_url, "data/coverage_regions.geojson");
+    write_json(
         &styles_dir.join("coverage_globe.json"),
-        style_json.as_bytes(),
+        &coverage_globe_style(&style_relative(&geojson_url)),
     )?;
-
+    for pack in &packs {
+        let pmtiles_url = catalog
+            .entries
+            .iter()
+            .find(|e| e.id == pack.manifest.region_id)
+            .and_then(|e| e.urls.as_ref()?.pmtiles.as_deref());
+        if let Some(url) = pmtiles_url {
+            let style = region_style(&pack.manifest, &style_relative(url));
+            write_json(
+                &styles_dir.join(format!("{}.json", pack.style_name())),
+                &style,
+            )?;
+        }
+    }
     Ok(catalog)
 }
 
-fn find_region_dir(dist_root: &Path, region_id: &str) -> Option<std::path::PathBuf> {
-    let sub = dist_root.join(region_id);
-    if sub.join("manifest.json").is_file() {
-        return Some(sub);
+/// Writes the generated coverage tables of `catalog` as Markdown to `path`.
+///
+/// # Errors
+///
+/// Returns [`PublishError::Io`] if the file or its parent directory cannot be written.
+pub fn write_coverage_markdown(
+    catalog: &GlobalPackCatalog,
+    path: &Path,
+) -> Result<(), PublishError> {
+    if let Some(parent) = path.parent() {
+        create_dir(parent)?;
     }
-    let flat_manifest = dist_root.join("manifest.json");
-    if flat_manifest.is_file()
-        && let Ok(m) = read_manifest(&flat_manifest)
-        && m.region_id == region_id
-    {
-        return Some(dist_root.to_path_buf());
-    }
-    None
+    write_bytes(path, coverage_markdown(catalog).as_bytes())
 }
 
-fn build_catalog_entry(
-    region: &CoverageRegion,
-    region_dir: Option<&Path>,
-    base_url: &str,
-) -> Result<PackCatalogEntry, PublishError> {
-    let (
-        downloadable,
-        building_count,
-        max_height_m,
-        tileset_size_bytes,
-        pmtiles_size_bytes,
-        tz_size_bytes,
-        pmtiles_sha256,
-        tz_sha256,
-        urls,
-        status,
-    ) = if let Some(dir) = region_dir {
-        let manifest = read_manifest(&dir.join("manifest.json"))?;
-        inspect_built_pack(region.id, dir, &manifest, base_url, region.status)
-    } else {
-        let prefix = join_url(base_url, region.id);
-        (
-            false,
-            0,
-            0.0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            PackUrls {
-                manifest: format!("{prefix}/manifest.json"),
-                pmtiles: None,
-                tileset_3d: None,
-                archive_3tz: None,
-                trees: None,
-            },
-            region.status.to_string(),
-        )
-    };
-
-    Ok(PackCatalogEntry {
-        id: region.id.to_string(),
-        name: region.name.to_string(),
-        country: region.country.to_string(),
-        continent: region.continent.to_string(),
-        level: region.level,
-        status,
-        center: region.center,
-        bbox: [
-            region.bbox.min_lon,
-            region.bbox.min_lat,
-            region.bbox.max_lon,
-            region.bbox.max_lat,
-        ],
-        downloadable,
-        building_count,
-        max_height_m,
-        tileset_size_bytes,
-        pmtiles_size_bytes,
-        tz_size_bytes,
-        pmtiles_sha256,
-        tz_sha256,
-        urls,
-        cli_command: default_cli_command(region.id),
-        building_sources: region.building_sources.to_string(),
-        aerial_source: region.aerial_source.to_string(),
-        bridge_source: region.bridge_source.to_string(),
-        license: region.license.to_string(),
-    })
+/// A site-root-relative URL as seen from a document in `styles/`; absolute URLs pass through.
+fn style_relative(url: &str) -> String {
+    url.strip_prefix("./")
+        .map_or_else(|| url.to_string(), |rest| format!("../{rest}"))
 }
 
-fn entry_from_manifest_only(
-    manifest: &RegionManifest,
-    dir: &Path,
-    base_url: &str,
-) -> PackCatalogEntry {
-    let id = &manifest.region_id;
-    let (
-        downloadable,
-        building_count,
-        max_height_m,
-        tileset_size_bytes,
-        pmtiles_size_bytes,
-        tz_size_bytes,
-        pmtiles_sha256,
-        tz_sha256,
-        urls,
-        status,
-    ) = inspect_built_pack(
-        &dir_url_name(dir, id),
-        dir,
-        manifest,
-        base_url,
-        "Built Ready",
-    );
-    let [w, s, e, n] = manifest.bounds;
-    PackCatalogEntry {
-        id: id.clone(),
-        name: id.clone(),
-        country: "Custom".to_string(),
-        continent: "Custom".to_string(),
-        level: ReadinessLevel::L2RegionalHighRes,
-        status,
-        center: [(w + e) * 0.5, (s + n) * 0.5],
-        bbox: manifest.bounds,
-        downloadable,
-        building_count,
-        max_height_m,
-        tileset_size_bytes,
-        pmtiles_size_bytes,
-        tz_size_bytes,
-        pmtiles_sha256,
-        tz_sha256,
-        urls,
-        cli_command: default_cli_command(id),
-        building_sources: "Custom built pack".to_string(),
-        aerial_source: "Imagery".to_string(),
-        bridge_source: "Bridges / Tunnels".to_string(),
-        license: manifest.license.clone(),
-    }
-}
-
-/// Directory name a pack is served under, which a `--slug` build may not share with its id.
-fn dir_url_name(dir: &Path, region_id: &str) -> String {
-    dir.file_name().map_or_else(
-        || region_id.to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
-}
-
-type BuiltPackInspection = (
-    bool,
-    usize,
-    f32,
-    u64,
-    u64,
-    u64,
-    Option<String>,
-    Option<String>,
-    PackUrls,
-    String,
-);
-
-fn inspect_built_pack(
-    region_id: &str,
-    dir: &Path,
-    manifest: &RegionManifest,
-    base_url: &str,
-    default_status: &str,
-) -> BuiltPackInspection {
-    let prefix = if region_id == "nyc-manhattan"
-        && !dir
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy() == region_id)
-    {
-        base_url.to_string()
-    } else {
-        join_url(base_url, region_id)
-    };
-
-    let mut pmtiles_size = 0_u64;
-    let mut pmtiles_sha = None;
-    let mut pmtiles_url = None;
-    let mut tz_size = 0_u64;
-    let mut tz_sha = None;
-    let mut tz_url = None;
-    let mut tileset_url = None;
-
-    for art in &manifest.artifacts {
-        match art.kind {
-            ArtifactKind::Pmtiles => {
-                pmtiles_size = art.size_bytes;
-                pmtiles_sha = Some(art.sha256_hex.clone());
-                if dir.join(&art.path).is_file() {
-                    pmtiles_url = Some(join_url(&prefix, &art.path));
-                }
-            }
-            ArtifactKind::Tileset3tz => {
-                tz_size = art.size_bytes;
-                tz_sha = Some(art.sha256_hex.clone());
-                if dir.join(&art.path).is_file() {
-                    tz_url = Some(join_url(&prefix, &art.path));
-                }
-            }
-            ArtifactKind::TilesetJson => {
-                if dir.join(&art.path).is_file() {
-                    tileset_url = Some(join_url(&prefix, &art.path));
-                }
-            }
-            ArtifactKind::MlGroundTruth => {}
-        }
-    }
-
-    let tileset_dir = dir.join("3dtiles");
-    let tileset_size = dir_size_bytes(&tileset_dir);
-    if tileset_url.is_none() && tileset_dir.join("tileset.json").is_file() {
-        tileset_url = Some(join_url(&prefix, "3dtiles/tileset.json"));
-    }
-    let trees_url = dir
-        .join("trees.json")
-        .is_file()
-        .then(|| join_url(&prefix, "trees.json"));
-    let downloadable = pmtiles_url.is_some() || tileset_url.is_some() || tz_url.is_some();
-
-    (
-        downloadable,
-        manifest.stats.building_count,
-        manifest.stats.max_height_m,
-        tileset_size,
-        pmtiles_size,
-        tz_size,
-        pmtiles_sha,
-        tz_sha,
-        PackUrls {
-            manifest: join_url(&prefix, "manifest.json"),
-            pmtiles: pmtiles_url,
-            tileset_3d: tileset_url,
-            archive_3tz: tz_url,
-            trees: trees_url,
-        },
-        default_status.to_string(),
-    )
-}
-
-fn default_cli_command(region_id: &str) -> String {
-    if region_id == "nyc-manhattan" {
-        return "earth3d build-region --region nyc-manhattan --clip-polygon manhattan-corridor --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,tunnels,dem,imagery --out-dir dist/nyc-manhattan".to_string();
-    }
-    format!(
-        "earth3d build-region --region {region_id} --sources overture,water,trees,bridges,tunnels,dem,imagery --out-dir dist/{region_id}"
-    )
-}
-
-fn dir_size_bytes(dir: &Path) -> u64 {
+pub(crate) fn dir_size_bytes(dir: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -403,7 +239,7 @@ fn join_prefix(base: &str, pack_prefix: &str) -> String {
     }
 }
 
-fn join_url(base: &str, rel: &str) -> String {
+pub(crate) fn join_url(base: &str, rel: &str) -> String {
     let rel_clean = rel.trim_start_matches("./").trim_start_matches('/');
     if base == "." {
         format!("./{rel_clean}")
@@ -417,7 +253,8 @@ fn read_manifest(path: &Path) -> Result<RegionManifest, PublishError> {
         path: path.to_path_buf(),
         source,
     })?;
-    serde_json::from_slice(&bytes).map_err(|err| PublishError::Json(err.to_string()))
+    serde_json::from_slice(&bytes)
+        .map_err(|err| PublishError::Json(format!("{}: {err}", path.display())))
 }
 
 fn create_dir(path: &Path) -> Result<(), PublishError> {
@@ -425,6 +262,12 @@ fn create_dir(path: &Path) -> Result<(), PublishError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), PublishError> {
+    let bytes = serde_json::to_vec_pretty(value)
+        .map_err(|err| PublishError::Json(format!("{}: {err}", path.display())))?;
+    write_bytes(path, &bytes)
 }
 
 fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), PublishError> {

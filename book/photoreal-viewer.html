@@ -3329,7 +3329,7 @@
       const entries = Array.isArray(catalog?.entries) ? catalog.entries : [];
       const entry = REGION_PARAM
         ? entries.find((e) => e.id === REGION_PARAM)
-        : entries.find((e) => e.downloadable !== false && (e.urls?.tileset_3d || e.id));
+        : entries.find((e) => e.state === "built" && e.urls?.tileset_3d);
       if (entry?.urls?.tileset_3d) return entry.urls.tileset_3d;
       if (entry?.id) return `./data/${entry.id}/3dtiles/tileset.json`;
       return activeTilesetUrl;
