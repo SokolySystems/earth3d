@@ -101,10 +101,11 @@ pub(super) fn cluster(items: &[Item<'_>]) -> Vec<Vec<usize>> {
         let root = dsu.find(i);
         groups.entry(root).or_default().push(i);
     }
-    let mut out: Vec<Vec<usize>> = groups
-        .into_values()
-        .flat_map(|g| refine(items, g))
-        .collect();
+    // Merging below takes the first pair that fits, so the groups go in input order rather
+    // than the map's: the same ways always make the same bridges.
+    let mut groups: Vec<Vec<usize>> = groups.into_values().collect();
+    groups.sort_by_key(|g| g.first().copied());
+    let mut out: Vec<Vec<usize>> = groups.into_iter().flat_map(|g| refine(items, g)).collect();
     out = merge_same_structure(items, out);
     out.sort_by_key(|g| g.first().copied());
     out
@@ -267,19 +268,33 @@ fn densify(line: &[(f64, f64)]) -> Vec<(f64, f64)> {
 }
 
 /// Splits a chain-merged group into straight structures: members must run within
-/// `REFINE_MAX_DEG` of the longest way and within `REFINE_LATERAL_M` of its line; the rest are
-/// refined again on their own.
+/// `REFINE_MAX_DEG` of the longest way and within `REFINE_LATERAL_M` of its line, and reach it
+/// through members that do; the rest are refined again on their own. The line has no ends, so
+/// without the reach a bridge that merely lies on its prolongation, chained in through ways
+/// heading elsewhere, would stretch the structure across the ground between them.
 fn refine(items: &[Item<'_>], group: Vec<usize>) -> Vec<Vec<usize>> {
-    let seed = group
+    let outlines: Vec<usize> = group
+        .iter()
+        .copied()
+        .filter(|&i| items.get(i).is_some_and(|it| it.is_outline))
+        .collect();
+    refine_on(items, group, &outlines)
+}
+
+/// [`refine`] of `group`, a part of the chain-merged group whose rings are `outlines`.
+fn refine_on(items: &[Item<'_>], group: Vec<usize>, outlines: &[usize]) -> Vec<Vec<usize>> {
+    let seed_index = group
         .iter()
         .filter_map(|&i| items.get(i).and_then(|it| Some((i, it.dir_len?))))
         .max_by(|a, b| a.1.1.total_cmp(&b.1.1))
-        .and_then(|(i, _)| items.get(i));
-    let Some(seed) = seed.and_then(|s| Some((s.axis?, s.dir_len?.0))) else {
+        .map(|(i, _)| i);
+    let seed = seed_index
+        .and_then(|i| items.get(i))
+        .and_then(|s| Some((s.axis?, s.dir_len?.0)));
+    let (Some(seed_index), Some((seed_axis, seed_angle))) = (seed_index, seed) else {
         return vec![group];
     };
-    let (seed_axis, seed_angle) = seed;
-    let (keep, rest): (Vec<usize>, Vec<usize>) = group.into_iter().partition(|&i| {
+    let (aligned, mut rest): (Vec<usize>, Vec<usize>) = group.into_iter().partition(|&i| {
         items.get(i).is_some_and(|it| match (it.axis, it.dir_len) {
             (Some(a), Some((ang, _))) => {
                 let turn = (ang - seed_angle).abs();
@@ -290,11 +305,47 @@ fn refine(items: &[Item<'_>], group: Vec<usize>) -> Vec<Vec<usize>> {
             _ => it.is_outline,
         })
     });
+    let (keep, apart) = reached_from(items, seed_index, aligned, outlines);
+    rest.extend(apart);
     let mut out = vec![keep];
     if !rest.is_empty() {
-        out.extend(refine(items, rest));
+        out.extend(refine_on(items, rest, outlines));
     }
     out
+}
+
+/// Splits `members` into those lying within [`REFINE_LATERAL_M`] of the member `seed` or of
+/// one another in a chain from it, and the others: a structure reaches as far along its line
+/// as it does to the side. Two decks on one of `outlines` reach each other whichever way the
+/// ring itself is taken to head.
+fn reached_from(
+    items: &[Item<'_>],
+    seed: usize,
+    members: Vec<usize>,
+    outlines: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
+    let linked = |i: usize, j: usize| {
+        let (Some(a), Some(b)) = (items.get(i), items.get(j)) else {
+            return false;
+        };
+        let on = |o: &usize| {
+            items
+                .get(*o)
+                .is_some_and(|o| related(a, o) && related(b, o))
+        };
+        min_gap_m(&a.xy, &b.xy) <= REFINE_LATERAL_M || related(a, b) || outlines.iter().any(on)
+    };
+    let mut reached: Vec<usize> = vec![seed];
+    let mut pending = vec![seed];
+    while let Some(i) = pending.pop() {
+        for &j in &members {
+            if !reached.contains(&j) && linked(i, j) {
+                reached.push(j);
+                pending.push(j);
+            }
+        }
+    }
+    members.into_iter().partition(|i| reached.contains(i))
 }
 
 fn union_shared_nodes(items: &[Item<'_>], dsu: &mut Dsu) {
