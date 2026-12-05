@@ -35,7 +35,7 @@ done
 grep -q '{{#include generated/coverage.md:candidates}}' book/src/coverage.md \
     || report "book/src/coverage.md does not include the generated candidate table"
 # A table row that starts with a code-quoted region slug is a hand-typed region row.
-if hits=$(grep -nE '^\| *`[a-z]{2,3}-[a-z0-9-]+` *\|' book/src/*.md); then
+if hits=$(grep -nE '^\| *`[a-z0-9]+(-[a-z0-9]+)+` *\|' book/src/*.md); then
     report "hand-typed region table rows:"$'\n'"$hits"
 fi
 if [ -n "$(git ls-files book/src/generated)" ]; then

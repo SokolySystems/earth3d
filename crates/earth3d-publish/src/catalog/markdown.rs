@@ -31,7 +31,7 @@ fn roads_cell(facts: &BuiltFacts) -> String {
     let net = &facts.network;
     match net.lane_tagged_share() {
         Some(share) => format!(
-            "{:.1} km carriageway, {:.0}% with tagged lanes",
+            "{:.1} km · {:.0}% lanes tagged",
             net.carriageway_km,
             share * 100.0
         ),
@@ -75,7 +75,7 @@ fn links_cell(entry: &PackCatalogEntry, urls: &PackUrls) -> String {
 /// tables, because one holding both is wider than a book page.
 fn built_tables(catalog: &GlobalPackCatalog) -> String {
     let mut facts_table = String::from(
-        "| Region | Buildings | Tallest | Roads | Bridges / tunnel portals | Served | Built | Open |\n\
+        "| Region | Buildings | Tallest | Carriageway | Bridges / portals | Served | Built | Open |\n\
          |---|--:|--:|---|--:|--:|---|---|\n",
     );
     let mut sources_table = String::from(

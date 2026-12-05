@@ -285,7 +285,7 @@ fn markdown_tables_are_generated_from_catalog_facts() {
     for fact in [
         "| 42 |",
         "541.3 m",
-        "8.0 km carriageway, 25% with tagged lanes",
+        "8.0 km · 25% lanes tagged",
         "| 3 / 2 |",
         "2026-12-04 `0123456`",
         "[3D Tiles viewer](./photoreal-viewer.html?tileset=./rotterdam-centre/3dtiles/tileset.json)",
