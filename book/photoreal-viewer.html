@@ -488,6 +488,77 @@
     }
 
     // ---------------------------------------------------------------------------------
+    // Occluder depth pre-pass. The logarithmic depth buffer writes gl_FragDepth, which turns
+    // off the GPU's early depth test, so every hidden fragment (back faces, the far side of a
+    // block, ground under buildings) would run the full lit shader. Building depth is drawn
+    // first with a trivial material; the expensive shaders compare against it and discard
+    // hidden fragments before doing any work.
+    // ---------------------------------------------------------------------------------
+    const OCCLUDER_LAYER = 1;
+    // Log-depth units: about 0.3% of the viewing distance, well above float round-off and
+    // well below any real separation between a surface and what hides it
+    const OCCLUSION_EPS = 3e-4;
+    const occluderMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+    const occluderTarget = new THREE.WebGLRenderTarget(1, 1, {
+      format: THREE.RedFormat,
+      depthBuffer: true,
+      depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
+    });
+    const uOccDepth = { value: occluderTarget.depthTexture };
+    const uOccOn = { value: 0.0 };
+
+    function bindOcclusion(shader) {
+      shader.uniforms.uOccDepth = uOccDepth;
+      shader.uniforms.uOccOn = uOccOn;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("void main() {", `uniform sampler2D uOccDepth;
+          uniform float uOccOn;
+          void main() {`)
+        .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+          #ifdef USE_LOGDEPTHBUF
+          if (uOccOn > 0.5) {
+            // Farthest occluder over the pixel and its four neighbours: a fragment is dropped
+            // only when hidden across the whole neighbourhood, so multisampled silhouette
+            // pixels still receive what lies behind them
+            ivec2 occP = ivec2(gl_FragCoord.xy);
+            float occD = texelFetch(uOccDepth, occP, 0).r;
+            occD = max(occD, texelFetch(uOccDepth, occP + ivec2(1, 0), 0).r);
+            occD = max(occD, texelFetch(uOccDepth, occP - ivec2(1, 0), 0).r);
+            occD = max(occD, texelFetch(uOccDepth, occP + ivec2(0, 1), 0).r);
+            occD = max(occD, texelFetch(uOccDepth, occP - ivec2(0, 1), 0).r);
+            if (log2(vFragDepth) * logDepthBufFC * 0.5 > occD + ${OCCLUSION_EPS.toExponential()}) discard;
+          }
+          #endif`);
+    }
+
+    const occluderSize = new THREE.Vector2();
+    function renderOccluderDepth() {
+      if (loadedTiles.building.size === 0) {
+        uOccOn.value = 0.0;
+        return;
+      }
+      renderer.getDrawingBufferSize(occluderSize);
+      if (occluderTarget.width !== occluderSize.x || occluderTarget.height !== occluderSize.y) {
+        occluderTarget.setSize(occluderSize.x, occluderSize.y);
+      }
+      const shadowAuto = renderer.shadowMap.autoUpdate;
+      const background = scene.background;
+      renderer.shadowMap.autoUpdate = false;
+      scene.background = null;
+      scene.overrideMaterial = occluderMaterial;
+      camera.layers.set(OCCLUDER_LAYER);
+      renderer.setRenderTarget(occluderTarget);
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      camera.layers.set(0);
+      scene.overrideMaterial = null;
+      scene.background = background;
+      renderer.shadowMap.autoUpdate = shadowAuto;
+      uOccOn.value = 1.0;
+    }
+
+    // ---------------------------------------------------------------------------------
     // Material: vector water (tiles/water_*.glb)
     // ---------------------------------------------------------------------------------
     const waterMaterial = new THREE.MeshStandardMaterial({
@@ -499,6 +570,7 @@
       side: THREE.DoubleSide,
     });
     waterMaterial.onBeforeCompile = (shader) => {
+      bindOcclusion(shader);
       shader.uniforms.uTime = uSharedTime;
       shader.uniforms.uSunDir = { value: SUN_DIR };
 
@@ -598,9 +670,7 @@
       let geo = mesh.geometry;
       if (!geo.attributes.position || !geo.attributes.color) return;
       if (geo.index) {
-        const flat = geo.toNonIndexed();
-        geo.dispose();
-        geo = flat;
+        geo = geo.toNonIndexed();
         mesh.geometry = geo;
       }
       const pos = geo.attributes.position;
@@ -679,6 +749,7 @@
       side: THREE.DoubleSide,
     });
     cityMaterial.onBeforeCompile = (shader) => {
+      bindOcclusion(shader);
       shader.uniforms.uRoofAerialTex = uRoofAerialTex;
       shader.uniforms.uAerialBounds = uRoofAerialBounds;
       shader.uniforms.uHasAerial = uHasAerial;
@@ -1037,6 +1108,7 @@
     // viewer.centre_line_color in the manifest overrides the derivation.
     const uCentreLineColor = { value: new THREE.Color(0.78, 0.78, 0.74) };
     roadMaterial.onBeforeCompile = (shader) => {
+      bindOcclusion(shader);
       shader.uniforms.uCentreLineColor = uCentreLineColor;
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -1242,6 +1314,7 @@
       const uDetailOnLocal = { value: useDetail ? 1.0 : 0.0 };
       mat.userData.uMaskOnLocal = uMaskOnLocal;
       mat.onBeforeCompile = (shader) => {
+        bindOcclusion(shader);
         shader.uniforms.uWaterMaskTex = uWaterMaskTex;
         shader.uniforms.uWaterMaskOn = uWaterMaskOn;
         shader.uniforms.uMaskRect = uGroundRect;
@@ -2651,6 +2724,25 @@
       return { crown, trunk };
     }
 
+    // Trees are grouped into cells so the renderer can frustum-cull them, and cells beyond the
+    // distance where a crown shrinks below TREE_MIN_PX are skipped; without imagery the bare
+    // ground has nothing else showing parks, so trees reach farther.
+    const TREE_CELL_M = 400;
+    const TREE_CROWN_M = 7;
+    const TREE_MIN_PX = 2;
+    const TREE_BARE_REACH_SCALE = 2.5;
+    const treeCells = [];
+    function updateTreeVisibility() {
+      if (treeCells.length === 0) return;
+      const pxPerRadian = window.innerHeight / THREE.MathUtils.degToRad(camera.fov);
+      let reach = (TREE_CROWN_M * pxPerRadian) / TREE_MIN_PX;
+      if (!(regionCfg?.imagery.length > 0)) reach *= TREE_BARE_REACH_SCALE;
+      for (const cell of treeCells) {
+        const visible = cell.sphere.distanceToPoint(camera.position) < reach;
+        for (const m of cell.meshes) m.visible = visible;
+      }
+    }
+
     async function loadVectorTrees(tilesetAbsUrl) {
       const rows = await fetchJsonOptional(new URL("../trees.json", tilesetAbsUrl).href);
       if (!Array.isArray(rows) || rows.length === 0) return;
@@ -2658,6 +2750,7 @@
       const crownMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 });
       crownMat.envMapIntensity = 0.3;
       crownMat.onBeforeCompile = (shader) => {
+        bindOcclusion(shader);
         shader.vertexShader = shader.vertexShader
           .replace("#include <common>", `#include <common>
             varying vec3 vTreeWorld;`)
@@ -2676,36 +2769,45 @@
             }`);
       };
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3d31, roughness: 1.0, metalness: 0.0 });
-      const crownMesh = new THREE.InstancedMesh(crown, crownMat, rows.length);
-      const trunkMesh = new THREE.InstancedMesh(trunk, trunkMat, rows.length);
-      for (const m of [crownMesh, trunkMesh]) {
-        m.castShadow = true;
-        m.receiveShadow = true;
-        m.frustumCulled = false;
+      trunkMat.onBeforeCompile = bindOcclusion;
+      const cells = new Map();
+      for (const row of rows) {
+        const p = lonLatToScene(row[0], row[1], Math.max(row[2], 0.5) - 0.2);
+        const key = `${Math.floor(p.x / TREE_CELL_M)},${Math.floor(p.z / TREE_CELL_M)}`;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push({ row, p });
       }
       const palette = ["#3b5a28", "#466a2f", "#527538", "#34502a", "#5c7a3a", "#40602e", "#6a7d3e"].map((c) => new THREE.Color(c));
       const dummy = new THREE.Object3D();
       const tint = new THREE.Color();
-      for (let i = 0; i < rows.length; i++) {
-        const [lon, lat, elev, radius, seed] = rows[i];
-        const s = Math.floor(seed) >>> 0;
-        const p = lonLatToScene(lon, lat, Math.max(elev, 0.5) - 0.2);
-        const k = 0.88 + ((s % 17) / 17) * 0.3;
-        const kh = 0.85 + (((s >>> 4) % 13) / 13) * 0.35;
-        dummy.position.set(p.x, p.y, p.z);
-        dummy.rotation.set(0, (s % 360) * (Math.PI / 180.0), 0);
-        dummy.scale.set(radius * k, radius * k * kh, radius * k);
-        dummy.updateMatrix();
-        crownMesh.setMatrixAt(i, dummy.matrix);
-        trunkMesh.setMatrixAt(i, dummy.matrix);
-        tint.copy(palette[s % palette.length]).multiplyScalar(0.9 + ((s >>> 8) % 7) * 0.035);
-        crownMesh.setColorAt(i, tint);
+      for (const members of cells.values()) {
+        const crownMesh = new THREE.InstancedMesh(crown, crownMat, members.length);
+        const trunkMesh = new THREE.InstancedMesh(trunk, trunkMat, members.length);
+        members.forEach(({ row, p }, i) => {
+          const [, , , radius, seed] = row;
+          const s = Math.floor(seed) >>> 0;
+          const k = 0.88 + ((s % 17) / 17) * 0.3;
+          const kh = 0.85 + (((s >>> 4) % 13) / 13) * 0.35;
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, (s % 360) * (Math.PI / 180.0), 0);
+          dummy.scale.set(radius * k, radius * k * kh, radius * k);
+          dummy.updateMatrix();
+          crownMesh.setMatrixAt(i, dummy.matrix);
+          trunkMesh.setMatrixAt(i, dummy.matrix);
+          tint.copy(palette[s % palette.length]).multiplyScalar(0.9 + ((s >>> 8) % 7) * 0.035);
+          crownMesh.setColorAt(i, tint);
+        });
+        for (const m of [crownMesh, trunkMesh]) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+          m.instanceMatrix.needsUpdate = true;
+          m.computeBoundingSphere();
+          scene.add(m);
+        }
+        if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+        treeCells.push({ meshes: [crownMesh, trunkMesh], sphere: crownMesh.boundingSphere });
       }
-      crownMesh.instanceMatrix.needsUpdate = true;
-      trunkMesh.instanceMatrix.needsUpdate = true;
-      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-      scene.add(trunkMesh);
-      scene.add(crownMesh);
+      updateTreeVisibility();
       loadedTreeCount = rows.length;
       updateStatusLine("Ready");
     }
@@ -2844,6 +2946,40 @@
         const i = drapedRoadMeshes.indexOf(obj);
         if (i >= 0) drapedRoadMeshes.splice(i, 1);
         obj.geometry.dispose();
+        obj.userData.baseGeo?.dispose();
+      });
+    }
+
+    // Roof-edge detail (parapet rim and shade, wall coping) needs per-corner data and therefore
+    // un-indexed geometry, about 1.8x the vertices. Only tiles close enough for a ~1 m band to
+    // cover a pixel carry it; the rest draw their indexed original. A few tiles convert per
+    // tick so approaching a district never stalls a frame.
+    const ROOF_DETAIL_FEATURE_M = 1.2;
+    const ROOF_DETAIL_PER_TICK = 2;
+    function updateRoofDetail() {
+      const pxPerRadian = window.innerHeight / THREE.MathUtils.degToRad(camera.fov);
+      const reach = ROOF_DETAIL_FEATURE_M * pxPerRadian;
+      const upgrades = [];
+      for (const entry of loadedTiles.building.values()) {
+        const d = entry.leaf.box.distanceToPoint(camera.position);
+        if (d < reach && !entry.detailed) upgrades.push({ entry, d });
+        else if (d > reach * 1.25 && entry.detailed) setRoofDetail(entry, false);
+      }
+      upgrades.sort((a, b) => a.d - b.d);
+      for (const { entry } of upgrades.slice(0, ROOF_DETAIL_PER_TICK)) setRoofDetail(entry, true);
+    }
+
+    function setRoofDetail(entry, on) {
+      entry.detailed = on;
+      entry.group.traverse((obj) => {
+        const base = obj.userData.baseGeo;
+        if (!obj.isMesh || !base) return;
+        if (on && obj.geometry === base) {
+          addRoofEdgeAttribute(obj);
+        } else if (!on && obj.geometry !== base) {
+          obj.geometry.dispose();
+          obj.geometry = base;
+        }
       });
     }
 
@@ -2922,7 +3058,10 @@
         rootGroup.updateMatrixWorld(true);
         rootGroup.traverse((obj) => {
           if (!obj.isMesh) return;
-          if (kind === "building") addRoofEdgeAttribute(obj);
+          if (kind === "building") {
+            obj.userData.baseGeo = obj.geometry;
+            obj.layers.enable(OCCLUDER_LAYER);
+          }
           if (kind === "roads") {
             if (!prepareRoadMesh(obj)) obj.visible = false;
             return;
@@ -2935,7 +3074,7 @@
         });
         scene.add(rootGroup);
         if (loadedTiles[kind]) {
-          loadedTiles[kind].set(leaf.uri, { group: rootGroup, lastUsedTick: streamTick });
+          loadedTiles[kind].set(leaf.uri, { group: rootGroup, lastUsedTick: streamTick, leaf });
           evictExcessTiles(kind);
         } else {
           pinnedGroups.set(leaf.uri, rootGroup);
@@ -3170,8 +3309,11 @@
           lastDetailUpdate = t;
           updateDetailLevels();
           updateTerrainLod();
+          updateTreeVisibility();
+          updateRoofDetail();
         }
       }
+      renderOccluderDepth();
       renderer.render(scene, camera);
     }
     animate();
