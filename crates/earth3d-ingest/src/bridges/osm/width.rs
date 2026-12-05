@@ -17,15 +17,56 @@ const MAX_WIDTH_M: f32 = 80.0;
 
 /// Ways whose edges are further apart than this belong to different structures.
 const MAX_GAP_M: f64 = 6.0;
+/// Ways of another kind than the deck's main one widen it when together they run along at least
+/// this share of the central span: a sidewalk does, a station platform or a road passing a
+/// footbridge for a stretch does not.
+const MIN_OCCUPANCY: f64 = 0.5;
+/// A track or platform widens a deck when the ways in its own lane run along at least this
+/// share of the length of the busiest lane: a siding or the approach of a neighbouring line
+/// alongside for a stretch does not. Carriageways and paths stay whole, since the pieces of one
+/// are mapped with differing widths along the same deck.
+const MIN_LANE_SHARE: f64 = 0.25;
+const PATH_CLASSES: [&str; 6] = [
+    "footway",
+    "cycleway",
+    "path",
+    "pedestrian",
+    "bridleway",
+    "steps",
+];
+
+/// What a carried way is for; a deck is built for one of these and may take others along.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Road,
+    Path,
+    Track,
+    Platform,
+}
+
+impl Kind {
+    fn of(way: &OsmWay) -> Self {
+        match (way.tag("highway"), way.tag("railway")) {
+            (Some(h), _) if PATH_CLASSES.contains(&h) => Self::Path,
+            (Some(_), _) => Self::Road,
+            (None, Some("platform")) => Self::Platform,
+            (None, _) => Self::Track,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;
 
-struct Carried {
+pub(super) struct Carried {
+    way_id: i64,
     v: f64,
     width: f64,
     /// Sampled length inside the central span, used to pick the dominant contiguous group.
     len: f64,
+    /// Metres of the way inside the central span.
+    run: f64,
+    kind: Kind,
 }
 
 impl Carried {
@@ -34,6 +75,10 @@ impl Carried {
     }
     fn hi(&self) -> f64 {
         self.v + self.width * 0.5
+    }
+    /// Whether this is the cross-section entry of `way`.
+    pub(super) fn is(&self, way: &OsmWay) -> bool {
+        self.way_id == way.id
     }
 }
 
@@ -66,36 +111,115 @@ pub(super) fn carried_span(
     deck_ways: &[&OsmWay],
     axis: &Axis,
     frame: &LocalFrame,
-    (datum, wander_m): (&dyn Fn(f64) -> f64, f64),
+    line: (&dyn Fn(f64) -> f64, f64),
 ) -> Option<(f64, f64)> {
-    let carried: Vec<Carried> = deck_ways
-        .iter()
-        .filter_map(|w| central_lateral(w, axis, frame, (datum, wander_m)))
-        .collect();
-    (!carried.is_empty()).then(|| dominant_span(carried))
+    let carried = carried_ways(deck_ways, axis, frame, line);
+    (!carried.is_empty()).then(|| span(&carried))
+}
+
+/// The ways making up the cross-section measured from the line `datum`, as [`carried_span`]
+/// measures it; empty when no way keeps a constant offset from that line.
+pub(super) fn carried_ways(
+    deck_ways: &[&OsmWay],
+    axis: &Axis,
+    frame: &LocalFrame,
+    (datum, wander_m): (&dyn Fn(f64) -> f64, f64),
+) -> Vec<Carried> {
+    dominant(
+        deck_ways
+            .iter()
+            .filter_map(|w| central_lateral(w, axis, frame, (datum, wander_m)))
+            .collect(),
+    )
+}
+
+/// Whether `way` keeps a constant offset from the straight axis, so that the cross-section
+/// measured there accounts for it.
+pub(super) fn holds_axis(way: &OsmWay, axis: &Axis, frame: &LocalFrame) -> bool {
+    central_lateral(way, axis, frame, (&|_| 0.0, MAX_LATERAL_STD_M)).is_some()
 }
 
 /// Lateral extent of the contiguous run of ways (no gap above [`MAX_GAP_M`]) carrying the most
 /// length, so a neighbouring street or structure that merely lies close is not counted.
-fn dominant_span(mut carried: Vec<Carried>) -> (f64, f64) {
+#[cfg(test)]
+fn dominant_span(carried: Vec<Carried>) -> (f64, f64) {
+    span(&dominant(carried))
+}
+
+/// The contiguous run of ways (no gap above [`MAX_GAP_M`]) carrying the most length.
+fn dominant(mut carried: Vec<Carried>) -> Vec<Carried> {
     carried.sort_by(|a, b| a.lo().total_cmp(&b.lo()));
-    let mut best = (0.0, 0.0, f64::NEG_INFINITY);
-    let mut cur: Option<(f64, f64, f64)> = None;
-    for c in &carried {
-        cur = match cur {
-            Some((lo, hi, w)) if c.lo() - hi <= MAX_GAP_M => Some((lo, hi.max(c.hi()), w + c.len)),
-            done => {
-                if let Some(g) = done.filter(|g| g.2 > best.2) {
-                    best = g;
-                }
-                Some((c.lo(), c.hi(), c.len))
+    let mut best = (0, 0, f64::NEG_INFINITY);
+    let (mut start, mut hi, mut len) = (0, f64::NEG_INFINITY, 0.0);
+    for (i, c) in carried.iter().enumerate() {
+        if i > start && c.lo() - hi > MAX_GAP_M {
+            if len > best.2 {
+                best = (start, i, len);
             }
-        };
+            (start, hi, len) = (i, f64::NEG_INFINITY, 0.0);
+        }
+        hi = hi.max(c.hi());
+        len += c.len;
     }
-    if let Some(g) = cur.filter(|g| g.2 > best.2) {
-        best = g;
+    if len > best.2 {
+        best = (start, carried.len(), len);
     }
-    (best.0, best.1)
+    carried.drain(best.0..best.1).collect()
+}
+
+/// Outer edges of `carried`.
+pub(super) fn span<'a>(carried: impl IntoIterator<Item = &'a Carried>) -> (f64, f64) {
+    carried
+        .into_iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| {
+            (lo.min(c.lo()), hi.max(c.hi()))
+        })
+}
+
+/// Share of the central span of `axis` along which the busiest lane of `carried` runs.
+pub(super) fn coverage(carried: &[Carried], axis: &Axis) -> f64 {
+    let central = (1.0 - 2.0 * CENTRAL_MARGIN) * axis.length();
+    let lane = |c: &Carried| -> f64 {
+        let beside = carried.iter().filter(|o| o.lo() <= c.v && c.v <= o.hi());
+        beside.map(|o| o.run).sum()
+    };
+    carried.iter().map(lane).fold(0.0, f64::max) / central.max(f64::MIN_POSITIVE)
+}
+
+/// Outer edges of the ways of the kind running furthest along the central span of `axis`,
+/// and of every other kind running along at least [`MIN_OCCUPANCY`] of that span, without the
+/// rail lanes running along less than [`MIN_LANE_SHARE`] of the busiest lane.
+pub(super) fn settled_span(carried: &[Carried], axis: &Axis) -> (f64, f64) {
+    settled(carried, (1.0 - 2.0 * CENTRAL_MARGIN) * axis.length())
+}
+
+fn settled(carried: &[Carried], central: f64) -> (f64, f64) {
+    let run = |kind: Kind| -> f64 {
+        let of_kind = carried.iter().filter(|c| c.kind == kind);
+        of_kind.map(|c| c.run).sum()
+    };
+    let main = carried
+        .iter()
+        .map(|c| c.kind)
+        .max_by(|a, b| run(*a).total_cmp(&run(*b)));
+    let kept: Vec<&Carried> = carried
+        .iter()
+        .filter(|c| Some(c.kind) == main || run(c.kind) >= MIN_OCCUPANCY * central)
+        .collect();
+    let lane = |c: &Carried| -> f64 {
+        let beside = kept
+            .iter()
+            .filter(|o| o.kind == c.kind && o.lo() <= c.v && c.v <= o.hi());
+        beside.map(|o| o.run).sum()
+    };
+    let busiest = kept
+        .iter()
+        .map(|c| lane(c))
+        .fold(0.0, f64::max)
+        .min(central);
+    span(kept.iter().copied().filter(|c| {
+        !matches!(c.kind, Kind::Track | Kind::Platform) || lane(c) >= MIN_LANE_SHARE * busiest
+    }))
 }
 
 fn central_lateral(
@@ -107,6 +231,7 @@ fn central_lateral(
     let len = axis.length();
     let step = (len / 8.0).clamp(1.0, SAMPLE_STEP_M);
     let mut vs: Vec<f64> = Vec::new();
+    let mut run = 0.0;
     for pair in way.geom.windows(2) {
         let (a, b) = (frame.to_xy(*pair.first()?), frame.to_xy(*pair.get(1)?));
         let seg = (b.0 - a.0).hypot(b.1 - a.1);
@@ -116,6 +241,7 @@ fn central_lateral(
             let (u, v) = axis.to_uv((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
             if u - axis.u0 >= CENTRAL_MARGIN * len && axis.u1 - u >= CENTRAL_MARGIN * len {
                 vs.push(v - datum(u));
+                run += seg / steps as f64;
             }
         }
     }
@@ -129,8 +255,11 @@ fn central_lateral(
     let mean = vs.iter().sum::<f64>() / n;
     let std = (vs.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
     (std <= wander_m).then(|| Carried {
+        way_id: way.id,
         v: mean,
         width: f64::from(class_width_m(way)),
         len: n * step,
+        run,
+        kind: Kind::of(way),
     })
 }

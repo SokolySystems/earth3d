@@ -3,9 +3,10 @@
 
 use earth3d_core::LonLat;
 
-use super::width::{carried_span, straight_width, width_of};
+use super::width::{
+    carried_ways, coverage, holds_axis, settled_span, span, straight_width, width_of,
+};
 use crate::bridges::axis::Axis;
-use crate::bridges::typology::class_width_m;
 use crate::local_frame::LocalFrame;
 use crate::osm_infra::OsmWay;
 
@@ -22,11 +23,15 @@ const MAX_WANDER_M: f64 = 2.5;
 /// Share of the ways' length that must hold a constant offset from the course for the deck to
 /// take it: ways curving apart have a course between them that none of them runs along.
 const MIN_FOLLOWING: f64 = 0.5;
-/// Ways of neighbouring structures can run parallel once the course is straightened and stretch
-/// the cross-section over them: a deck that would come out more than this many times wider than
-/// its cross-section on the straight axis keeps that axis. A path alone on the straight axis
-/// understates that cross-section, which is never narrower than the widest way carried.
-const MAX_WIDENING: f32 = 2.6;
+/// Share of the central span the cross-section along the course must run along: a course held
+/// over a short stretch only is pieced together across the gaps and is not the deck's line.
+const MIN_COVERAGE: f64 = 0.5;
+/// The course moves a deck, it does not add to what the deck carries: where the straight axis
+/// accounts for every way of the cross-section found along the course, a cross-section wider
+/// than the straight one by more than this factor and [`WIDENING_MARGIN_M`] has taken in a
+/// neighbouring structure, and the deck keeps the straight axis.
+const MAX_WIDENING: f32 = 1.3;
+const WIDENING_MARGIN_M: f32 = 2.0;
 /// Vertices this close to the chord of their neighbours add nothing to the line.
 const SIMPLIFY_TOL_M: f64 = 0.4;
 
@@ -72,8 +77,11 @@ impl Course {
 }
 
 /// Centre line through the carriageways of `deck_ways`, or `None` when they bend less than
-/// [`MIN_BEND_M`] between the ends of `axis`, do not share one course, or span more than
-/// [`MAX_WIDENING`] times the cross-section found on the straight axis.
+/// [`MIN_BEND_M`] between the ends of `axis`, do not share one course, hold it over less than
+/// [`MIN_COVERAGE`] of the central span, or span materially more
+/// than a cross-section the straight axis accounts for. Ways the bend hides from the straight
+/// axis leave nothing to compare with; the deck is then as wide as the ways of its main kind and
+/// of the kinds running most of its length beside them.
 pub(in crate::bridges) fn alignment(
     deck_ways: &[&OsmWay],
     axis: &Axis,
@@ -88,16 +96,25 @@ pub(in crate::bridges) fn alignment(
     if course.bend() < MIN_BEND_M || following(&tracks, &course) < MIN_FOLLOWING {
         return None;
     }
-    let (lo, hi) = carried_span(deck_ways, axis, frame, (&|u| course.at(u), MAX_WANDER_M))?;
-    let (centre, width_m) = (0.5 * (lo + hi), width_of(lo, hi));
-    let widest = deck_ways
-        .iter()
-        .map(|w| class_width_m(w))
-        .fold(0.0, f32::max);
-    let straight = straight_width(deck_ways, axis, frame).map(|w| w.max(widest));
-    if straight.is_some_and(|w| width_m > MAX_WIDENING * w) {
+    let carried = carried_ways(deck_ways, axis, frame, (&|u| course.at(u), MAX_WANDER_M));
+    if carried.is_empty() || coverage(&carried, axis) < MIN_COVERAGE {
         return None;
     }
+    let accounted = deck_ways
+        .iter()
+        .filter(|w| carried.iter().any(|c| c.is(w)))
+        .all(|w| holds_axis(w, axis, frame));
+    let (lo, hi) = match straight_width(deck_ways, axis, frame).filter(|_| accounted) {
+        Some(straight) => {
+            let (lo, hi) = span(&carried);
+            if width_of(lo, hi) > MAX_WIDENING * straight + WIDENING_MARGIN_M {
+                return None;
+            }
+            (lo, hi)
+        }
+        None => settled_span(&carried, axis),
+    };
+    let (centre, width_m) = (0.5 * (lo + hi), width_of(lo, hi));
     let track: Vec<(f64, f64)> = course
         .v
         .iter()

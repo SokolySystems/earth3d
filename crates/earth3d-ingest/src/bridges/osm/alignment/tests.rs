@@ -172,19 +172,52 @@ fn ingest_lays_a_girder_deck_on_the_bend_and_a_truss_span_on_the_axis() {
     );
 }
 
+/// A way `side_m` north of a line swinging `rise_m` off the chord, from `from_m` to `to_m` east.
+fn beside(
+    id: i64,
+    highway: &str,
+    (rise_m, side_m): (f64, f64),
+    (from_m, to_m): (f64, f64),
+) -> OsmWay {
+    let pts: Vec<(f64, f64)> = (0..=35)
+        .map(|i| from_m + (to_m - from_m) * f64::from(i) / 35.0)
+        .map(|e| (e, swing(e) * rise_m / RISE_M + side_m))
+        .collect();
+    way(id, &[("highway", highway), ("bridge", "yes")], &pts)
+}
+
 #[test]
-fn a_cross_section_far_wider_than_the_straight_one_keeps_the_straight_axis() {
-    // Only the short way at the crown holds its offset from the straight axis; straightening
-    // the course adds the full-length ways either side of it.
+fn a_carriageway_alongside_a_path_does_not_widen_a_deck_the_straight_axis_accounts_for() {
+    // The straight axis sees the path and the carriageway and finds them apart; along the
+    // course the carriageway lies within reach of the path.
+    let bend = 40.0;
+    let path = beside(1, "footway", (bend, 0.0), (0.0, SPAN_M));
+    let road = beside(2, "motorway", (bend, -11.0), (140.0, 250.0));
+    assert_eq!(fitted(&[path.clone(), road]), None);
+    let alone = fitted(&[path]).expect("a path on its own follows its course");
+    assert!((alone.width_m - 5.0).abs() < 0.1, "{}", alone.width_m);
+}
+
+#[test]
+fn a_carriageway_alongside_for_a_stretch_does_not_widen_a_deck_hidden_from_the_straight_axis() {
+    let path = beside(1, "footway", (RISE_M, 0.0), (0.0, SPAN_M));
+    let road = beside(2, "motorway", (RISE_M, -11.0), (200.0, 330.0));
+    let found = fitted(&[path.clone(), road]).expect("alignment");
+    assert!((found.width_m - 5.0).abs() < 0.1, "{}", found.width_m);
+    for p in &path.geom {
+        let off = off_line(&found.line, *p);
+        assert!(off < 1.0, "path vertex {off} m off the deck line");
+    }
+}
+
+#[test]
+fn a_course_held_over_a_short_stretch_keeps_the_straight_axis() {
     let ways = [
-        along_swing(1, "service", 9.0, (0.0, SPAN_M)),
-        along_swing(2, "service", 0.0, (0.0, SPAN_M)),
-        along_swing(3, "service", -9.0, (0.0, SPAN_M)),
-        along_swing(4, "service", 0.0, (300.0, 400.0)),
+        beside(1, "primary", (RISE_M, 0.0), (0.0, 130.0)),
+        beside(2, "primary", (RISE_M, 0.0), (300.0, 400.0)),
+        beside(3, "primary", (RISE_M, 0.0), (570.0, SPAN_M)),
     ];
     assert_eq!(fitted(&ways), None);
-    let outer = fitted(&ways[..3]).expect("no straight cross-section to compare with");
-    assert!((outer.width_m - 23.0).abs() < 1.5, "{}", outer.width_m);
 }
 
 #[test]
