@@ -38,3 +38,23 @@ fn error_body_is_reduced_to_its_code() {
     assert_eq!(s3_error_code(body), "(SignatureDoesNotMatch)");
     assert_eq!(s3_error_code("not xml"), "");
 }
+
+#[test]
+fn put_signature_matches_an_independent_sigv4_implementation() {
+    // Reference value from a separate implementation that reproduces the PUT Object example
+    // signature in the Amazon S3 SigV4 documentation.
+    let sig = sigv4_put_signature(
+        "acct.r2.cloudflarestorage.com",
+        "/tiles/earth3d/x/buildings.pmtiles",
+        "auto",
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072",
+        "20130524",
+        "20130524T000000Z",
+    )
+    .expect("signature");
+    assert_eq!(
+        sig,
+        "ffd5865499e7eb539fd465d62b879df6acdc074573cdf83adefbbd4bb1d35890"
+    );
+}

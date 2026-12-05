@@ -275,6 +275,8 @@ fn s3_error_code(body: &str) -> String {
         .map_or_else(String::new, |(code, _)| format!("({code})"))
 }
 
+const SIGNED_HEADERS: &str = "host;x-amz-content-sha256;x-amz-date";
+
 struct SigV4Headers {
     amz_date: String,
     authorization: String,
@@ -300,11 +302,41 @@ fn sign_sigv4_put(
         reason: err.to_string(),
     })?;
 
+    let scope = format!("{date_stamp}/{region}/s3/aws4_request");
+    let signature = sigv4_put_signature(
+        host,
+        canonical_uri,
+        region,
+        secret_key,
+        payload_sha256,
+        &date_stamp,
+        &amz_date,
+    )?;
+    let signed_headers = SIGNED_HEADERS;
+
+    let authorization = format!(
+        "AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    );
+    Ok(SigV4Headers {
+        amz_date,
+        authorization,
+    })
+}
+
+/// SigV4 signature of a path-style `PUT` that signs the host, payload hash and timestamp.
+fn sigv4_put_signature(
+    host: &str,
+    canonical_uri: &str,
+    region: &str,
+    secret_key: &str,
+    payload_sha256: &str,
+    date_stamp: &str,
+    amz_date: &str,
+) -> Result<String, PublishError> {
     let canonical_headers =
         format!("host:{host}\nx-amz-content-sha256:{payload_sha256}\nx-amz-date:{amz_date}\n");
-    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
     let canonical_req =
-        format!("PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_sha256}");
+        format!("PUT\n{canonical_uri}\n\n{canonical_headers}\n{SIGNED_HEADERS}\n{payload_sha256}");
     let req_hash = hex_sha256(canonical_req.as_bytes());
     let scope = format!("{date_stamp}/{region}/s3/aws4_request");
     let string_to_sign = format!("AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{req_hash}");
@@ -317,15 +349,7 @@ fn sign_sigv4_put(
     let k_service = hmac_sha256(&k_region, b"s3")?;
     let k_signing = hmac_sha256(&k_service, b"aws4_request")?;
     let sig_bytes = hmac_sha256(&k_signing, string_to_sign.as_bytes())?;
-    let signature = to_hex(&sig_bytes);
-
-    let authorization = format!(
-        "AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
-    );
-    Ok(SigV4Headers {
-        amz_date,
-        authorization,
-    })
+    Ok(to_hex(&sig_bytes))
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Result<Vec<u8>, PublishError> {
