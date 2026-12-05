@@ -4,6 +4,8 @@ use earth3d_core::{BridgeStyle, GeoBbox, LonLat};
 
 use super::*;
 
+mod contiguity;
+
 const LAT0: f64 = 10.0;
 const LON0: f64 = 5.0;
 
