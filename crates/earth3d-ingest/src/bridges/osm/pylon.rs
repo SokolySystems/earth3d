@@ -60,3 +60,30 @@ pub(super) fn infer_pylon(supports: &[Support], axis: &Axis) -> Option<Support> 
         material: None,
     })
 }
+
+/// Supports closer than this along the axis are one station (twin legs of a pier or pylon).
+const SAME_STATION_M: f64 = 5.0;
+
+/// Longest span adjacent to the pylon at `tower_u`: the stay-supported main span. Stations are the
+/// deck ends and every mapped pier, abutment or pylon.
+pub(super) fn main_span_m(supports: &[Support], axis: &Axis, tower_u: f64) -> Option<f64> {
+    let mut stations: Vec<f64> = supports
+        .iter()
+        .map(|s| axis.to_uv(s.xy).0)
+        .filter(|u| *u > axis.u0 && *u < axis.u1)
+        .chain([axis.u0, axis.u1, tower_u])
+        .collect();
+    stations.sort_by(f64::total_cmp);
+    stations.dedup_by(|b, a| *b - *a < SAME_STATION_M);
+    let at = stations
+        .iter()
+        .position(|u| (u - tower_u).abs() < SAME_STATION_M)?;
+    let before = at
+        .checked_sub(1)
+        .and_then(|i| stations.get(i))
+        .and_then(|u| Some(stations.get(at)? - u));
+    let after = stations
+        .get(at.wrapping_add(1))
+        .and_then(|u| Some(u - stations.get(at)?));
+    before.into_iter().chain(after).reduce(f64::max)
+}

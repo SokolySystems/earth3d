@@ -108,6 +108,7 @@ fn beam_at(lon: f64, id: &str) -> earth3d_core::BridgeSpec {
         deck_clearance_m: 12.0,
         approach_elev_m: 4.0,
         deck_levels: 1,
+        lower_deck: None,
         has_central_promenade: false,
         cable_count: 2,
         tower_fractions: Vec::new(),

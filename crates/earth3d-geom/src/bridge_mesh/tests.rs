@@ -37,6 +37,7 @@ pub(super) fn stone_suspension() -> BridgeSpec {
         deck_clearance_m: 41.0,
         approach_elev_m: 14.0,
         deck_levels: 1,
+        lower_deck: None,
         has_central_promenade: true,
         cable_count: 4,
         tower_fractions: vec![0.34, 0.66],
@@ -147,4 +148,46 @@ fn anchorage_carries_pilasters_and_recessed_niches() {
         .filter(|c| c[3] == BRIDGE_STRUCT_ALPHA && c[0] < 110)
         .count();
     assert!(dark > 0, "niche panels use a darker stone shade");
+}
+
+#[test]
+fn stacked_bridge_hangs_a_lower_deck_inside_the_same_truss() {
+    let mut br = stone_suspension();
+    br.has_central_promenade = false;
+    br.deck_levels = 2;
+    br.lower_deck = Some(earth3d_core::LowerDeck {
+        width_m: 20.0,
+        drop_m: 7.0,
+    });
+    let mesh = generate_bridges_mesh(std::slice::from_ref(&br), (10.0, 0.0, 0.0));
+    let deck_y: Vec<f32> = mesh
+        .positions
+        .iter()
+        .zip(&mesh.colors)
+        .filter(|(_, c)| c[3] == BRIDGE_DECK_ALPHA)
+        .map(|(p, _)| p[1])
+        .collect();
+    let top = deck_y.iter().copied().fold(f32::MIN, f32::max);
+    assert!((top - br.deck_clearance_m).abs() < 0.5, "main deck {top}");
+    assert!(
+        deck_y.iter().any(|y| (y - (top - 7.0)).abs() < 0.5),
+        "no roadway 7 m below the main deck"
+    );
+    // Where the main deck descends to its approaches the lower roadway has left the structure.
+    let lowest = deck_y.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        lowest >= br.approach_elev_m - 1e-3,
+        "lower deck dips to {lowest}, below its approaches"
+    );
+    let lowest_struct = mesh
+        .positions
+        .iter()
+        .zip(&mesh.colors)
+        .filter(|(p, c)| c[3] == BRIDGE_STRUCT_ALPHA && p[1] > top - 20.0)
+        .map(|(p, _)| p[1])
+        .fold(f32::MAX, f32::min);
+    assert!(
+        lowest_struct < top - 7.0 - 1.4,
+        "truss chord {lowest_struct} above the lower deck"
+    );
 }

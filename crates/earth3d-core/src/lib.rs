@@ -19,7 +19,7 @@ pub mod viewer;
 pub mod water;
 
 pub use archive::{BoundingVolume, TileContent, TilesetAsset, TilesetJson, TilesetTile};
-pub use bridge::{BridgeMaterial, BridgeSpec, BridgeStyle};
+pub use bridge::{BridgeMaterial, BridgeSpec, BridgeStyle, LowerDeck};
 pub use building::{
     BuildingClass, BuildingRecord, FootprintPolygon, GeoBbox, Lod2Mesh, LonLat, MeshSurfaceKind,
     RoofShape, SourceTier,

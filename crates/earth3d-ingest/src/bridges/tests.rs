@@ -309,6 +309,100 @@ fn pylon_goes_at_the_short_span_end_of_an_interior_long_span() {
     assert_eq!(b.style, BridgeStyle::CableStayed);
     let f = b.tower_fractions.first().copied().unwrap_or(0.0);
     assert!((f - 455.0 / 714.0).abs() < 0.03, "{f}");
+    // A lone pylon over a 280 m main span stands about half that span tall, not a share of the
+    // whole structure with its approaches.
+    assert!(
+        (130.0..=145.0).contains(&b.tower_height_m),
+        "pylon {} m",
+        b.tower_height_m
+    );
+}
+
+#[test]
+fn tagged_pylon_height_and_base_elevation_win_over_the_span_rule() {
+    let ways = [
+        deck(1, 0.0, 714.0, &[("bridge:structure", "cable-stayed")]),
+        pylon(2, 455.0, &[("height", "120"), ("ele", "5")]),
+        pier(3, 175.0),
+    ];
+    let b = one(&ways);
+    assert_eq!(b.style, BridgeStyle::CableStayed);
+    assert!(
+        (b.tower_height_m - 125.0).abs() < 1e-3,
+        "{}",
+        b.tower_height_m
+    );
+}
+
+/// Upper level of two carriageways at `layer` 2 with a lower roadway `lower` beneath.
+fn two_levels(lower: OsmWay) -> Vec<OsmWay> {
+    vec![
+        deck(1, -6.0, 1000.0, &[("layer", "2")]),
+        deck(2, 6.0, 1000.0, &[("layer", "2")]),
+        lower,
+        outline(4, "suspension", 1000.0),
+        pylon(5, 250.0, &[]),
+        pylon(6, 750.0, &[]),
+    ]
+}
+
+#[test]
+fn a_roadway_under_the_span_on_a_lower_layer_is_a_lower_deck() {
+    let b = one(&two_levels(deck(3, 0.0, 1000.0, &[("layer", "1")])));
+    let lower = b.lower_deck.expect("lower deck");
+    assert!((lower.drop_m - 7.0).abs() < 1e-3, "{lower:?}");
+    let ele = |e: &'static str| [("layer", "1"), ("ele", e)];
+    let mut ways = two_levels(deck(3, 0.0, 1000.0, &ele("52")));
+    for w in ways.iter_mut().take(2) {
+        w.tags.insert("ele".to_string(), "60".to_string());
+    }
+    let lower = one(&ways).lower_deck.expect("lower deck");
+    assert!(
+        (lower.drop_m - 8.0).abs() < 1e-3,
+        "ele difference {lower:?}"
+    );
+}
+
+#[test]
+fn single_level_ramps_and_raised_walkways_make_no_lower_deck() {
+    let same_layer = one(&two_levels(deck(3, 0.0, 1000.0, &[("layer", "2")])));
+    assert!(
+        same_layer.lower_deck.is_none(),
+        "{:?}",
+        same_layer.lower_deck
+    );
+    let ramp = way(
+        3,
+        &[
+            ("highway", "primary"),
+            ("bridge", "yes"),
+            ("name", "Span"),
+            ("layer", "1"),
+        ],
+        &[(850.0, 0.0), (1000.0, 0.0)],
+    );
+    let ramp_only = one(&two_levels(ramp));
+    assert!(ramp_only.lower_deck.is_none(), "{:?}", ramp_only.lower_deck);
+    let walkway = [
+        deck(1, 0.0, 1000.0, &[("layer", "1")]),
+        deck(2, 0.0, 1000.0, &[("layer", "2"), ("highway", "footway")]),
+        outline(3, "suspension", 1000.0),
+        pylon(4, 250.0, &[]),
+        pylon(5, 750.0, &[]),
+    ];
+    let raised = one(&walkway);
+    assert!(raised.lower_deck.is_none(), "{:?}", raised.lower_deck);
+}
+
+#[test]
+fn levels_side_by_side_are_not_stacked() {
+    let beside = deck(3, 22.0, 1000.0, &[("layer", "1")]);
+    let ways = two_levels(beside);
+    let bridges = bridges_from_osm(&ways, bbox(), None);
+    assert!(
+        bridges.iter().all(|b| b.lower_deck.is_none()),
+        "{bridges:?}"
+    );
 }
 
 #[test]
@@ -333,6 +427,14 @@ fn stacked_decks_named_by_level_are_one_bridge_on_shared_towers() {
     let b = one(&ways);
     assert_eq!(b.style, BridgeStyle::SteelSuspension);
     assert_eq!(b.tower_coords.len(), 2);
+    let lower = b.lower_deck.expect("stacked levels give a lower deck");
+    assert!((lower.drop_m - 7.0).abs() < 1e-3, "{lower:?}");
+    assert!(
+        lower.width_m <= b.deck_width_m,
+        "{lower:?} vs {}",
+        b.deck_width_m
+    );
+    assert_eq!(b.deck_levels, 2);
 }
 
 #[test]

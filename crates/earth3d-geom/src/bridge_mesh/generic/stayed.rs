@@ -9,6 +9,8 @@ use crate::mesh::BuildingMesh;
 const LEG_R_M: f32 = 2.8;
 const LEG_F_M: f32 = 3.6;
 const CABLE_M: f32 = 0.32;
+/// Shortest mast that still reads as a cable-stayed pylon over the deck.
+const MIN_PYLON_ABOVE_DECK_M: f32 = 28.0;
 const ANCHOR_START_M: f32 = 7.0;
 const CABLE_RGBA: [u8; 4] = [200, 198, 192, crate::bridge_mesh::BRIDGE_STRUCT_ALPHA];
 
@@ -48,8 +50,9 @@ pub(super) fn append_pylons_and_cables(
     if main < 120.0 {
         return None;
     }
-    let height = (main * 0.2).clamp(28.0, 130.0);
+    let fallback = (main * 0.2).clamp(28.0, 130.0);
     for (i, &p) in stations.iter().enumerate() {
+        let height = pylon_height_above_deck(plan, p).unwrap_or(fallback);
         append_pylon(plan, p, height, trim, fid, mesh);
         let next = stations.get(i + 1).map_or(plan.total, |n| *n);
         let prev = i
@@ -70,6 +73,13 @@ pub(super) fn append_pylons_and_cables(
         append_fan(plan, p, -1.0, share(back_gap, i > 0), height, fid, mesh);
     }
     Some((first, last))
+}
+
+/// Height of the pylon at `s` above the deck, from the spec's pylon top when one was ingested.
+pub(super) fn pylon_height_above_deck(plan: &Plan, s: f32) -> Option<f32> {
+    let deck_y = plan.sample_at(s).pos.y;
+    plan.pylon_top_y
+        .map(|top| (top - deck_y).max(MIN_PYLON_ABOVE_DECK_M))
 }
 
 fn frame_at(plan: &Plan, s: f32) -> (Frame, f32) {

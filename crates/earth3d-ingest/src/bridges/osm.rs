@@ -4,6 +4,7 @@
 //! the same code serves every city.
 
 mod assemble;
+mod levels;
 mod pylon;
 mod width;
 
@@ -155,7 +156,11 @@ fn support_of(w: &OsmWay, frame: &LocalFrame) -> Option<Support> {
     Some(Support {
         kind,
         xy: (x, y),
-        height_m: w.tag("height").and_then(parse_metres),
+        // `ele` is the base of the support; tower heights compare against the datum.
+        height_m: w
+            .tag("height")
+            .and_then(parse_metres)
+            .map(|h| h + w.tag("ele").and_then(parse_metres).unwrap_or(0.0)),
         material: w.tag("material").and_then(parse_material),
     })
 }

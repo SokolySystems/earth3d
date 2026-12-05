@@ -36,6 +36,15 @@ pub enum BridgeMaterial {
     Concrete,
 }
 
+/// A second roadway level hung below the main deck inside the same towers, cables and trusses.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LowerDeck {
+    /// Width of the lower roadway in meters.
+    pub width_m: f32,
+    /// Vertical distance from the main deck surface down to the lower deck surface in meters.
+    pub drop_m: f32,
+}
+
 /// Structural parameters defining a navigable 3D bridge aligned in WGS84.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BridgeSpec {
@@ -66,6 +75,9 @@ pub struct BridgeSpec {
     /// Number of vertical roadway decks (`1` or `2`).
     #[serde(default = "default_deck_levels")]
     pub deck_levels: u8,
+    /// Stacked lower roadway, when the carried ways sit on two levels along the same axis.
+    #[serde(default)]
+    pub lower_deck: Option<LowerDeck>,
     /// Whether an elevated timber/pedestrian promenade runs down the deck centerline.
     #[serde(default)]
     pub has_central_promenade: bool,

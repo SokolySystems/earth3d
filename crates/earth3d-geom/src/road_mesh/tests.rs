@@ -323,6 +323,7 @@ fn deck(from_m: f64, to_m: f64, width: f32) -> earth3d_core::BridgeSpec {
         deck_clearance_m: 13.5,
         approach_elev_m: 8.5,
         deck_levels: 1,
+        lower_deck: None,
         has_central_promenade: false,
         cable_count: 2,
         tower_fractions: Vec::new(),

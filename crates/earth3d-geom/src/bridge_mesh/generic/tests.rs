@@ -27,6 +27,7 @@ fn spec(style: BridgeStyle, length_m: f64, profile: Vec<f32>, width: f32) -> Bri
         deck_clearance_m: 13.5,
         approach_elev_m: 8.5,
         deck_levels: 1,
+        lower_deck: None,
         has_central_promenade: false,
         cable_count: 2,
         tower_fractions: Vec::new(),
@@ -225,4 +226,19 @@ fn water_corridor_sites_cover_the_channel_and_not_the_shores() {
             .all(|(p, _)| (0.3 * 900.0..=0.7 * 900.0).contains(&metres(p.lon))),
         "only the wet 30-70 percent of the span is cleared"
     );
+}
+
+#[test]
+fn ingested_pylon_top_sets_the_drawn_pylon_height() {
+    let mut br = spec(
+        BridgeStyle::CableStayed,
+        714.0,
+        channel(37, 2.0, -3.0),
+        29.0,
+    );
+    br.tower_fractions = vec![0.64];
+    br.tower_height_m = 137.0;
+    let mesh = generate_bridges_mesh(std::slice::from_ref(&br), ORIGIN);
+    let top = mesh.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+    assert!((top - 137.0).abs() < 0.5, "pylon top {top}");
 }

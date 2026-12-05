@@ -1386,7 +1386,9 @@
               float a = dot(d, f);
               float r = abs(d.y * f.x - d.x * f.y);
               vec4 cb = uTunnelCutB[i];
-              if (a > -cb.y && a < cb.z && r < cb.x + 0.1 && vTerrWorld.y > cb.w + 0.02) discard;
+              // The floor sinks by cb.z from the street end (a = -len) to the mouth (a = 0)
+              float floorY = cb.w - cb.z * clamp((a + cb.y) / cb.y, 0.0, 1.0);
+              if (a > -cb.y && a < ${TUNNEL_BORE_DEPTH_M.toFixed(1)} && r < cb.x + 0.1 && vTerrWorld.y > floorY + 0.02) discard;
             }`)
           .replace("#include <map_fragment>", `#include <map_fragment>
             #ifdef TERRAIN_PROCEDURAL
@@ -2031,11 +2033,12 @@
       return null;
     }
 
-    // Tunnel portals are modelled flat at the producer's ground height, which the viewer's DEM need
-    // not match. Each portal is lifted or lowered as one piece so its approach meets the viewer's
-    // ground where it joins the street, the terrain under the cutting is graded down to that floor
-    // (a 12 m grid alone could still bulge over a 10 m approach, so the terrain shader also drops
-    // any fragment above the floor inside it), and wing-wall footings follow the ground down.
+    // Tunnel portals are modelled at the producer's ground height, which the viewer's DEM need not
+    // match. Each portal is lifted or lowered as one piece so its approach meets the viewer's
+    // ground where it joins the street, the terrain under the cutting is graded down to the floor
+    // as it sinks towards the mouth (a 12 m grid alone could still bulge over a 10 m approach, so
+    // the terrain shader also drops any fragment above the floor inside it), and wing-wall
+    // footings follow the ground down.
     const TUNNEL_CUT_MAX = 16;
     const TUNNEL_BORE_DEPTH_M = 4.0;
     const TUNNEL_WING_M = 1.6;
@@ -2052,6 +2055,11 @@
       return { a: dx * cut.fx + dz * cut.fz, r: Math.abs(dz * cut.fx - dx * cut.fz) };
     }
 
+    // Approach floors descend from the street end into the cutting.
+    function tunnelFloorDrop(cut, a) {
+      return cut.drop * Math.min(Math.max((a + cut.len) / cut.len, 0), 1);
+    }
+
     function tunnelCutElev(elev, sx, sz) {
       let e = elev;
       for (const cut of tunnelCuts) {
@@ -2061,7 +2069,10 @@
         const dr = Math.max(r - (cut.hw + TUNNEL_WING_M), 0);
         const d = Math.hypot(da, dr);
         if (d > 40) continue;
-        e = Math.min(e, cut.floorElev - 0.05 + d * TUNNEL_CUT_GRADE);
+        // Only the cut itself sinks with the ramp; ground beyond the wing walls is graded from the
+        // street-end floor so the walls retain it rather than a crater opening around the mouth.
+        const sink = dr === 0 ? tunnelFloorDrop(cut, a) : 0;
+        e = Math.min(e, cut.floorElev - sink - 0.05 + d * TUNNEL_CUT_GRADE);
       }
       return e;
     }
@@ -2097,7 +2108,7 @@
             cuts.push({
               mx: mouth.x, mz: mouth.z, ox: outer.x, oz: outer.z, fx: fx / fl, fz: fz / fl, len: fl,
               hw: Math.max(...quad.map((k) => Math.abs(uv.getY(k) * 0.1))),
-              floorY0: (outer.y + mouth.y) * 0.5 - 0.22, floorElev: NaN, floorY: NaN,
+              floorY0: outer.y - 0.22, drop: Math.max(outer.y - mouth.y, 0), floorElev: NaN, floorY: NaN,
             });
           }
         }
@@ -2130,7 +2141,7 @@
         .slice(0, TUNNEL_CUT_MAX);
       near.forEach(({ c }, i) => {
         uTunnelCutA.value[i].set(c.mx, c.mz, c.fx, c.fz);
-        uTunnelCutB.value[i].set(c.hw, c.len, TUNNEL_BORE_DEPTH_M, c.floorY);
+        uTunnelCutB.value[i].set(c.hw, c.len, c.drop, c.floorY);
       });
       uTunnelCutCount.value = near.length;
     }
@@ -2150,7 +2161,7 @@
           if (a < -cut.len - 1 || a > 10 || r > cut.hw + 3.5 || !Number.isFinite(cut.floorY)) continue;
           const y0 = v.y;
           v.y += cut.floorY - cut.floorY0;
-          if (y0 < cut.floorY0 - 0.3) {
+          if (y0 < cut.floorY0 - tunnelFloorDrop(cut, a) - 0.3) {
             const ll = sceneToLonLat(v.x, v.z);
             const sy = terrainSurfaceY(ll.lon, ll.lat);
             if (sy !== null) v.y = Math.min(v.y, sy - 0.5);

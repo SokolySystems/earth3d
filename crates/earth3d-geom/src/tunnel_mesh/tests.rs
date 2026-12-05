@@ -52,7 +52,9 @@ fn each_bore_is_open_and_the_median_is_solid() {
     let tp = twin_bore_portal(2);
     let mesh = generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN);
     let (portal, fwd, right) = portal_frame(&tp);
-    let eye = |r: f32, y: f32| portal + right * r + Vec3::Y * y - fwd * 6.0;
+    let floor =
+        portal::portal_levels(0.0, tp.ground_rise_m, tp.height_m, tp.approach_len_m).mouth_y;
+    let eye = |r: f32, y: f32| portal + right * r + Vec3::Y * (floor + y) - fwd * 6.0;
     for r in [-tp.width_m * 0.25, tp.width_m * 0.25] {
         let hit = first_hit(&mesh, eye(r, 2.0), fwd);
         assert_eq!(hit.map(|h| h.1), Some(TUNNEL_BORE_ALPHA), "bore at r={r}");
@@ -73,8 +75,10 @@ fn wall_top_above_grade(tp: &TunnelPortalSpec, f: f32) -> Option<f32> {
 }
 
 #[test]
-fn at_grade_mouth_has_only_parapet_walls() {
-    let tp = twin_bore_portal(2);
+fn at_grade_mouth_with_a_full_ramp_has_only_parapet_walls() {
+    // A 7 m bore needs 7.2 m of cut, which the 60 m ramp reaches within the grade cap.
+    let mut tp = twin_bore_portal(2);
+    tp.height_m = 7.0;
     for f in [-2.0, -tp.approach_len_m * 0.5, -tp.approach_len_m + 2.0] {
         let top = wall_top_above_grade(&tp, f).expect("wall");
         assert!(top <= 1.6, "wall at {f} stands {top} m above grade");
@@ -134,4 +138,111 @@ fn backing_and_wing_walls_stay_compact() {
     assert!(behind <= 12.0, "backing runs {behind} m behind the face");
     assert!(ahead <= 60.5, "approach runs {ahead} m");
     assert!(side <= tp.width_m * 0.5 + 4.0, "spread {side} m");
+}
+
+/// Highest portal vertex (vent tower excluded) and highest bore vertex above `grade`.
+fn heights_above_grade(tp: &TunnelPortalSpec) -> (f32, f32) {
+    let mut tp = tp.clone();
+    tp.vent_tower_coord = None;
+    let mesh = generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN);
+    let grade = tp.ground_elev_m + tp.ground_rise_m.max(0.0);
+    let top = |bore: bool| {
+        mesh.positions
+            .iter()
+            .zip(&mesh.colors)
+            .filter(|(_, c)| !bore || c[3] == TUNNEL_BORE_ALPHA)
+            .map(|(p, _)| p[1] - grade)
+            .fold(f32::MIN, f32::max)
+    };
+    (top(false), top(true))
+}
+
+#[test]
+fn headwall_on_a_long_approach_never_stands_more_than_a_parapet_above_the_ground() {
+    for (rise, height) in [(0.0, 7.0), (0.0, 6.0), (3.0, 9.5), (14.0, 7.0)] {
+        let mut tp = twin_bore_portal(2);
+        tp.ground_rise_m = rise;
+        tp.height_m = height;
+        tp.approach_len_m = 60.0;
+        let (top, crown) = heights_above_grade(&tp);
+        assert!(
+            top <= 1.5,
+            "rise {rise}: masonry {top} m above the ground at the headwall"
+        );
+        assert!(
+            crown <= top - SPANDREL_FLOOR_M,
+            "rise {rise}: bore crown {crown} m not below the headwall top {top} m"
+        );
+        let lv = portal::portal_levels(tp.ground_elev_m, rise, height, 60.0);
+        assert!(
+            lv.mouth_y <= lv.outer_y,
+            "rise {rise}: road climbs into the mouth"
+        );
+    }
+}
+
+/// Least masonry left over a bore crown.
+const SPANDREL_FLOOR_M: f32 = 1.0;
+
+#[test]
+fn short_approach_ramps_no_steeper_than_the_grade_cap_and_shows_more_headwall() {
+    let mut tp = twin_bore_portal(2);
+    tp.height_m = 7.0;
+    tp.approach_len_m = 10.0;
+    let lv = portal::portal_levels(tp.ground_elev_m, 0.0, 7.0, 10.0);
+    let drop = lv.outer_y - lv.mouth_y;
+    assert!(drop <= 1.2 + 1e-4, "drop {drop} m over a 10 m ramp");
+    assert!(
+        (lv.top_y - (lv.mouth_y + 7.0 + 1.2)).abs() < 1e-4,
+        "top {}",
+        lv.top_y
+    );
+    let (top, crown) = heights_above_grade(&tp);
+    assert!(
+        top > 1.5,
+        "a short ramp leaves the headwall standing, got {top}"
+    );
+    assert!(crown <= top - SPANDREL_FLOOR_M);
+    let long = portal::portal_levels(tp.ground_elev_m, 0.0, 7.0, 60.0);
+    assert!(lv.top_y > long.top_y);
+    let near = wall_top_above_grade(&tp, -0.5).expect("wall at the mouth");
+    let far = wall_top_above_grade(&tp, -9.5).expect("wall at the street");
+    assert!(near > far && far <= 1.6, "wing walls taper {near} -> {far}");
+}
+
+#[test]
+fn flat_ground_portal_sinks_its_approach_so_the_bore_is_below_grade() {
+    let mut tp = twin_bore_portal(2);
+    tp.height_m = 7.0;
+    let lv = portal::portal_levels(tp.ground_elev_m, 0.0, tp.height_m, tp.approach_len_m);
+    assert!(
+        (lv.top_y - (lv.grade_y + 1.0)).abs() < 1e-4,
+        "top {} grade {}",
+        lv.top_y,
+        lv.grade_y
+    );
+    assert!(lv.mouth_y + tp.height_m < lv.grade_y, "crown above grade");
+    let mesh = generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN);
+    let road: Vec<f32> = mesh
+        .positions
+        .iter()
+        .zip(&mesh.colors)
+        .filter(|(_, c)| c[3] == BRIDGE_DECK_ALPHA)
+        .map(|(p, _)| p[1])
+        .collect();
+    let (lo, hi) = road
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(a, b), &y| (a.min(y), b.max(y)));
+    assert!(
+        (hi - (tp.ground_elev_m + 0.22)).abs() < 0.01,
+        "outer end {hi}"
+    );
+    assert!((lo - (lv.mouth_y + 0.22)).abs() < 0.01, "mouth end {lo}");
+}
+
+#[test]
+fn hillside_portal_keeps_the_road_at_street_grade() {
+    let lv = portal::portal_levels(3.0, 12.0, 7.0, 60.0);
+    assert!((lv.mouth_y - 3.0).abs() < 1e-4);
+    assert!((lv.top_y - 16.0).abs() < 1e-4);
 }

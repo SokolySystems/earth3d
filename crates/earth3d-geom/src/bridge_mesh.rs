@@ -1,6 +1,7 @@
 //! Multi-typology 3D bridge mesh generator (`MasonrySuspension`, `SteelSuspension`, `CableStayed`, `Truss`, `Arch`, `Beam`).
 
 mod cables;
+mod deck;
 mod generic;
 pub(crate) mod shape;
 mod tiles;
@@ -13,9 +14,7 @@ pub(crate) mod raycast;
 #[cfg(test)]
 mod tests;
 
-use earth3d_core::{
-    BridgeSpec, BridgeStyle, BuildingRecord, LonLat, MeshSurfaceKind, geodetic_to_enu,
-};
+use earth3d_core::{BridgeSpec, BridgeStyle, BuildingRecord, LonLat, geodetic_to_enu};
 use glam::Vec3;
 
 use crate::mesh::BuildingMesh;
@@ -23,7 +22,8 @@ pub use tiles::{BridgeTile, generate_bridge_tile_meshes};
 pub use water_cutouts::drop_water_cutouts_under_bridges;
 
 use cables::append_suspension_cables;
-use shape::{push_oriented_box, push_prism, push_quad};
+use deck::append_roadway_decks;
+use shape::{push_oriented_box, push_prism};
 use towers::{append_anchorages, append_bridge_towers};
 use truss::{append_arch_ribs, append_cantilever_truss, append_open_deck_truss};
 
@@ -139,7 +139,8 @@ fn append_single_bridge(
         BRIDGE_STRUCT_ALPHA,
     ];
 
-    append_roadway_decks(br, &samples, trim_rgba, fid, mesh);
+    let approach_y = br.approach_elev_m - origin.2 as f32;
+    append_roadway_decks(br, &samples, approach_y, trim_rgba, fid, mesh);
     if br.has_central_promenade {
         append_promenade(&samples, fid, mesh);
     }
@@ -172,68 +173,6 @@ fn append_single_bridge(
         }
         BridgeStyle::Beam => {
             append_viaduct_fascia(br, &samples, trim_rgba, fid, mesh);
-        }
-    }
-}
-
-fn append_roadway_decks(
-    br: &BridgeSpec,
-    samples: &[DeckSample],
-    trim_rgba: [u8; 4],
-    fid: u32,
-    mesh: &mut BuildingMesh,
-) {
-    let hw = br.deck_width_m * 0.5;
-    let thick = if br.deck_levels >= 2 { 1.4 } else { 1.8 };
-    let deck_rgba = [54, 58, 64, BRIDGE_DECK_ALPHA];
-    let bot_rgba = [
-        trim_rgba[0].saturating_sub(32),
-        trim_rgba[1].saturating_sub(32),
-        trim_rgba[2].saturating_sub(32),
-        BRIDGE_STRUCT_ALPHA,
-    ];
-    let levels: &[f32] = if br.deck_levels >= 2 {
-        &[0.0, -(br.deck_thickness_m * 0.62)]
-    } else {
-        &[0.0]
-    };
-
-    for &y_off in levels {
-        let up = Vec3::Y * y_off;
-        let down = Vec3::new(0.0, -thick, 0.0);
-        for pair in samples.windows(2) {
-            let [a, b] = pair else { continue };
-            let ds = (b.s_m - a.s_m).max(1.0);
-            let a_l = a.pos + up - a.right * hw;
-            let a_r = a.pos + up + a.right * hw;
-            let b_l = b.pos + up - b.right * hw;
-            let b_r = b.pos + up + b.right * hw;
-            push_quad(
-                mesh,
-                [a_l, a_r, b_r, b_l],
-                [[0.0, -hw], [0.0, hw], [ds, hw], [ds, -hw]],
-                deck_rgba,
-                MeshSurfaceKind::Other,
-                fid,
-            );
-            push_quad(
-                mesh,
-                [a_r + down, a_l + down, b_l + down, b_r + down],
-                [[0.0, 0.0], [1.0, 0.0], [1.0, ds], [0.0, ds]],
-                bot_rgba,
-                MeshSurfaceKind::Wall,
-                fid,
-            );
-            for (pa, pb) in [(a_l, b_l), (a_r, b_r)] {
-                push_quad(
-                    mesh,
-                    [pa, pb, pb + down, pa + down],
-                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                    trim_rgba,
-                    MeshSurfaceKind::Wall,
-                    fid,
-                );
-            }
         }
     }
 }

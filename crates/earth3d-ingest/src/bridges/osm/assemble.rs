@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, LonLat};
 
+use super::levels::lower_deck;
+use super::pylon::main_span_m;
 use super::width::deck_width;
 use super::{Support, SupportKind, merged_pylons};
 use crate::bridges::axis::Axis;
@@ -16,6 +18,13 @@ const SUSPENSION_TOWER_FRACTIONS: [f32; 2] = [0.26, 0.74];
 const TRUSS_TOWER_FRACTIONS: [f32; 2] = [0.3, 0.7];
 /// Abutments closer to each other than this along the axis are not a pair of end anchorages.
 const MIN_ANCHORAGE_SEPARATION_M: f64 = 100.0;
+/// Pylon top above the datum per metre of main span for a single-pylon cable-stayed bridge,
+/// whose stays fan from one mast over the whole main span.
+const SINGLE_PYLON_HEIGHT_PER_SPAN: f64 = 0.49;
+const SINGLE_PYLON_MIN_M: f32 = 40.0;
+const SINGLE_PYLON_MAX_M: f32 = 220.0;
+/// A structure `height` this tall on a cable-stayed bridge is its pylon, not its clearance.
+const MIN_TAGGED_PYLON_M: f32 = 40.0;
 
 struct Dims {
     clearance: f32,
@@ -40,12 +49,20 @@ pub(in crate::bridges) fn assemble(
         .filter(|s| s.kind == SupportKind::Pylon)
         .collect();
     let towers = merged_pylons(&pylons, axis);
+    let single_span = match towers.as_slice() {
+        [only] => main_span_m(own, axis, only.0),
+        _ => None,
+    };
     let dims = dims_for(
         style,
         length,
         ways,
-        towers.iter().filter_map(|t| t.1).reduce(f32::max),
+        (
+            towers.iter().filter_map(|t| t.1).reduce(f32::max),
+            single_span,
+        ),
     );
+    let lower = lower_deck(deck_ways, axis, frame, deck_width_m);
     let at = |u: f64| frame.to_lonlat(axis.to_xy(u, axis.v_mid).0, axis.to_xy(u, axis.v_mid).1);
     let centerline = vec![at(axis.u0), at(0.5 * (axis.u0 + axis.u1)), at(axis.u1)];
     let tower_coords: Vec<LonLat> = towers.iter().map(|t| at(t.0)).collect();
@@ -71,7 +88,8 @@ pub(in crate::bridges) fn assemble(
         deck_thickness_m: dims.thick,
         deck_clearance_m: dims.clearance,
         approach_elev_m: 4.0,
-        deck_levels: 1,
+        deck_levels: if lower.is_some() { 2 } else { 1 },
+        lower_deck: lower,
         has_central_promenade: false,
         cable_count: if deck_width_m >= 24.0 { 4 } else { 2 },
         tower_fractions: fractions,
@@ -82,7 +100,13 @@ pub(in crate::bridges) fn assemble(
     }
 }
 
-fn dims_for(style: BridgeStyle, length: f32, ways: &[&OsmWay], pylon_h: Option<f32>) -> Dims {
+/// `pylon` is the tallest tagged pylon top and the main span beside a lone pylon.
+fn dims_for(
+    style: BridgeStyle,
+    length: f32,
+    ways: &[&OsmWay],
+    (pylon_h, single_span): (Option<f32>, Option<f64>),
+) -> Dims {
     let tagged = ways
         .iter()
         .find_map(|w| w.tag("height").and_then(parse_metres))
@@ -101,12 +125,30 @@ fn dims_for(style: BridgeStyle, length: f32, ways: &[&OsmWay], pylon_h: Option<f
         BridgeStyle::CableStayed => (0.25 * length).clamp(30.0, 140.0),
         _ => (0.04 * length).clamp(20.0, 80.0),
     };
+    let tower_h = pylon_h.or_else(|| tagged_cable_stayed_pylon(style, ways));
+    let tower_h = match (tower_h, style, single_span) {
+        (Some(h), _, _) => h,
+        (None, BridgeStyle::CableStayed, Some(span)) => ((SINGLE_PYLON_HEIGHT_PER_SPAN * span)
+            as f32)
+            .clamp(SINGLE_PYLON_MIN_M, SINGLE_PYLON_MAX_M),
+        (None, _, _) => clearance + default_tower,
+    };
     Dims {
         clearance,
         thick,
-        tower_h: pylon_h.unwrap_or(clearance + default_tower),
+        tower_h,
         cable_sag: clearance + 6.0,
     }
+}
+
+fn tagged_cable_stayed_pylon(style: BridgeStyle, ways: &[&OsmWay]) -> Option<f32> {
+    if style != BridgeStyle::CableStayed {
+        return None;
+    }
+    ways.iter()
+        .filter_map(|w| w.tag("height").and_then(parse_metres))
+        .filter(|h| *h >= MIN_TAGGED_PYLON_M)
+        .reduce(f32::max)
 }
 
 fn default_fractions(style: BridgeStyle) -> Vec<f32> {

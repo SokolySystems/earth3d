@@ -68,6 +68,7 @@ fn deck() -> BridgeSpec {
         deck_clearance_m: 12.0,
         approach_elev_m: 6.0,
         deck_levels: 1,
+        lower_deck: None,
         has_central_promenade: false,
         cable_count: 2,
         tower_fractions: Vec::new(),

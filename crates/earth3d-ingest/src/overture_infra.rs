@@ -139,6 +139,7 @@ fn bridge_from_polygon(
         deck_clearance_m: 13.5,
         approach_elev_m: 8.5,
         deck_levels: 1,
+        lower_deck: None,
         has_central_promenade: false,
         cable_count: 0,
         tower_fractions: Vec::new(),

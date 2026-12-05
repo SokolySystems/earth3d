@@ -37,6 +37,8 @@ pub(super) struct Plan {
     pub origin_alt: f32,
     /// Mapped pylon stations along the span in meters; empty when none were ingested.
     pub pylon_s: Vec<f32>,
+    /// Pylon top from the ingested spec when its pylons were mapped or inferred.
+    pub pylon_top_y: Option<f32>,
 }
 
 impl Plan {
@@ -173,6 +175,8 @@ pub(super) fn build_plan(br: &BridgeSpec, pts: &[Vec3], origin_alt: f32) -> Opti
             .iter()
             .map(|f| f.clamp(0.0, 1.0) * total)
             .collect(),
+        pylon_top_y: (!br.tower_fractions.is_empty() && br.tower_height_m > 0.0)
+            .then_some(br.tower_height_m - origin_alt),
     })
 }
 
