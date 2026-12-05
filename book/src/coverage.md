@@ -2,10 +2,10 @@
 
 Coverage has two states, and `earth3d export-catalog` writes both into `data/catalog.json` (`state: built | candidate`):
 
-- **Built** regions are the packs the site build produced and serves. Their facts come from each pack's `manifest.json`: footprint, building count, sources used, imagery, vector layers, lane-tag share, bridge and tunnel-portal counts, bytes served, build time and commit.
+- **Built** regions are the packs published to the store (or, in the site's fallback mode, built and hosted by the site build). Their facts come from each pack's `manifest.json`: footprint, building count, sources used, imagery, vector layers, lane-tag share, bridge and tunnel-portal counts, bytes served, build time and commit.
 - **Candidate** presets are regions whose open sources are known (`earth3d coverage`) but which the site does not build. They carry a source readiness level and a build command, and no artifact links.
 
-The tables on this page are written by `earth3d export-catalog --markdown` during the site build and included here.
+The tables on this page are written by `earth3d export-catalog --markdown` during the site build, from the published catalog, and included here.
 
 ```bash
 earth3d coverage

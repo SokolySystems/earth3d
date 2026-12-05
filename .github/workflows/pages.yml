@@ -1,9 +1,17 @@
 name: Deploy mdBook & Live Map
 
+# The site carries the book, the viewers, the map engine and a copy of the published catalog;
+# tiles are streamed from the store named by the EARTH3D_PUBLIC_BASE_URL repository variable.
+# scripts/build-site-data.sh decides between that and the fallback (build the region list here).
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Build & Publish 3D Tiles"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -16,12 +24,14 @@ concurrency:
 
 jobs:
   build:
-    name: Build mdBook, API Docs & NYC Harbor Showcase
+    name: Build mdBook, API Docs & Site Data
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: earth3d-cli-release
 
       - name: Install prebuilt mdbook
         run: |
@@ -37,85 +47,37 @@ jobs:
           RUSTDOCFLAGS="-D missing_docs -D rustdoc::broken_intra_doc_links" \
             cargo doc --workspace --all-features --no-deps
 
-      - name: Restore NYC Manhattan & Harbor open-data cache
+      - name: Restore open-data cache (used by the fallback build only)
         uses: actions/cache@v4
         with:
           path: cache
-          key: earth3d-pages-nyc-manhattan-${{ github.run_id }}
+          key: earth3d-pages-${{ github.run_id }}
           restore-keys: |
-            earth3d-pages-nyc-manhattan-
-            earth3d-pages-nyc-lo2-
-            earth3d-pages-nyc-harbor-
+            earth3d-pages-
 
-      - name: Build Whole Manhattan, Rotterdam Centre & NYC Harbor PMTiles
-        run: |
-          ./target/release/earth3d build-region \
-            --region nyc-manhattan \
-            --clip-polygon manhattan-corridor \
-            --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,tunnels,roads,dem,imagery \
-            --cache-dir cache \
-            --out-dir dist/nyc-manhattan
-          ./target/release/earth3d build-region \
-            --bbox 4.465,51.903,4.500,51.925 \
-            --slug rotterdam-centre \
-            --sources overture,3dbag,water,trees,bridges,tunnels,roads,dem,imagery \
-            --cache-dir cache \
-            --out-dir dist/rotterdam-centre
-          ./target/release/earth3d build-region \
-            --region nyc-harbor \
-            --sources overture,nyc-opendata,water,bridges,roads,dem,imagery \
-            --cache-dir cache \
-            --out-dir dist/nyc-harbor
+      - uses: actions/configure-pages@v5
+        id: pages
 
-      - name: Estimate monthly storage cost
+      - name: Assemble site data (published store, or fallback build), catalog & engine
+        id: data
+        env:
+          EARTH3D_PUBLIC_BASE_URL: ${{ vars.EARTH3D_PUBLIC_BASE_URL }}
+          EARTH3D_PREFIX: ${{ vars.EARTH3D_PREFIX || 'earth3d' }}
+          EARTH3D_SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          {
-            echo '### Estimated monthly storage cost'
-            echo '```'
-            for region in nyc-manhattan rotterdam-centre; do
-              ./target/release/earth3d estimate-cost --dist "dist/$region"
-              echo
-            done
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Assemble GitHub Pages data, engine, catalog & generated styles
-        run: |
-          set -euo pipefail
           rm -rf _site
-          mkdir -p _site/data/nyc-manhattan _site/data/rotterdam-centre _site/data/nyc-harbor _site/api
-          cp dist/nyc-manhattan/trees.json _site/data/nyc-manhattan/
-          cp dist/nyc-manhattan/buildings.pmtiles _site/data/nyc-manhattan/
-          cp dist/nyc-manhattan/buildings.pmtiles.sha256 _site/data/nyc-manhattan/
-          cp dist/nyc-manhattan/manifest.json _site/data/nyc-manhattan/
-          cp dist/nyc-manhattan/manifest.json.sha256 _site/data/nyc-manhattan/
-          cp -r dist/nyc-manhattan/3dtiles _site/data/nyc-manhattan/
-          for f in trees.json buildings.pmtiles buildings.pmtiles.sha256 manifest.json manifest.json.sha256; do
-            cp "dist/rotterdam-centre/$f" _site/data/rotterdam-centre/
-          done
-          cp -r dist/rotterdam-centre/3dtiles _site/data/rotterdam-centre/
-          cp dist/nyc-harbor/buildings.pmtiles _site/data/nyc-harbor/
-          cp dist/nyc-harbor/buildings.pmtiles.sha256 _site/data/nyc-harbor/
-          cp dist/nyc-harbor/manifest.json _site/data/nyc-harbor/
-          cp dist/nyc-harbor/manifest.json.sha256 _site/data/nyc-harbor/
-          ./scripts/fetch-map-engine.sh _site/engine
-          ./target/release/earth3d export-catalog \
-            --dist _site/data \
-            --out-dir _site \
-            --base-url https://luofang34.github.io/earth3d \
-            --pack-prefix data \
-            --markdown book/src/generated/coverage.md
+          ./scripts/build-site-data.sh _site
 
       - name: Build mdBook
         run: |
           set -euo pipefail
           mdbook build book
+          mkdir -p _site/api
           cp -r book/build/. _site/
           cp book/photoreal-viewer.html book/coverage-map.html book/region-map.js book/coverage-globe.js _site/
           cp -r target/doc/. _site/api/
           touch _site/.nojekyll
 
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

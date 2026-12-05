@@ -130,7 +130,7 @@ pub fn run_estimate_cost(dist_dir: &Path, m: &ArgMatches) -> Result<(), CliError
         prefix: manifest.region_id.clone(),
         region: "auto".to_string(),
     };
-    let items = plan_r2_uploads(dist_dir, &manifest, &cfg);
+    let items = plan_r2_uploads(dist_dir, &manifest, &cfg, earth3d_publish::ServeScope::Full);
     let est = estimate_monthly_cost(&items, &pricing, &usage);
     let area_km2 = bounds_area_km2(manifest.bounds);
     let buildings = manifest.stats.building_count;

@@ -30,12 +30,28 @@ pub enum PublishError {
     /// IPFS CLI or gateway verification failure.
     #[error("IPFS publish error: {0}")]
     Ipfs(String),
-    /// R2 / S3 HTTP upload or SigV4 signing error.
-    #[error("R2 upload error for {url}: {reason}")]
+    /// S3-compatible store or HTTP request failure, or a SigV4 signing error.
+    #[error("store request error for {url}: {reason}")]
     R2 {
         /// Target S3/R2 URL.
         url: String,
         /// Failure reason.
+        reason: String,
+    },
+    /// A region list document that cannot be used.
+    #[error("invalid region list {path}: {reason}")]
+    RegionList {
+        /// Region list path.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// A published catalog that cannot be used.
+    #[error("unusable catalog at {url}: {reason}")]
+    Catalog {
+        /// Catalog URL or path.
+        url: String,
+        /// What is wrong with it.
         reason: String,
     },
 }

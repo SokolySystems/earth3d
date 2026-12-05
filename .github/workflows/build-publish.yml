@@ -1,165 +1,155 @@
 name: Build & Publish 3D Tiles
 
+# Fans out over the region list (regions.json): one region.yml run per region, then one
+# serialised job that recompiles the catalog, styles and TileJSON from the manifests found in
+# the store. Dispatch with `slugs` to publish a subset, or with `bbox` + one new slug for an
+# ad-hoc region.
+
 on:
   workflow_dispatch:
     inputs:
-      region:
-        description: "Region preset to build (e.g. nyc-midtown, nyc-manhattan, nyc-corridor, nyc-metro, us-delaware)"
-        required: true
-        type: choice
-        default: nyc-corridor
-        options:
-          - nyc-midtown
-          - nyc-manhattan
-          - nyc-corridor
-          - nyc-metro
-          - us-delaware
-      sources:
-        description: "Comma-separated open sources (add nyc-opendata,nyc-citygml in NYC or 3dbag in the Netherlands)"
-        required: true
+      slugs:
+        description: "Comma-separated slugs of regions.json; empty publishes every region. With bbox: the one slug of the ad-hoc region"
+        required: false
         type: string
-        default: "overture,water,trees,bridges,tunnels,roads,dem,imagery"
+        default: ""
       bbox:
-        description: "Optional west,south,east,north bbox; when set it replaces the region preset and builds any place on Earth"
+        description: "Ad-hoc region: west,south,east,north"
         required: false
         type: string
         default: ""
-      slug:
-        description: "Output name for a bbox build (e.g. rotterdam-centre)"
+      sources:
+        description: "Ad-hoc region: comma-separated open sources"
         required: false
         type: string
         default: ""
-      min_zoom:
-        description: "Minimum PMTiles zoom level"
-        required: true
+      clip_polygon:
+        description: "Ad-hoc region: built-in clip corridor or GeoJSON path"
+        required: false
         type: string
-        default: "10"
-      max_zoom:
-        description: "Maximum PMTiles zoom level"
-        required: true
+        default: ""
+      prefix:
+        description: "Key prefix in the bucket (use a scratch prefix to rehearse)"
+        required: false
         type: string
-        default: "15"
+        default: "earth3d"
       dry_run:
-        description: "Force dry-run even when R2 secrets are configured"
+        description: "Build and verify everything, upload nothing"
         required: false
         type: boolean
         default: false
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "regions.json"
+      - "Cargo.toml"
+      - ".github/workflows/build-publish.yml"
+      - ".github/workflows/region.yml"
 
 permissions:
   contents: read
 
-concurrency:
-  group: "earth3d-build-${{ inputs.slug || inputs.region }}"
-  cancel-in-progress: false
-
 jobs:
-  build-and-publish:
-    name: Build ${{ inputs.slug || inputs.region }} & Publish to R2
+  plan:
+    name: Plan regions
     runs-on: ubuntu-latest
-    environment: Cloudflare-r2
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-
+        with:
+          shared-key: earth3d-cli-release
       - name: Build earth3d CLI (release)
         run: cargo build --release -p earth3d-cli
-
-      - name: Restore HTTP/Parquet/Raster cache
-        uses: actions/cache@v4
-        with:
-          path: cache
-          key: earth3d-open-data-${{ inputs.region }}-${{ github.run_id }}
-          restore-keys: |
-            earth3d-open-data-${{ inputs.region }}-
-            earth3d-open-data-
-
-      - name: Run open-data 3D building pipeline
+      - name: Resolve the job matrix from the region list
+        id: plan
         env:
-          REGION: ${{ inputs.region }}
-          SOURCES: ${{ inputs.sources }}
-          MIN_ZOOM: ${{ inputs.min_zoom }}
-          MAX_ZOOM: ${{ inputs.max_zoom }}
+          SLUGS: ${{ inputs.slugs }}
           BBOX: ${{ inputs.bbox }}
-          SLUG: ${{ inputs.slug }}
         run: |
           set -euo pipefail
           if [ -n "$BBOX" ]; then
-            if [ -z "$SLUG" ]; then
-              echo "::error::slug is required when bbox is set"
+            if ! printf '%s' "$SLUGS" | grep -Eq '^[a-z0-9][a-z0-9-]{0,63}$'; then
+              echo "::error::an ad-hoc bbox build needs exactly one slug of lowercase letters, digits and '-'"
               exit 1
             fi
-            AREA=(--bbox "$BBOX" --slug "$SLUG")
-            OUT="$SLUG"
+            matrix="{\"include\":[{\"slug\":\"$SLUGS\"}]}"
           else
-            AREA=(--region "$REGION")
-            OUT="$REGION"
+            matrix="$(./target/release/earth3d regions-plan --file regions.json --slug "$SLUGS" --format github-matrix)"
           fi
-          echo "OUT=$OUT" >> "$GITHUB_ENV"
-          ./target/release/earth3d build-region \
-            "${AREA[@]}" \
-            --sources "$SOURCES" \
-            --min-zoom "$MIN_ZOOM" \
-            --max-zoom "$MAX_ZOOM" \
-            --cache-dir cache \
-            --out-dir "dist/$OUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Regions: \`$matrix\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Inspect and verify built artifacts
-        run: |
-          ./target/release/earth3d inspect \
-            --pmtiles "dist/$OUT/buildings.pmtiles" \
-            --tz "dist/$OUT/buildings.3tz" \
-            --manifest "dist/$OUT/manifest.json" \
-            --ml "dist/$OUT/ml_ground_truth.jsonl"
+  build:
+    name: Region
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/region.yml
+    with:
+      slug: ${{ matrix.slug }}
+      bbox: ${{ inputs.bbox || '' }}
+      sources: ${{ inputs.sources || '' }}
+      clip_polygon: ${{ inputs.clip_polygon || '' }}
+      prefix: ${{ inputs.prefix || 'earth3d' }}
+      dry_run: ${{ inputs.dry_run || false }}
+    secrets: inherit
 
-      - name: Estimate monthly storage cost
-        run: |
-          {
-            echo '### Estimated monthly storage cost'
-            echo '```'
-            ./target/release/earth3d estimate-cost --dist "dist/$OUT"
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Publish to Cloudflare R2 (or dry-run if secrets unset)
+  catalog:
+    name: Catalog, styles & TileJSON
+    needs: [plan, build]
+    # A region that failed must not keep the others out of the catalog.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: Cloudflare-r2
+    # The catalog is compiled from the store's listing, so runs must not overlap; a queued run
+    # sees everything published before it starts.
+    concurrency:
+      group: earth3d-catalog-${{ inputs.prefix || 'earth3d' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: earth3d-cli-release
+      - name: Build earth3d CLI (release)
+        run: cargo build --release -p earth3d-cli
+      - name: Compile the catalog from the published manifests
         env:
-          FORCE_DRY_RUN: ${{ inputs.dry_run }}
+          PREFIX: ${{ inputs.prefix || 'earth3d' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          PUBLIC_BASE_URL: ${{ vars.EARTH3D_PUBLIC_BASE_URL || secrets.R2_PUBLIC_BASE_URL }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
-          DIST="dist/$OUT"
-          if [ "$FORCE_DRY_RUN" != "true" ] \
-            && [ -n "$R2_ENDPOINT" ] \
-            && [ -n "$R2_BUCKET" ] \
-            && [ -n "$R2_ACCESS_KEY_ID" ] \
-            && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
-            ./target/release/earth3d publish \
-              --dist "$DIST" \
-              --r2-endpoint "$R2_ENDPOINT" \
-              --r2-bucket "$R2_BUCKET" \
-              --r2-prefix earth3d \
-              --verify
-          else
-            echo "::notice::Running publish in --dry-run mode (configure R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY secrets to upload)."
-            ./target/release/earth3d publish \
-              --dist "$DIST" \
-              --r2-endpoint "${R2_ENDPOINT:-https://example.r2.cloudflarestorage.com}" \
-              --r2-bucket "${R2_BUCKET:-earth3d}" \
-              --r2-prefix earth3d \
-              --dry-run \
-              --verify
+          if [ -z "$R2_ENDPOINT" ] || [ -z "$R2_BUCKET" ] \
+            || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::No store secrets: the catalog is compiled from the store, so there is nothing to compile."
+            echo "Catalog skipped: no store secrets." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-
-      - name: Upload manifest & viewer artifact
+          base="."
+          if [ -n "$PUBLIC_BASE_URL" ]; then base="${PUBLIC_BASE_URL%/}/$PREFIX"; fi
+          catalog=(./target/release/earth3d publish-catalog
+            --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix "$PREFIX"
+            --base-url "$base" --out-dir catalog-out --markdown catalog-coverage.md)
+          if [ "$DRY_RUN" = "true" ]; then catalog+=(--dry-run); fi
+          "${catalog[@]}"
+          {
+            echo "### Published catalog (\`$PREFIX/data/catalog.json\`, dry-run: $DRY_RUN)"
+            cat catalog-coverage.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the catalog bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: earth3d-${{ inputs.slug || inputs.region }}-summary
-          path: |
-            dist/${{ env.OUT }}/manifest.json
-            dist/${{ env.OUT }}/manifest.json.sha256
-            dist/${{ env.OUT }}/viewer.html
-            dist/${{ env.OUT }}/*.sha256
+          name: earth3d-catalog
+          path: catalog-out
+          if-no-files-found: ignore

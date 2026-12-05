@@ -8,6 +8,8 @@ use earth3d_core::{
 
 use super::*;
 
+mod published;
+
 fn scratch(name: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

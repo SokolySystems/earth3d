@@ -31,6 +31,27 @@ pub struct PackUrls {
     /// Generated `MapLibre` style drawing the pack's vector layers, if built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// Generated `TileJSON` describing the vector tile archive and its layers, if built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilejson: Option<String>,
+}
+
+impl PackUrls {
+    /// Every URL of the pack, for rewriting them all alike.
+    pub fn each_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        core::iter::once(&mut self.manifest).chain(
+            [
+                &mut self.pmtiles,
+                &mut self.tileset_3d,
+                &mut self.archive_3tz,
+                &mut self.trees,
+                &mut self.style,
+                &mut self.tilejson,
+            ]
+            .into_iter()
+            .flatten(),
+        )
+    }
 }
 
 /// Offline availability state for a client EFB pack cache.
@@ -168,6 +189,9 @@ pub struct PackCatalogEntry {
 /// Top-level pack index emitted as `data/catalog.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GlobalPackCatalog {
+    /// JSON Schema of this document, relative to it or absolute.
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     /// Schema version (`2`).
     pub schema_version: u8,
     /// Generation timestamp in RFC-3339 UTC.
