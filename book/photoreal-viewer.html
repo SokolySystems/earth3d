@@ -572,6 +572,30 @@
       bindOcclusion(shader);
       shader.uniforms.uTime = uSharedTime;
       shader.uniforms.uSunDir = { value: SUN_DIR };
+      shader.uniforms.uTunnelCutA = uTunnelCutA;
+      shader.uniforms.uTunnelCutB = uTunnelCutB;
+      shader.uniforms.uTunnelCutCount = uTunnelCutCount;
+      // A cutting that descends below sea level opens the ground onto the water sheet under it
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+           uniform vec4 uTunnelCutA[${TUNNEL_CUT_MAX}];
+           uniform vec4 uTunnelCutB[${TUNNEL_CUT_MAX}];
+           uniform int uTunnelCutCount;`
+        )
+        .replace(
+          "#include <clipping_planes_fragment>",
+          `#include <clipping_planes_fragment>
+           for (int i = 0; i < ${TUNNEL_CUT_MAX}; i++) {
+             if (i >= uTunnelCutCount) break;
+             vec2 cd = vWorldPos.xz - uTunnelCutA[i].xy;
+             vec2 cf = uTunnelCutA[i].zw;
+             float ca = dot(cd, cf);
+             float cr = abs(cd.y * cf.x - cd.x * cf.y);
+             if (ca > -uTunnelCutB[i].y && ca < ${TUNNEL_BORE_DEPTH_M.toFixed(1)} && cr < uTunnelCutB[i].x + 0.1) discard;
+           }`
+        );
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -2069,10 +2093,10 @@
         const dr = Math.max(r - (cut.hw + TUNNEL_WING_M), 0);
         const d = Math.hypot(da, dr);
         if (d > 40) continue;
-        // Only the cut itself sinks with the ramp; ground beyond the wing walls is graded from the
-        // street-end floor so the walls retain it rather than a crater opening around the mouth.
-        const sink = dr === 0 ? tunnelFloorDrop(cut, a) : 0;
-        e = Math.min(e, cut.floorElev - sink - 0.05 + d * TUNNEL_CUT_GRADE);
+        // The terrain grid is far coarser than a wing wall, so sinking its vertices with the ramp
+        // would drag the ground beside the walls down into a crater. Ground is only levelled to
+        // the street-end floor; the shader discards what stands over the sloping floor inside.
+        e = Math.min(e, cut.floorElev - 0.05 + d * TUNNEL_CUT_GRADE);
       }
       return e;
     }
