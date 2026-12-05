@@ -1,12 +1,14 @@
 //! Road and rail ribbons of a region build: Overture segments painted with the lanes of their
 //! `OpenStreetMap` source ways, clipped, seated and de-overlapped.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use earth3d_core::road::polyline_length_m;
-use earth3d_core::{BridgeSpec, GeoBbox, RoadClass, RoadSegment, SourceProvenance, WaterPolygon};
+use earth3d_core::{BridgeSpec, GeoBbox, LonLat, RoadSegment, SourceProvenance, WaterPolygon};
 use earth3d_geom::{
-    clip_roads_to_ring, drop_bridge_pieces_over_water, resolve_road_overlaps, seat_roads_on_decks,
+    carrier_decks, clip_roads_to_ring, drop_bridge_pieces_over_water, resolve_road_overlaps,
+    seat_roads_on_decks,
 };
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, LaneTagIndex, RoadIngestOptions,
@@ -14,6 +16,7 @@ use earth3d_ingest::{
 };
 
 use super::filters::terrarium_source_label;
+use super::lane_report::print_lane_coverage;
 use super::overlays::requested;
 use crate::error::CliError;
 
@@ -48,55 +51,15 @@ fn fetch_lane_tags(
     }
 }
 
-/// Prints how much carriageway length is painted from tagged lanes versus the class default.
-fn print_lane_coverage(roads: &[RoadSegment]) {
-    const CLASSES: [(RoadClass, &str); 4] = [
-        (RoadClass::Motorway, "motorway"),
-        (RoadClass::Arterial, "arterial"),
-        (RoadClass::Local, "local"),
-        (RoadClass::Service, "service"),
-    ];
-    let mut per_class = [(0.0_f64, 0.0_f64); 4];
-    for road in roads {
-        let Some(slot) = CLASSES
-            .iter()
-            .position(|(c, _)| *c == road.class)
-            .and_then(|i| per_class.get_mut(i))
-        else {
-            continue;
-        };
-        let len = polyline_length_m(&road.points);
-        slot.1 += len;
-        if road.lanes.tagged {
-            slot.0 += len;
-        }
-    }
-    let pct = |tagged: f64, total: f64| {
-        if total > 0.0 {
-            100.0 * tagged / total
-        } else {
-            0.0
-        }
-    };
-    let (tagged_m, total_m) = per_class
-        .iter()
-        .fold((0.0, 0.0), |acc, c| (acc.0 + c.0, acc.1 + c.1));
-    println!(
-        "lane coverage: {:.1} of {:.1} km of carriageway ({:.1}%) painted from tagged lanes, \
-         {:.1} km from the class default",
-        tagged_m / 1000.0,
-        total_m / 1000.0,
-        pct(tagged_m, total_m),
-        (total_m - tagged_m) / 1000.0
-    );
-    for ((_, name), (tagged, total)) in CLASSES.iter().zip(per_class) {
-        println!(
-            "  {name}: {:.1} of {:.1} km tagged ({:.1}%)",
-            tagged / 1000.0,
-            total / 1000.0,
-            pct(tagged, total)
-        );
-    }
+/// What the transportation segments contribute to a region.
+#[derive(Default)]
+pub(super) struct SegmentLayers {
+    /// Ground and deck ribbons.
+    pub roads: Vec<RoadSegment>,
+    /// Bridge and tunnel portions, for structure layers and presets.
+    pub flagged: Vec<FlaggedPortion>,
+    /// Decks for bridge pieces no ingested structure carries.
+    pub carriers: Vec<BridgeSpec>,
 }
 
 /// Reads Overture segments when roads or bridges are requested: ground ribbons are emitted
@@ -108,10 +71,10 @@ pub(super) fn maybe_fetch_segments(
     clip_ring: Option<&[(f64, f64)]>,
     (bridges, waters): (&[BridgeSpec], &[WaterPolygon]),
     sources: &mut Vec<SourceProvenance>,
-) -> Result<(Vec<RoadSegment>, Vec<FlaggedPortion>), CliError> {
+) -> Result<SegmentLayers, CliError> {
     let want_roads = requested(sources_csv, "roads");
     if !want_roads && !requested(sources_csv, "bridges") {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(SegmentLayers::default());
     }
     let cache = HttpCache::new(cache_dir)?;
     let dem = requested(sources_csv, "dem")
@@ -126,10 +89,10 @@ pub(super) fn maybe_fetch_segments(
     };
     let (segments, mut prov) =
         fetch_overture_segments(&cache, DEFAULT_OVERTURE_STAC_URL, bbox, dem.as_ref(), opts)?;
-    let roads = if want_roads {
+    let (roads, carriers) = if want_roads {
         tidy_roads(segments.roads, clip_ring, bridges, waters)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     print_lane_coverage(&roads);
     prov.feature_count = roads.len();
@@ -149,30 +112,107 @@ pub(super) fn maybe_fetch_segments(
             feature_count: roads.len(),
         });
     }
-    Ok((roads, segments.flagged))
+    Ok(SegmentLayers {
+        roads,
+        flagged: segments.flagged,
+        carriers,
+    })
 }
 
-/// Clips to the region ring, seats bridge pieces on the modelled decks and resolves overlaps.
+/// Terrain heights of a piece as ingested, kept to compare with the deck it ends up on.
+struct Terrain {
+    points: Vec<LonLat>,
+    elev_m: Vec<f32>,
+}
+
+impl Terrain {
+    /// Terrain height at the share `t` (`0..=1`) of the piece's length.
+    fn at(&self, t: f64) -> Option<f32> {
+        let total = polyline_length_m(&self.points);
+        let mut walked = 0.0;
+        for (pair, heights) in self.points.windows(2).zip(self.elev_m.windows(2)) {
+            let len = polyline_length_m(pair);
+            if walked + len >= t * total || len >= total {
+                let u = if len > 0.0 {
+                    ((t * total - walked) / len).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                return Some(heights.first()? + (heights.get(1)? - heights.first()?) * u);
+            }
+            walked += len;
+        }
+        self.elev_m.last().copied()
+    }
+}
+
+/// Bridge-flagged pieces whose deck surface never rises a metre above the terrain under them:
+/// carried, but indistinguishable from a road at grade.
+fn at_grade_count(roads: &[RoadSegment], ground: &HashMap<String, Terrain>) -> usize {
+    roads
+        .iter()
+        .filter(|r| r.on_structure)
+        .filter(|r| {
+            let Some(terrain) = ground.get(&r.id) else {
+                return false;
+            };
+            let total = polyline_length_m(&r.points).max(f64::MIN_POSITIVE);
+            (0..r.points.len()).all(|i| {
+                let walked = r.points.get(..=i).map_or(0.0, polyline_length_m);
+                match (r.elev_m.get(i), terrain.at(walked / total)) {
+                    (Some(deck), Some(under)) => deck - under < 1.0,
+                    _ => false,
+                }
+            })
+        })
+        .count()
+}
+
+/// Clips to the region ring, seats bridge pieces on the ingested structures, gives the rest a
+/// deck of their own and resolves overlaps. Returns the roads and the decks added for them.
 fn tidy_roads(
     mut roads: Vec<RoadSegment>,
     clip_ring: Option<&[(f64, f64)]>,
     bridges: &[BridgeSpec],
     waters: &[WaterPolygon],
-) -> Vec<RoadSegment> {
+) -> (Vec<RoadSegment>, Vec<BridgeSpec>) {
     if let Some(ring) = clip_ring {
         roads = clip_roads_to_ring(roads, ring);
     }
+    let ground: HashMap<String, Terrain> = roads
+        .iter()
+        .filter(|r| r.is_bridge && r.elev_m.len() == r.points.len())
+        .map(|r| {
+            let terrain = Terrain {
+                points: r.points.clone(),
+                elev_m: r.elev_m.clone(),
+            };
+            (r.id.clone(), terrain)
+        })
+        .collect();
     let unseated = |r: &[RoadSegment]| r.iter().filter(|r| r.is_bridge && !r.on_structure).count();
     let (seated_roads, seated) = seat_roads_on_decks(roads, bridges);
-    roads = seated_roads;
-    let unmodelled = unseated(&roads);
+    let left = unseated(&seated_roads);
+    let (carried_roads, carriers) = carrier_decks(seated_roads, bridges);
+    roads = carried_roads;
+    let carried = left.saturating_sub(unseated(&roads));
+    let uncarried = unseated(&roads);
     roads = drop_bridge_pieces_over_water(roads, waters);
     let kept = unseated(&roads);
+    let members = |c: &BridgeSpec| c.slab.as_ref().map_or(0, |s| s.lines.len());
+    let joined = |c: &&BridgeSpec| c.slab.as_ref().is_some_and(|s| !s.abutting.is_empty());
     println!(
-        "bridge-flagged road pieces: {seated} seated on {} modelled decks, {} over water without \
-         a deck dropped, {kept} kept at ground",
+        "bridge-flagged road pieces: {seated} seated on {} ingested structures, {carried} on {} \
+         grouped decks ({} carry several ways, up to {} on one; {} butt against an ingested \
+         structure), {} over water without a deck dropped, {kept} kept at ground; {} carried \
+         pieces rise less than 1 m above the terrain",
         bridges.len(),
-        unmodelled.saturating_sub(kept)
+        carriers.len(),
+        carriers.iter().filter(|c| members(c) > 1).count(),
+        carriers.iter().map(members).max().unwrap_or(0),
+        carriers.iter().filter(joined).count(),
+        uncarried.saturating_sub(kept),
+        at_grade_count(&roads, &ground)
     );
     let before = roads.len();
     roads = resolve_road_overlaps(roads);
@@ -182,5 +222,5 @@ fn tidy_roads(
         before.saturating_sub(roads.len()),
         roads.iter().filter(|r| r.is_oneway).count()
     );
-    roads
+    (roads, carriers)
 }

@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::building::{GeoBbox, LonLat};
 
+mod slab;
+
+pub use slab::{DeckSlab, SlabLine, SlabMouth};
+
 /// Structural bridge typology rendered in OGC 3D Tiles and `PMTiles` metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +111,10 @@ pub struct BridgeSpec {
     /// Non-empty selects the terrain-following generic deck path.
     #[serde(default)]
     pub ground_profile_m: Vec<f32>,
+    /// Footprint and surface of a deck built from the ways it carries; `centerline` is then
+    /// its longest carried way.
+    #[serde(default)]
+    pub slab: Option<DeckSlab>,
 }
 
 const fn default_deck_levels() -> u8 {
@@ -118,13 +126,18 @@ const fn default_cable_count() -> u8 {
 }
 
 impl BridgeSpec {
-    /// Computes the WGS84 bounding box covering the bridge centerline.
+    /// Computes the WGS84 bounding box covering the bridge centerline and every way of its slab.
     #[must_use]
     pub fn bbox(&self) -> Option<GeoBbox> {
         let first = self.centerline.first()?;
         let (mut min_lon, mut max_lon) = (first.lon, first.lon);
         let (mut min_lat, mut max_lat) = (first.lat, first.lat);
-        for pt in &self.centerline {
+        let carried = self
+            .slab
+            .iter()
+            .flat_map(|s| &s.lines)
+            .flat_map(|l| &l.points);
+        for pt in self.centerline.iter().chain(carried) {
             min_lon = min_lon.min(pt.lon);
             max_lon = max_lon.max(pt.lon);
             min_lat = min_lat.min(pt.lat);

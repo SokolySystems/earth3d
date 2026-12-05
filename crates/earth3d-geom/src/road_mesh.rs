@@ -3,13 +3,17 @@
 //! Vertex heights reproduce the viewer's ground formula (`max(dem − 0.05, 0.32)`) plus a
 //! small lift, so ribbons sit just above the displaced terrain instead of z-fighting it.
 
+mod carrier;
 mod clip;
 mod deck_seat;
 mod overlap;
 mod ribbon;
+mod stations;
 
 use earth3d_core::{GeoBbox, RoadSegment};
 
+pub use carrier::carrier_decks;
+pub(crate) use carrier::{DECK_GAP_M, EDGE_MARGIN_M};
 pub use clip::{clip_roads_to_ring, drop_bridge_pieces_over_water};
 pub use deck_seat::{DECK_MATCH_SLACK_M, seat_roads_on_decks};
 pub use overlap::resolve_road_overlaps;
@@ -35,7 +39,8 @@ pub struct RoadMesh {
     pub uv0: Vec<[f32; 2]>,
     /// `TEXCOORD_1`: `(half_width_m, paint code)`; see [`earth3d_core::RoadPaint::encode`].
     pub uv1: Vec<[f32; 2]>,
-    /// `TEXCOORD_2`: `(lane code, half width in metres of the marked travelled way)`.
+    /// `TEXCOORD_2`: `(lane code plus shared-edge bits, half width in metres of the marked
+    /// travelled way)`; see [`earth3d_core::SharedEdges::lane_code`].
     pub uv2: Vec<[f32; 2]>,
     /// Triangle indices, counter-clockwise seen from above.
     pub indices: Vec<u32>,

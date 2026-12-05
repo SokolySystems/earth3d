@@ -27,8 +27,9 @@ pub use error::GeomError;
 pub use fuse::{FusionReport, fuse_buildings};
 pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
 pub use road_mesh::{
-    DECK_MATCH_SLACK_M, RoadMesh, RoadTile, clip_roads_to_ring, drop_bridge_pieces_over_water,
-    generate_road_tile_meshes, resolve_road_overlaps, seat_roads_on_decks,
+    DECK_MATCH_SLACK_M, RoadMesh, RoadTile, carrier_decks, clip_roads_to_ring,
+    drop_bridge_pieces_over_water, generate_road_tile_meshes, resolve_road_overlaps,
+    seat_roads_on_decks,
 };
 pub use roofer::run_roofer_tile;
 pub use tree_clearance::{

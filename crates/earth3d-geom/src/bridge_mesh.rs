@@ -2,9 +2,10 @@
 
 mod cables;
 mod deck;
-mod generic;
+pub(crate) mod generic;
 mod profile;
 pub(crate) mod shape;
+mod slab;
 mod tiles;
 pub(crate) mod towers;
 mod truss;
@@ -127,6 +128,10 @@ fn append_single_bridge(
         .map(|p| to_yup(geodetic_to_enu(p.lon, p.lat, origin.2, origin)))
         .collect();
     if pts.len() < 2 {
+        return;
+    }
+    if let Some(slab) = &br.slab {
+        slab::append_slab_bridge(br, slab, origin, fid, mesh);
         return;
     }
     if !br.ground_profile_m.is_empty() {

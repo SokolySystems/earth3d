@@ -352,7 +352,7 @@ fn a_segment_is_cut_and_painted_by_the_ways_it_derives_from() {
                 r.lanes.total,
                 r.lanes.backward,
                 r.is_oneway,
-                r.lanes.tagged,
+                r.lanes.is_tagged(),
             )
         })
         .collect();
@@ -382,7 +382,7 @@ fn without_lane_tags_a_segment_stays_one_default_ribbon() {
     );
     let roads = decode(&batch, None);
     assert_eq!(roads.len(), 1);
-    assert!(!roads[0].lanes.tagged);
+    assert!(!roads[0].lanes.is_tagged());
     assert_eq!(roads[0].osm_way_id, Some(130_303_139));
 }
 

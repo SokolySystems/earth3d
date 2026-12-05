@@ -20,7 +20,9 @@ pub mod viewer;
 pub mod water;
 
 pub use archive::{BoundingVolume, TileContent, TilesetAsset, TilesetJson, TilesetTile};
-pub use bridge::{BridgeMaterial, BridgeSpec, BridgeStyle, LowerDeck};
+pub use bridge::{
+    BridgeMaterial, BridgeSpec, BridgeStyle, DeckSlab, LowerDeck, SlabLine, SlabMouth,
+};
 pub use building::{
     BuildingClass, BuildingRecord, FootprintPolygon, GeoBbox, Lod2Mesh, LonLat, MeshSurfaceKind,
     RoofShape, SourceTier,
@@ -38,7 +40,9 @@ pub use manifest::{
     ArtifactKind, ArtifactRecord, BuildInfo, NetworkStats, REGION_PRESETS, RegionManifest,
     RegionPreset, RegionStats, SourceProvenance, find_clip_corridor, find_region_preset,
 };
-pub use road::{LaneLayout, RoadClass, RoadPaint, RoadSegment, default_road_width_m};
+pub use road::{
+    LaneLayout, LaneSource, RoadClass, RoadPaint, RoadSegment, SharedEdges, default_road_width_m,
+};
 pub use style::{
     FACADE_STYLE_COMMERCIAL_GLASS, FACADE_STYLE_CONCRETE_MIDRISE, FACADE_STYLE_INDUSTRIAL,
     FACADE_STYLE_LANDMARK_STONE, FACADE_STYLE_RESIDENTIAL_BRICK, FACADE_STYLE_SUBURBAN_SIDING,

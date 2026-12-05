@@ -92,7 +92,7 @@ pub(super) fn push_flagged(
             class,
             overture_class: row.overture_class.unwrap_or("unknown").to_string(),
             width_m: resolved.width_m,
-            lanes: resolved.lanes.tagged.then_some(resolved.lanes.total),
+            lanes: resolved.lanes.is_tagged().then_some(resolved.lanes.total),
             osm_way_ids: rules
                 .ways
                 .iter()

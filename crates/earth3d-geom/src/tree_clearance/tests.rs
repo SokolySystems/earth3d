@@ -33,6 +33,7 @@ fn road() -> RoadSegment {
         osm_way_id: None,
         on_structure: false,
         half_width_m: Vec::new(),
+        shared_edges: Vec::new(),
         points: (0..=10).map(|k| at(20.0 * f64::from(k), 0.0)).collect(),
         elev_m: Vec::new(),
     }
@@ -84,6 +85,7 @@ fn deck() -> BridgeSpec {
         tower_width_m: 0.0,
         cable_sag_m: 0.0,
         ground_profile_m: Vec::new(),
+        slab: None,
     }
 }
 

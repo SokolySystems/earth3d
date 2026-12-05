@@ -47,6 +47,7 @@ pub(super) fn stone_suspension() -> BridgeSpec {
         tower_width_m: 42.5,
         cable_sag_m: 45.0,
         ground_profile_m: Vec::new(),
+        slab: None,
     }
 }
 

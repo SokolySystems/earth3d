@@ -149,6 +149,7 @@ fn bridge_from_polygon(
         tower_width_m: 0.0,
         cable_sag_m: 0.0,
         ground_profile_m: Vec::new(),
+        slab: None,
     })
 }
 

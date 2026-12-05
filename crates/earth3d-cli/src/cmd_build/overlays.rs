@@ -21,7 +21,7 @@ use super::filters::{
     maybe_fetch_bridges, maybe_fetch_trees, maybe_fetch_tunnels, maybe_fetch_water,
     verified_imagery_layers,
 };
-use super::roads::maybe_fetch_segments;
+use super::roads::{SegmentLayers, maybe_fetch_segments};
 use crate::error::CliError;
 
 /// Overlay layers fetched for one region.
@@ -93,7 +93,7 @@ pub(super) fn fetch_region_overlays(
     fused: &mut Vec<BuildingRecord>,
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<RegionOverlays, CliError> {
-    let bridges = maybe_fetch_bridges(sources_csv, cache_dir, bbox, fused, sources)?;
+    let mut bridges = maybe_fetch_bridges(sources_csv, cache_dir, bbox, fused, sources)?;
     let tunnels = maybe_fetch_tunnels(sources_csv, cache_dir, bbox, sources)?;
     let cleared = suppress_buildings_overlapping_tunnel_approaches(fused, &tunnels);
     if cleared > 0 {
@@ -105,7 +105,11 @@ pub(super) fn fetch_region_overlays(
         println!("flooded {flooded} water cutouts beneath modelled bridge decks");
     }
     let mut trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
-    let (roads, flagged) = maybe_fetch_segments(
+    let SegmentLayers {
+        roads,
+        flagged,
+        carriers,
+    } = maybe_fetch_segments(
         sources_csv,
         cache_dir,
         bbox,
@@ -113,6 +117,7 @@ pub(super) fn fetch_region_overlays(
         (&bridges, &waters),
         sources,
     )?;
+    bridges.extend(carriers);
     let obstacles = TreeObstacles {
         roads: &roads,
         tunnels: &tunnels,

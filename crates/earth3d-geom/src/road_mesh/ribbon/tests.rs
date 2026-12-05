@@ -51,6 +51,7 @@ fn rendered(fixture: &[u8], id: i64, class: RoadClass) -> (RoadPaint, f32, f32) 
         osm_way_id: Some(id),
         on_structure: false,
         half_width_m: Vec::new(),
+        shared_edges: Vec::new(),
         points: line(),
         elev_m: Vec::new(),
     };
@@ -123,7 +124,7 @@ fn rotterdam_ribbons_render_their_tagged_lanes_and_direction() {
 fn an_untagged_way_falls_back_to_the_class_default_and_says_so() {
     let tags = parse_lane_tags_json(ROTTERDAM, "fixture").expect("fixture");
     let resolved = resolve_lanes(tags.get(1), RoadClass::Local, false, None, 7.2);
-    assert!(!resolved.lanes.tagged);
+    assert!(!resolved.lanes.is_tagged());
     assert_eq!((resolved.lanes.total, resolved.lanes.backward), (2, 1));
     assert!((resolved.width_m - 7.2).abs() < 1e-4);
 }

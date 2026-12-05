@@ -21,7 +21,8 @@ use super::typology::{
 use crate::local_frame::LocalFrame;
 use crate::osm_infra::OsmWay;
 
-/// Shortest structure worth a 3D deck.
+/// Shortest structure ingested with an axis, typology and supports of its own; the bridge pieces
+/// of shorter crossings are carried by decks built from their road ribbons.
 const MIN_SPAN_M: f64 = 40.0;
 /// Supports may sit this far beyond a bridge's ends or sides.
 const SUPPORT_REACH_M: f64 = 30.0;

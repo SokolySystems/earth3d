@@ -118,6 +118,7 @@ fn beam_at(lon: f64, id: &str) -> earth3d_core::BridgeSpec {
         tower_width_m: 0.0,
         cable_sag_m: 0.0,
         ground_profile_m: vec![4.0, 4.0, 4.0, 4.0],
+        slab: None,
     }
 }
 

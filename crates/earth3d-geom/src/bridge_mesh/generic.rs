@@ -12,19 +12,28 @@ mod tests;
 use earth3d_core::{BridgeSpec, BridgeStyle};
 use glam::Vec3;
 
+pub(crate) use self::deck::EMBANKMENT_MAX_M;
 use super::{BRIDGE_STRUCT_ALPHA, DeckSample};
 use crate::mesh::BuildingMesh;
 
 /// Maximum approach grade the deck may climb away from the ground-level ends.
-pub(super) const MAX_GRADE: f32 = 0.045;
+pub(crate) const MAX_GRADE: f32 = 0.045;
 /// Deck-surface offset above the terrain at both ends.
 const END_LIFT_M: f32 = 0.35;
+/// A deck surface never comes closer to the terrain under it than this.
+const MIN_OVER_GROUND_M: f32 = 0.3;
 const LAND_CLEARANCE_M: f32 = 5.5;
 /// DEM samples at or below this elevation read as a water surface.
-const WATER_LEVEL_M: f32 = 1.5;
+pub(crate) const WATER_LEVEL_M: f32 = 1.5;
 const SAMPLE_SPACING_M: f32 = 14.0;
 /// Deepest pier footing; keeps geometry inside the tileset bounding volume.
-const SEABED_FLOOR_M: f32 = -5.0;
+pub(crate) const SEABED_FLOOR_M: f32 = -5.0;
+/// Shortest span meshed as a deck; anything shorter is a joint, not a structure.
+const MIN_SPAN_M: f32 = 1.0;
+/// Decks at least this wide carry a raised sidewalk on each side; narrower ones are a single
+/// carriageway or a footbridge between parapets.
+const SIDEWALK_MIN_DECK_M: f32 = 9.0;
+const SIDEWALK_M: f32 = 1.5;
 
 /// Deck centerline resampled with terrain and deck elevations, in tile-local Y-up meters.
 pub(super) struct Plan {
@@ -33,6 +42,8 @@ pub(super) struct Plan {
     pub ground: Vec<f32>,
     pub total: f32,
     pub width: f32,
+    /// Raised sidewalk width on each side (`0` on narrow decks).
+    pub walk: f32,
     pub thick: f32,
     pub origin_alt: f32,
     /// Mapped pylon stations along the span in meters; empty when none were ingested.
@@ -91,6 +102,24 @@ impl Plan {
     }
 }
 
+/// Level (absolute meters) a deck of `total` meters holds to clear the `interior` terrain under
+/// it: the land or water clearance above the highest sample, and never below `floor`.
+pub(crate) fn clearance_level_m(
+    interior: impl Iterator<Item = f32>,
+    total: f32,
+    floor: f32,
+) -> f32 {
+    let water_clear = (6.0 + total * 0.012).clamp(9.0, 24.0);
+    interior.fold(floor, |acc, g| {
+        let clear = if g <= WATER_LEVEL_M {
+            water_clear
+        } else {
+            LAND_CLEARANCE_M
+        };
+        acc.max(g.max(0.0) + clear)
+    })
+}
+
 /// Deck-surface elevations (absolute meters) for evenly spaced `ground` stations over `total` meters.
 ///
 /// The deck leaves each end flush with the terrain, climbs at no more than [`MAX_GRADE`], and holds
@@ -102,24 +131,16 @@ pub(super) fn deck_elevations(ground: &[f32], total: f32, stack_m: f32) -> Vec<f
         return Vec::new();
     };
     let (d0, d1) = (g0 + END_LIFT_M, g1 + END_LIFT_M);
-    let water_clear = (6.0 + total * 0.012).clamp(9.0, 24.0);
     let lo = n / 10;
     let interior = ground.get(lo..n - lo).unwrap_or(ground);
-    let flat = interior.iter().fold(d0.max(d1), |acc, &g| {
-        let clear = if g <= WATER_LEVEL_M {
-            water_clear
-        } else {
-            LAND_CLEARANCE_M
-        };
-        acc.max(g.max(0.0) + clear + stack_m)
-    });
+    let flat = clearance_level_m(interior.iter().copied(), total, d0.max(d1) - stack_m) + stack_m;
     ground
         .iter()
         .enumerate()
         .map(|(i, &g)| {
             let s = total * (i as f32) / ((n - 1).max(1) as f32);
             let ramp = (d0 + MAX_GRADE * s).min(d1 + MAX_GRADE * (total - s));
-            flat.min(ramp).max(g + 0.3)
+            flat.min(ramp).max(g + MIN_OVER_GROUND_M)
         })
         .collect()
 }
@@ -127,7 +148,7 @@ pub(super) fn deck_elevations(ground: &[f32], total: f32, stack_m: f32) -> Vec<f
 /// Terrain and deck-surface elevations (absolute meters) at the deck's evenly spaced stations, or
 /// `None` when the span is too short or carries no terrain profile.
 pub(super) fn deck_profile_abs(br: &BridgeSpec, total: f32) -> Option<(Vec<f32>, Vec<f32>)> {
-    if total < 20.0 {
+    if total < MIN_SPAN_M {
         return None;
     }
     let steps = ((total / SAMPLE_SPACING_M).ceil() as usize).clamp(6, 600);
@@ -172,12 +193,20 @@ pub(super) fn build_plan(br: &BridgeSpec, pts: &[Vec3], origin_alt: f32) -> Opti
             }
         })
         .collect();
+    let width = br.deck_width_m.clamp(2.4, 40.0);
+    // A footbridge girder is far shallower than a road deck's.
+    let min_thick = if width < 5.0 { 0.5 } else { 1.3 };
     Some(Plan {
         samples,
         ground: ground_abs.iter().map(|g| g - origin_alt).collect(),
         total,
-        width: br.deck_width_m.clamp(8.0, 40.0),
-        thick: (0.9 + total * 0.0035).clamp(1.3, 2.6),
+        width,
+        walk: if width >= SIDEWALK_MIN_DECK_M {
+            SIDEWALK_M
+        } else {
+            0.0
+        },
+        thick: (0.9 + total * 0.0035).clamp(min_thick, 2.6),
         origin_alt,
         pylon_s: br
             .tower_fractions
