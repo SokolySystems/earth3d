@@ -38,11 +38,11 @@ Below is **Lower Manhattan, Midtown, Hoboken, Jersey City, and the East River Br
 # List built-in test regions & global L0-L4 coverage catalog
 cargo run --release -p earth3d-cli -- coverage
 
-# Build Whole Manhattan end-to-end with CityGML LoD2, vector water, trees & 7 bridges
+# Build Whole Manhattan end-to-end with CityGML LoD2, roads, vector water, trees, bridges & tunnels
 cargo run --release -p earth3d-cli -- build-region \
   --region nyc-manhattan \
   --clip-polygon manhattan-corridor \
   --cache-dir cache \
   --out-dir dist/nyc-manhattan \
-  --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,dem,imagery
+  --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,tunnels,roads,dem,imagery
 ```

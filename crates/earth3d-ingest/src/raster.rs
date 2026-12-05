@@ -1,21 +1,18 @@
-//! Terrarium DEM elevation sampler and USGS National Map aerial roof color sampler.
+//! Terrarium DEM elevation sampler and open-orthophoto roof colour sampler.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use earth3d_core::{FootprintPolygon, lon_lat_to_tile_local, lon_lat_to_tile_xy};
+use earth3d_core::{FootprintPolygon, GeoBbox, lon_lat_to_tile_local, lon_lat_to_tile_xy};
 use image::{DynamicImage, GenericImageView, Pixel};
 
 use crate::error::IngestError;
 use crate::http_cache::HttpCache;
 
 const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
-const USGS_IMAGERY_URL: &str =
-    "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile";
-const NYC_ORTHO_2024_URL: &str = "https://tiles.arcgis.com/tiles/yG5s3afENB5iO9fj/arcgis/rest/services/NYC_Orthos_2024/MapServer/tile";
-const NYC_ORTHO_ZOOM: u8 = 17;
 
 type TileCacheMap = HashMap<(u8, u32, u32), Option<Arc<DynamicImage>>>;
+type LayerTileCacheMap = HashMap<(usize, u8, u32, u32), Option<Arc<DynamicImage>>>;
 
 /// Samples ground elevation in meters from AWS/Mapzen Terrarium PNG elevation tiles.
 #[derive(Clone)]
@@ -85,21 +82,32 @@ impl TerrariumDemSampler {
     }
 }
 
-/// Samples realistic building roof RGB colors from USGS National Map aerial imagery tiles.
+/// One XYZ imagery layer a roof sampler reads.
+#[derive(Clone, Debug)]
+pub struct RoofImageryLayer {
+    /// Tile URL with `{z}`, `{x}`, `{y}` placeholders.
+    pub url_template: String,
+    /// Sampling zoom.
+    pub zoom: u8,
+    /// Area served, `None` for everywhere.
+    pub bounds: Option<GeoBbox>,
+}
+
+/// Samples building roof RGB colours from open orthophoto XYZ layers (most detailed first).
 #[derive(Clone)]
 pub struct AerialRoofSampler {
     cache: HttpCache,
-    zoom: u8,
-    tiles: Arc<Mutex<TileCacheMap>>,
+    layers: Vec<RoofImageryLayer>,
+    tiles: Arc<Mutex<LayerTileCacheMap>>,
 }
 
 impl AerialRoofSampler {
-    /// Creates an aerial roof color sampler at `zoom` (recommended `15`).
+    /// Creates a sampler over `layers`, tried in order until one returns a pixel.
     #[must_use]
-    pub fn new(cache: HttpCache, zoom: u8) -> Self {
+    pub fn new(cache: HttpCache, layers: Vec<RoofImageryLayer>) -> Self {
         Self {
             cache,
-            zoom,
+            layers,
             tiles: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -137,23 +145,27 @@ impl AerialRoofSampler {
     }
 
     fn sample_point(&self, lon_deg: f64, lat_deg: f64) -> Option<[u8; 3]> {
-        if is_inside_nyc(lon_deg, lat_deg)
-            && let Some(rgb) = self.sample_url_point(lon_deg, lat_deg, NYC_ORTHO_ZOOM, true)
-        {
-            return Some(rgb);
-        }
-        self.sample_url_point(lon_deg, lat_deg, self.zoom, false)
+        self.layers.iter().enumerate().find_map(|(idx, layer)| {
+            if layer
+                .bounds
+                .is_some_and(|b| !b.contains_point(lon_deg, lat_deg))
+            {
+                return None;
+            }
+            self.sample_layer_point(idx, layer, lon_deg, lat_deg)
+        })
     }
 
-    fn sample_url_point(
+    fn sample_layer_point(
         &self,
+        idx: usize,
+        layer: &RoofImageryLayer,
         lon_deg: f64,
         lat_deg: f64,
-        zoom: u8,
-        is_nyc: bool,
     ) -> Option<[u8; 3]> {
+        let zoom = layer.zoom;
         let (tx, ty) = lon_lat_to_tile_xy(lon_deg, lat_deg, zoom);
-        let img = self.load_tile(zoom, tx, ty, is_nyc)?;
+        let img = self.load_tile(idx, layer, tx, ty)?;
         let (w, h) = img.dimensions();
         if w == 0 || h == 0 {
             return None;
@@ -164,19 +176,20 @@ impl AerialRoofSampler {
         Some(img.get_pixel(x, y).to_rgb().0)
     }
 
-    fn load_tile(&self, zoom: u8, tx: u32, ty: u32, is_nyc: bool) -> Option<Arc<DynamicImage>> {
-        let key = (zoom, tx, ty);
+    fn load_tile(
+        &self,
+        idx: usize,
+        layer: &RoofImageryLayer,
+        tx: u32,
+        ty: u32,
+    ) -> Option<Arc<DynamicImage>> {
+        let key = (idx, layer.zoom, tx, ty);
         if let Ok(guard) = self.tiles.lock()
             && let Some(cached) = guard.get(&key)
         {
             return cached.clone();
         }
-        let url = if is_nyc {
-            format!("{NYC_ORTHO_2024_URL}/{zoom}/{ty}/{tx}")
-        } else {
-            // ArcGIS MapServer tile order is /{z}/{y}/{x}
-            format!("{USGS_IMAGERY_URL}/{zoom}/{ty}/{tx}")
-        };
+        let url = xyz_url(&layer.url_template, layer.zoom, tx, ty);
         let decoded = decode_cached_image(&self.cache, &url).ok().map(Arc::new);
         if let Ok(mut guard) = self.tiles.lock() {
             guard.insert(key, decoded.clone());
@@ -185,8 +198,26 @@ impl AerialRoofSampler {
     }
 }
 
-fn is_inside_nyc(lon: f64, lat: f64) -> bool {
-    (-74.26..=-73.70).contains(&lon) && (40.49..=40.92).contains(&lat)
+fn xyz_url(template: &str, zoom: u8, tx: u32, ty: u32) -> String {
+    template
+        .replace("{z}", &zoom.to_string())
+        .replace("{x}", &tx.to_string())
+        .replace("{y}", &ty.to_string())
+}
+
+/// Whether the XYZ `url_template` (`{z}`, `{x}`, `{y}`) serves a decodable image tile at
+/// `zoom` for any of `points`; registry coverage boxes are coarse, so builds confirm imagery
+/// really exists at full resolution before advertising or sampling it.
+pub fn xyz_tile_available(
+    cache: &HttpCache,
+    url_template: &str,
+    points: &[(f64, f64)],
+    zoom: u8,
+) -> bool {
+    points.iter().any(|&(lon, lat)| {
+        let (tx, ty) = lon_lat_to_tile_xy(lon, lat, zoom);
+        decode_cached_image(cache, &xyz_url(url_template, zoom, tx, ty)).is_ok()
+    })
 }
 
 fn decode_terrarium_pixel(img: &DynamicImage, x: u32, y: u32) -> f64 {

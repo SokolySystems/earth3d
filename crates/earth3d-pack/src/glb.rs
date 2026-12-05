@@ -15,9 +15,9 @@ pub struct QuantizedGlbStats {
     pub byte_len: usize,
 }
 
-struct PosBounds {
-    min: [f32; 3],
-    scale: [f32; 3],
+pub(crate) struct PosBounds {
+    pub(crate) min: [f32; 3],
+    pub(crate) scale: [f32; 3],
 }
 
 /// Encodes `mesh` as a binary glTF 2.0 (`.glb`) using `KHR_mesh_quantization`.
@@ -103,7 +103,7 @@ pub fn encode_glb_quantized(
     Ok((glb, stats))
 }
 
-fn compute_pos_bounds(positions: &[[f32; 3]]) -> PosBounds {
+pub(crate) fn compute_pos_bounds(positions: &[[f32; 3]]) -> PosBounds {
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     for p in positions {
@@ -122,7 +122,7 @@ fn compute_pos_bounds(positions: &[[f32; 3]]) -> PosBounds {
     PosBounds { min, scale }
 }
 
-fn write_quantized_positions(
+pub(crate) fn write_quantized_positions(
     positions: &[[f32; 3]],
     bounds: &PosBounds,
     bin: &mut Vec<u8>,
@@ -153,7 +153,7 @@ fn write_quantized_positions(
     (qmin, qmax)
 }
 
-fn write_quantized_normals(normals: &[[f32; 3]], bin: &mut Vec<u8>) {
+pub(crate) fn write_quantized_normals(normals: &[[f32; 3]], bin: &mut Vec<u8>) {
     for n in normals {
         let nx = (n[0] * 127.0).round().clamp(-127.0, 127.0) as i8;
         let ny = (n[1] * 127.0).round().clamp(-127.0, 127.0) as i8;
@@ -262,13 +262,13 @@ fn build_gltf_json(
     })
 }
 
-fn pad_to_4(buf: &mut Vec<u8>, pad_byte: u8) {
+pub(crate) fn pad_to_4(buf: &mut Vec<u8>, pad_byte: u8) {
     while !buf.len().is_multiple_of(4) {
         buf.push(pad_byte);
     }
 }
 
-fn assemble_glb(json_bytes: &[u8], bin_bytes: &[u8]) -> Result<Vec<u8>, PackError> {
+pub(crate) fn assemble_glb(json_bytes: &[u8], bin_bytes: &[u8]) -> Result<Vec<u8>, PackError> {
     let total_len = 12_usize
         .checked_add(8)
         .and_then(|v| v.checked_add(json_bytes.len()))

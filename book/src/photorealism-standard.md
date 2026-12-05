@@ -11,7 +11,7 @@ Rather than one-off manual meshes for a single skyline, EPS-1 encodes architectu
 | Reference Platform | Core Engineering Insight Adopted in `earth3d` | Rust Crate / Viewer Implementation |
 |---|---|---|
 | **Google Earth 3D Tiles & OGC 3D Tiles 1.1** | Bounding-region spatial quadtree with `KHR_mesh_quantization` `.glb`, `GeometricError`/SSE priority, and LRU tile budget | `earth3d-pack/src/tiles3d.rs` (`TilesetJson` + quantized GLB) & `photoreal-viewer.html` (`MAX_LOADED_TILES = 220`) |
-| **Apple Maps Detailed City Experience (DCE)** | Ground-truth bridge typologies (pylon coordinates, cables anchored to masonry shore anchorages), sunken highway portals, and crisp facade material contrast | `earth3d-geom/src/bridge_mesh/*`, `earth3d-geom/src/tunnel_mesh.rs`, `earth3d-ingest/src/tunnels.rs` |
+| **Apple Maps Detailed City Experience (DCE)** | Bridge typologies with towers and cables, marked road surfaces, tunnel portals, and crisp facade material contrast | `earth3d-geom/src/bridge_mesh/*`, `earth3d-geom/src/tunnel_mesh.rs`, `earth3d-ingest/src/tunnels.rs` |
 | **MSFS / Blackshark.ai Procedural Reconstruction** | Global footprint/height vector inputs augmented with procedural roofs, mechanical superstructures, sky IBL, and shoreline water carving | `earth3d-geom/src/roof_details.rs`, `PMREMGenerator` IBL & 4-quadrant facade PBR atlases |
 | **TU Delft 3D BAG & MLIT PLATEAU (`LoD2.2`)** | Authoritative municipal `CityJSON`/`CityGML` roof planes overriding generic 2.5D footprints wherever `L3/L4` data exists | `earth3d-ingest/src/{cityjson,citygml}.rs`, `earth3d-geom/src/fuse.rs` |
 | **CGA Procedural Shape Grammars (Müller et al.)** | Metric floor-height (`3.35–3.8 m`) & bay-width (`2.5–2.8 m`) facade rules with derivative anti-aliasing (`fwidth()`) and retail podium transition | `photoreal-viewer.html` `cityMaterial` GLSL shader (`styleId` `0..=12`) |
@@ -29,23 +29,29 @@ Rather than one-off manual meshes for a single skyline, EPS-1 encodes architectu
    - Rooftop **HVAC mechanical chiller banks** on commercial/tall towers (`height_m >= 32.0 m`).
 3. **Subsurface Skirts & IBL Glass**: Ground-level buildings extend `-3.0 m` (`Skirt`) to prevent floating edges over curved WGS-84 / Terrarium DEM terrain, while `PMREMGenerator` sky IBL illuminates low-roughness glass curtain walls (`styleId == 1`).
 
-### 2.2 Bridges: Tangent Frame & 2D PCA Span Orientation (`bridge_mesh/`)
+### 2.2 Bridges: Typology & Supports From Open Data (`bridges.rs`, `bridge_mesh/`)
 
-Previous naive bounding-box axis extrusions twisted vertical piers and skewed diagonal towers relative to bridge centerlines. EPS-1 enforces strict bridge-local frames `(right, up, forward)`:
+No bridge is hand-modelled. Every crossing in every region is assembled from OpenStreetMap (Overpass) and Overture features, then meshed in a bridge-local frame `(right, up, forward)`:
 
-- **Curated Landmark Crossings**: Uses verified OpenStreetMap pylon & shore anchorage coordinates (`Manhattan Bridge` #8eb4d2 Beaux-Arts blue steel towers, `Brooklyn Bridge` Gothic pointed limestone towers & anchorages, `Williamsburg Bridge` steel lattice towers, `GWB`, `Queensboro`, `RFK`, `High Bridge`).
-- **Anchorage-Bounded Suspension Cables**: Main suspension cables clamp between actual shore masonry anchorages rather than hanging past deck ends, while side-span suspenders drop accurately to deck stringers.
-- **2D PCA for Global Overture Viaducts (`overture_infra.rs`)**: Arbitrary global bridge footprints compute eigenvectors of the `2×2` XY covariance matrix (`extract_pca_span`) so decks, guardrails, and pier bents follow true river crossings at any azimuth.
-- **River Bed Carving (`photoreal-viewer.html`)**: Terrarium DEM sampling widens waterfront water carving inside verified Overture vector water masks up to `rawH <= 90.0 m`, eliminating DEM bridge-tower pyramids protruding through East River water.
+- **Clustering**: ways tagged as bridges are grouped into one structure per crossing (collinear continuation, shared name, lateral overlap), and the deck width is measured from the ways the structure carries.
+- **Typology**: `bridge:structure` (`suspension`, `cable-stayed`, `arch`, `truss`, `beam`) selects the form; the strongest declaration across a structure's ways wins. Without a tag, span length and the terrain profile choose between beam-on-piers, cable-stayed over long water crossings, and arch over deep dry gorges.
+- **Supports**: mapped `bridge:support` pylons fix tower positions, count and height; anchorages bound the main cables of suspension bridges. Where no support is mapped, towers are placed by span rules, so the silhouette is generic.
+- **Deck & piers**: the deck follows the Terrarium ground profile, meeting grade at both ends and clearing water mid-span, with kerbs, parapets and piers founded at or below ground.
+- **Building suppression**: municipal building footprints that duplicate bridge towers, or sit in the deck corridor over water, are removed.
+- **River bed carving (`photoreal-viewer.html`)**: DEM samples inside Overture vector water masks are flattened, so bridge-tower artefacts in the elevation data do not protrude through the water.
 
 ### 2.3 Tunnels, Approaches & Vent Towers (`tunnel.rs`, `tunnel_mesh.rs`, `tunnels.rs`)
 
-Tunnels follow a consistent `TunnelPortalSpec` contract ingested from both curated metro portals (Hugh L. Carey, Battery Park Underpass, Holland, Lincoln, Queens-Midtown, Park Ave) and **OSM `tunnel=yes` GeoJSON** portals:
+Tunnel portals are placed where tunnel-flagged road segments (OSM `tunnel=*`, Overture segment flags) begin and end, oriented by the segment azimuth and sized from the road class:
 
-1. Oriented **granite/concrete headwalls** and parapets aligned to road approach azimuth;
+1. Oriented **stone/concrete headwalls** with arched openings;
 2. Twin or single **recessed dark matte bores** (`TUNNEL_BORE_ALPHA = 12`, non-metallic matte shader branch);
-3. **Sunken retaining-wall approach trenches** with sloped transition ramps + asphalt decks;
-4. **Separate HVAC ventilation shafts** mapped at true offshore/waterfront caisson coordinates.
+3. **Wing walls** tapering to grade beside the approach road;
+4. **Ventilation towers** for long river crossings.
+
+### 2.4 Roads (`overture_roads.rs`, `road_mesh/`)
+
+Overture `transportation/segment` centrelines become class-width ribbons with mitred joins, packed as pinned `roads_<n>.glb` tiles. One-way carriageways are flagged from access rules, duplicate and overlapping parallel ribbons are dropped or narrowed, and bridge and tunnel portions are left to the structures above. The viewer drapes ribbons onto its own terrain and draws asphalt, edge lines, lane dashes and centre lines procedurally.
 
 ---
 
@@ -64,7 +70,7 @@ bucket/
 │       ├── trees.json            # Overture canopy [lon,lat,elev,rad,seed]
 │       └── 3dtiles/
 │           ├── tileset.json      # Bounding-region quadtree index
-│           └── tiles/*.glb       # Quantized GLB leaves + bridges.glb + tunnels.glb
+│           └── tiles/*.glb       # Quantized GLB leaves + roads_*/bridges_*/water_* + tunnels.glb
 ├── styles/coverage_globe.json    # maplibre-rs-experimental globe stylesheet
 └── coverage-map.html             # EFB Offline Pack Manager & Globe
 ```

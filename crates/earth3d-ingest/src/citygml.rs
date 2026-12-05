@@ -1,6 +1,9 @@
-//! Streaming CityGML XML reader via `quick-xml`, supporting EPSG:2263 (NYC 3D) and WGS84.
+//! Streaming CityGML XML reader via `quick-xml`, supporting EPSG:2263 (NYC 3D), WGS84, and any
+//! CRS declared on `gml:Envelope@srsName` that [`earth3d_core::Crs`] can invert.
 
 mod delivery;
+#[cfg(test)]
+mod tests;
 mod triangulate;
 
 use std::fs::File;
@@ -8,8 +11,8 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use earth3d_core::{
-    BuildingClass, BuildingRecord, FootprintPolygon, GeoBbox, Lod2Mesh, LonLat, MeshSurfaceKind,
-    RoofShape, SourceProvenance, SourceTier, assign_facade_style, ny_long_island_ft_to_wgs84,
+    BuildingClass, BuildingRecord, Crs, CrsError, FootprintPolygon, GeoBbox, Lod2Mesh, LonLat,
+    MeshSurfaceKind, RoofShape, SourceProvenance, SourceTier, assign_facade_style,
     style::RegionArchetype,
 };
 use quick_xml::Reader;
@@ -21,7 +24,6 @@ use crate::http_cache::HttpCache;
 use delivery::fetch_matching_da_gmls;
 use triangulate::triangulate_polygon;
 
-const FEET_TO_METERS: f64 = 1200.0 / 3937.0;
 const NYC_3D_GML_ZIP_URL: &str = "https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip";
 
 /// Coordinate system of input CityGML `gml:posList` tuples.
@@ -30,7 +32,23 @@ pub enum CityGmlCrs {
     /// WGS84 `(lon, lat, elev_m)`.
     Wgs84,
     /// EPSG:2263 NAD83 / New York Long Island US survey feet `(x_ft, y_ft, z_ft)`.
+    ///
+    /// Used as the assumption for files that do not declare their own CRS; a projected or
+    /// geographic `srsName` on `gml:Envelope` takes precedence.
     Epsg2263Feet,
+    /// Any EPSG code supported by [`earth3d_core::Crs`], in its native axis order.
+    Epsg(u32),
+}
+
+impl CityGmlCrs {
+    fn resolve(self) -> Result<Crs, IngestError> {
+        let crs = match self {
+            Self::Wgs84 => Ok(Crs::lon_lat()),
+            Self::Epsg2263Feet => Crs::from_epsg(2263),
+            Self::Epsg(code) => Crs::from_epsg(code),
+        };
+        crs.map_err(|err| IngestError::CityGml(err.to_string()))
+    }
 }
 
 #[derive(Default)]
@@ -217,6 +235,8 @@ fn read_citygml_reader<R: BufRead>(
     crs: CityGmlCrs,
     filter_bbox: Option<GeoBbox>,
 ) -> Result<Vec<BuildingRecord>, IngestError> {
+    let assumed = crs;
+    let mut crs = crs.resolve()?;
     let mut reader = Reader::from_reader(buf_reader);
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
@@ -228,6 +248,9 @@ fn read_citygml_reader<R: BufRead>(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let name = local_name(e.name().as_ref());
+                if name == "Envelope" {
+                    crs = declared_crs(e, assumed, crs)?;
+                }
                 handle_start(&name, e, &mut state, &mut seq);
             }
             Ok(Event::Text(ref e)) => {
@@ -240,7 +263,7 @@ fn read_citygml_reader<R: BufRead>(
             }
             Ok(Event::End(ref e)) => {
                 let name = local_name(e.name().as_ref());
-                handle_end(&name, crs, filter_bbox, &mut state, &mut out);
+                handle_end(&name, &crs, filter_bbox, &mut state, &mut out);
             }
             Ok(Event::Eof) => break,
             Err(err) => return Err(IngestError::CityGml(err.to_string())),
@@ -249,6 +272,30 @@ fn read_citygml_reader<R: BufRead>(
         buf.clear();
     }
     Ok(out)
+}
+
+/// Applies the CRS declared on `gml:Envelope@srsName`, keeping `current` when none is declared.
+///
+/// A caller that explicitly asked for WGS84 keeps it, because `EPSG:4326` posLists in the
+/// wild are frequently lon/lat despite the EPSG lat/lon axis order.
+fn declared_crs(
+    envelope: &quick_xml::events::BytesStart<'_>,
+    assumed: CityGmlCrs,
+    current: Crs,
+) -> Result<Crs, IngestError> {
+    let Some(srs_name) = attr_value(envelope, "srsName") else {
+        return Ok(current);
+    };
+    if assumed == CityGmlCrs::Wgs84 {
+        return Ok(current);
+    }
+    match Crs::parse(&srs_name) {
+        Ok(declared) => Ok(declared),
+        Err(CrsError::Unparseable(_)) => Ok(current),
+        Err(err @ CrsError::UnknownEpsg(_)) => Err(IngestError::CityGml(format!(
+            "gml:Envelope srsName {srs_name:?}: {err}"
+        ))),
+    }
 }
 
 fn local_name(bytes: &[u8]) -> String {
@@ -307,7 +354,7 @@ fn attr_value(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String
 
 fn handle_end(
     name: &str,
-    crs: CityGmlCrs,
+    crs: &Crs,
     filter_bbox: Option<GeoBbox>,
     state: &mut ParseState,
     out: &mut Vec<BuildingRecord>,
@@ -341,11 +388,7 @@ fn handle_end(
         "measuredHeight" if state.in_height => {
             state.in_height = false;
             if let Ok(val) = state.text_buf.trim().parse::<f64>() {
-                let meters = match crs {
-                    CityGmlCrs::Wgs84 => val,
-                    CityGmlCrs::Epsg2263Feet => val * FEET_TO_METERS,
-                };
-                state.measured_height_m = Some(meters as f32);
+                state.measured_height_m = Some((val * crs.length_unit_to_metres()) as f32);
             }
             state.text_buf.clear();
         }
@@ -362,7 +405,7 @@ fn handle_end(
     }
 }
 
-fn push_ring(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
+fn push_ring(text: &str, crs: &Crs, state: &mut ParseState) {
     let nums: Vec<f64> = text
         .split_whitespace()
         .filter_map(|t| t.parse::<f64>().ok())
@@ -372,13 +415,8 @@ fn push_ring(text: &str, crs: CityGmlCrs, state: &mut ParseState) {
     }
     let mut ring = Vec::with_capacity(nums.len() / 3);
     for &[x, y, z] in nums.as_chunks::<3>().0 {
-        let (lon, lat, elev_m) = match crs {
-            CityGmlCrs::Wgs84 => (x, y, z),
-            CityGmlCrs::Epsg2263Feet => {
-                let (lon, lat) = ny_long_island_ft_to_wgs84(x, y);
-                (lon, lat, z * FEET_TO_METERS)
-            }
-        };
+        let (lon, lat) = crs.to_lon_lat(x, y);
+        let elev_m = z * crs.length_unit_to_metres();
         state.min_z = state.min_z.min(elev_m);
         state.max_z = state.max_z.max(elev_m);
         ring.push([lon, lat, elev_m]);

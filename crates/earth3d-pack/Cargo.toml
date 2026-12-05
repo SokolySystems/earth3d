@@ -11,7 +11,6 @@ description = "Dual-channel 3D building compiler: Hilbert-ordered PMTiles v3, OG
 earth3d-core.workspace = true
 earth3d-geom.workspace = true
 flate2.workspace = true
-gltf.workspace = true
 i_overlay.workspace = true
 md-5.workspace = true
 pmtiles.workspace = true
@@ -21,6 +20,9 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 zip.workspace = true
+
+[dev-dependencies]
+gltf.workspace = true
 
 [lints]
 workspace = true

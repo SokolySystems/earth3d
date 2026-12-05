@@ -112,3 +112,73 @@ fn taller_post_capture_municipal_25d_supersedes_stale_lod2() {
         Some(FACADE_STYLE_COMMERCIAL_GLASS)
     );
 }
+
+/// A 3DBAG-style LoD2 `BuildingPart` (Tier2, explicit mesh) with an axis-aligned footprint.
+fn lod2_part(id: &str, (w, s, e, n): (f64, f64, f64, f64)) -> BuildingRecord {
+    let mut rec = base_rec(id, SourceTier::Tier2LidarRoofer, 18.0, true);
+    rec.is_part = true;
+    rec.parent_id = Some(format!("{id}-pand"));
+    rec.footprint.exterior = vec![
+        LonLat { lon: w, lat: s },
+        LonLat { lon: e, lat: s },
+        LonLat { lon: e, lat: n },
+        LonLat { lon: w, lat: n },
+    ];
+    rec
+}
+
+fn footprint_rec(id: &str, tier: SourceTier, lon: f64, lat: f64) -> BuildingRecord {
+    let mut rec = base_rec(id, tier, 15.0, false);
+    rec.footprint = rect_footprint(lon, lat, 0.0002);
+    rec.class = BuildingClass::Commercial;
+    rec
+}
+
+#[test]
+fn any_lod2_source_suppresses_covered_footprints_of_every_tier() {
+    let (lon, lat) = (4.48, 51.91);
+    let d = 0.0002;
+    // Two LoD2 parts tile one Overture footprint; another covers a landmark-tier footprint.
+    let west = lod2_part("bag-w", (lon - d, lat - d, lon, lat + d));
+    let east = lod2_part("bag-e", (lon, lat - d, lon + d, lat + d));
+    let landmark_cover = lod2_part(
+        "bag-l",
+        (lon + 0.001 - d, lat - d, lon + 0.001 + d, lat + d),
+    );
+    // Only ~30 % covered: a different building that merely touches LoD2 geometry.
+    let partial_cover = lod2_part(
+        "bag-p",
+        (
+            lon + 0.002 + 0.6 * d,
+            lat - d,
+            lon + 0.002 + d + 0.2 * d,
+            lat + d,
+        ),
+    );
+    let records = vec![
+        west,
+        east,
+        landmark_cover,
+        partial_cover,
+        footprint_rec("ov-dup", SourceTier::Tier3GlobalBase, lon, lat),
+        footprint_rec("ov-landmark", SourceTier::Tier0Landmark, lon + 0.001, lat),
+        footprint_rec("ov-partial", SourceTier::Tier3GlobalBase, lon + 0.002, lat),
+        footprint_rec("ov-alone", SourceTier::Tier3GlobalBase, lon + 0.004, lat),
+    ];
+    let (fused, report) = fuse_buildings(records);
+    let ids: HashSet<&str> = fused.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(report.lod2_covered, 2);
+    for gone in ["ov-dup", "ov-landmark"] {
+        assert!(!ids.contains(gone), "{gone} duplicates LoD2 geometry");
+    }
+    for kept in ["bag-w", "bag-e", "bag-l", "bag-p", "ov-partial", "ov-alone"] {
+        assert!(ids.contains(kept), "{kept} must survive");
+    }
+    let enriched = fused
+        .iter()
+        .filter(|r| r.id.starts_with("bag-") && r.class == BuildingClass::Commercial);
+    assert!(
+        enriched.count() >= 2,
+        "semantic class folded into the covering LoD2 parts"
+    );
+}

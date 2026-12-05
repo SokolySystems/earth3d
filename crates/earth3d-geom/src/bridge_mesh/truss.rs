@@ -4,7 +4,8 @@ use earth3d_core::BridgeSpec;
 use glam::Vec3;
 
 use super::DeckSample;
-use super::towers::{TowerLoc, push_prism};
+use super::shape::push_prism;
+use super::towers::TowerLoc;
 use crate::mesh::BuildingMesh;
 
 pub(super) fn append_open_deck_truss(
@@ -15,7 +16,11 @@ pub(super) fn append_open_deck_truss(
     mesh: &mut BuildingMesh,
 ) {
     let off = br.deck_width_m * 0.49;
-    let h = br.deck_thickness_m.max(3.5);
+    // Stacked roadways hang inside the stiffening truss, so its bottom chord runs below the lowest.
+    let h = br
+        .deck_thickness_m
+        .max(3.5)
+        .max(super::deck::deepest_drop_m(br) + 1.6);
     let chord_w = 0.55;
     let web_w = 0.36;
     let top_off = if br.deck_levels >= 2 { 1.9 } else { 1.4 };

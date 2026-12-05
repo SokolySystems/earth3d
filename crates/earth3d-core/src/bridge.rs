@@ -1,4 +1,4 @@
-//! Structural 3D bridge specification (`no_std` + `alloc`) across multiple architectural typologies.
+//! Structural 3D bridge specification (`no_std` + `alloc`) derived entirely from ingested features.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -10,40 +10,45 @@ use crate::building::{GeoBbox, LonLat};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BridgeStyle {
-    /// Gothic stone arched-tower suspension span with diagonal stays (e.g. Brooklyn Bridge).
-    #[serde(alias = "suspension")]
-    GothicSuspension,
-    /// Beaux-Arts steel 4-column arched portal suspension span (e.g. Manhattan Bridge).
-    BeauxArtsSuspension,
-    /// Open-lattice X-braced steel suspension span (e.g. Williamsburg & George Washington Bridges).
-    LatticeSuspension,
-    /// Multi-span cantilever through-truss with curved upper chords (e.g. Queensboro Bridge).
-    CantileverTruss,
-    /// Parabolic steel or stone under-deck arch span (e.g. High Bridge / Washington Bridge).
-    #[serde(alias = "arch")]
-    SteelArch,
+    /// Suspension span with pointed-arch masonry portal towers (stone material tag).
+    MasonrySuspension,
+    /// Suspension span with open X-braced steel portal towers (non-stone material tags).
+    SteelSuspension,
+    /// Through-truss deck with side trusses (`bridge:structure=truss`).
+    Truss,
+    /// Under-deck arch span (`bridge:structure=arch`).
+    Arch,
     /// Pylon span with radial stayed cables supporting the deck.
     CableStayed,
-    /// Elevated highway or rail viaduct supported by rhythmic concrete/steel piers.
-    Viaduct,
+    /// Girder deck on rhythmic piers (`bridge:structure=beam`, viaducts, overpasses).
+    Beam,
 }
 
 /// Primary architectural surface material for a bridge's towers, trusses, and abutments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BridgeMaterial {
-    /// Warm granite / Gothic stone masonry (e.g. Brooklyn Bridge).
-    GothicStone,
-    /// Painted structural steelwork (e.g. Manhattan, Queensboro, GWB).
-    PaintedSteel,
+    /// Stone masonry.
+    Stone,
+    /// Structural steel or other metal.
+    Steel,
     /// Reinforced concrete deck, pylons, and piers.
     Concrete,
+}
+
+/// A second roadway level hung below the main deck inside the same towers, cables and trusses.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LowerDeck {
+    /// Width of the lower roadway in meters.
+    pub width_m: f32,
+    /// Vertical distance from the main deck surface down to the lower deck surface in meters.
+    pub drop_m: f32,
 }
 
 /// Structural parameters defining a navigable 3D bridge aligned in WGS84.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BridgeSpec {
-    /// Stable bridge identifier (e.g. `"nyc-brooklyn-bridge"`).
+    /// Stable identifier derived from the source feature id.
     pub id: String,
     /// Human-readable display name.
     pub name: String,
@@ -70,6 +75,9 @@ pub struct BridgeSpec {
     /// Number of vertical roadway decks (`1` or `2`).
     #[serde(default = "default_deck_levels")]
     pub deck_levels: u8,
+    /// Stacked lower roadway, when the carried ways sit on two levels along the same axis.
+    #[serde(default)]
+    pub lower_deck: Option<LowerDeck>,
     /// Whether an elevated timber/pedestrian promenade runs down the deck centerline.
     #[serde(default)]
     pub has_central_promenade: bool,
@@ -84,9 +92,11 @@ pub struct BridgeSpec {
     pub tower_width_m: f32,
     /// Minimum mid-span elevation of main suspension cables in meters above datum.
     pub cable_sag_m: f32,
-    /// Optional explicit `[R, G, B]` accent tint overriding material default.
+    /// Terrain elevations in meters at evenly spaced stations along the centerline, endpoints included.
+    ///
+    /// Non-empty selects the terrain-following generic deck path.
     #[serde(default)]
-    pub structure_rgb_override: Option<[u8; 3]>,
+    pub ground_profile_m: Vec<f32>,
 }
 
 const fn default_deck_levels() -> u8 {
@@ -113,16 +123,28 @@ impl BridgeSpec {
         GeoBbox::new(min_lon, min_lat, max_lon, max_lat)
     }
 
-    /// Returns an `[R, G, B]` accent tint for the bridge's towers, trusses, and parapets.
+    /// Terrain elevation in meters at normalized distance `frac` (`0.0..=1.0`) along the centerline.
+    #[must_use]
+    pub fn ground_at(&self, frac: f32) -> Option<f32> {
+        let n = self.ground_profile_m.len();
+        if n < 2 {
+            return None;
+        }
+        let f = frac.clamp(0.0, 1.0) * ((n - 1) as f32);
+        let i = (f as usize).min(n - 2);
+        let t = f - (i as f32);
+        let a = *self.ground_profile_m.get(i)?;
+        let b = *self.ground_profile_m.get(i + 1)?;
+        Some(a + (b - a) * t)
+    }
+
+    /// Returns an `[R, G, B]` tint for towers, trusses, and parapets from the material alone.
     #[must_use]
     pub const fn structure_rgb(&self) -> [u8; 3] {
-        if let Some(rgb) = self.structure_rgb_override {
-            return rgb;
-        }
         match self.material {
-            BridgeMaterial::GothicStone => [150, 138, 120],
-            BridgeMaterial::PaintedSteel => [102, 120, 136],
-            BridgeMaterial::Concrete => [144, 142, 136],
+            BridgeMaterial::Stone => [138, 126, 108],
+            BridgeMaterial::Steel => [84, 100, 116],
+            BridgeMaterial::Concrete => [122, 120, 114],
         }
     }
 }

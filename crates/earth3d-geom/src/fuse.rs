@@ -1,5 +1,7 @@
 //! Multi-tier building fusion, `building_part` deduplication, and height fallback resolution.
 
+mod lod2_cover;
+
 use std::collections::{HashMap, HashSet};
 
 use earth3d_core::{
@@ -17,6 +19,8 @@ pub struct FusionReport {
     pub suppressed_parents: usize,
     /// Base footprints enriched or deduplicated against municipal records.
     pub municipal_merged: usize,
+    /// Extruded footprints dropped because explicit LoD2 geometry already covers them.
+    pub lod2_covered: usize,
     /// Total fused records emitted.
     pub output_count: usize,
     /// Count of `building_part` sub-volumes emitted.
@@ -74,6 +78,9 @@ pub fn fuse_buildings(records: Vec<BuildingRecord>) -> (Vec<BuildingRecord>, Fus
     fused.append(&mut merged_base);
     fused.extend(parts);
     fused = suppress_overlapped_parts_under_lod2(fused);
+    let (covered_out, lod2_covered) = lod2_cover::suppress_footprints_under_lod2(fused);
+    fused = covered_out;
+    report.lod2_covered = lod2_covered;
 
     for rec in &mut fused {
         apply_height_and_roof_fallbacks(rec);

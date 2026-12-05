@@ -71,80 +71,29 @@ impl ExclusionPolygon {
     }
 }
 
-/// Built-in runway exclusion corridors for NYC metro airports (LGA, JFK, EWR, TEB).
+/// Clearance half-width around a runway centreline (metres): roughly the graded runway strip,
+/// so terminals and hangars beside the strip survive while anything on it is cut.
+pub const RUNWAY_CLEARANCE_HALF_WIDTH_M: f64 = 75.0;
+
+/// Builds exclusion rectangles along every edge of each named runway centreline.
 #[must_use]
-pub fn nyc_metro_runway_exclusions() -> Vec<ExclusionPolygon> {
-    let segments = [
-        (
-            "KLGA-RWY-04-22",
-            (-73.883_2, 40.768_2),
-            (-73.864_5, 40.783_6),
-            65.0,
-        ),
-        (
-            "KLGA-RWY-13-31",
-            (-73.887_3, 40.781_7),
-            (-73.863_4, 40.772_8),
-            65.0,
-        ),
-        (
-            "KJFK-RWY-13R-31L",
-            (-73.813_2, 40.651_8),
-            (-73.767_6, 40.625_1),
-            75.0,
-        ),
-        (
-            "KJFK-RWY-13L-31R",
-            (-73.794_6, 40.657_3),
-            (-73.760_1, 40.637_0),
-            75.0,
-        ),
-        (
-            "KJFK-RWY-04L-22R",
-            (-73.788_8, 40.628_2),
-            (-73.761_1, 40.655_6),
-            75.0,
-        ),
-        (
-            "KJFK-RWY-04R-22L",
-            (-73.776_7, 40.621_8),
-            (-73.753_6, 40.644_6),
-            75.0,
-        ),
-        (
-            "KEWR-RWY-04L-22R",
-            (-74.181_1, 40.677_7),
-            (-74.161_6, 40.703_9),
-            75.0,
-        ),
-        (
-            "KEWR-RWY-04R-22L",
-            (-74.177_7, 40.676_9),
-            (-74.159_0, 40.701_9),
-            75.0,
-        ),
-        (
-            "KEWR-RWY-11-29",
-            (-74.183_9, 40.695_2),
-            (-74.162_2, 40.688_5),
-            65.0,
-        ),
-        (
-            "KTEB-RWY-01-19",
-            (-74.063_3, 40.840_6),
-            (-74.058_3, 40.859_2),
-            55.0,
-        ),
-        (
-            "KTEB-RWY-06-24",
-            (-74.068_9, 40.844_5),
-            (-74.053_1, 40.855_7),
-            55.0,
-        ),
-    ];
-    segments
-        .into_iter()
-        .filter_map(|(name, a, b, hw)| ExclusionPolygon::from_runway_segment(name, a, b, hw))
+pub fn runway_exclusions(
+    runways: &[(String, Vec<LonLat>)],
+    half_width_m: f64,
+) -> Vec<ExclusionPolygon> {
+    runways
+        .iter()
+        .flat_map(|(name, line)| {
+            line.windows(2).filter_map(move |w| match w {
+                [a, b] => ExclusionPolygon::from_runway_segment(
+                    name,
+                    (a.lon, a.lat),
+                    (b.lon, b.lat),
+                    half_width_m,
+                ),
+                _ => None,
+            })
+        })
         .collect()
 }
 
@@ -302,3 +251,6 @@ fn shape_to_footprint(shape: &[Vec<[f64; 2]>]) -> Option<FootprintPolygon> {
         interiors,
     })
 }
+
+#[cfg(test)]
+mod tests;

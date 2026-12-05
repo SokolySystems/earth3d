@@ -2,6 +2,7 @@
 
 mod cmd_build;
 mod cmd_catalog;
+mod cmd_cost;
 mod cmd_ingest;
 mod cmd_inspect;
 mod cmd_publish;
@@ -41,6 +42,7 @@ fn build_cli() -> Command {
         .subcommand(cmd_build_region_def())
         .subcommand(cmd_inspect_def())
         .subcommand(cmd_publish_def())
+        .subcommand(cmd_cost::cmd_estimate_cost_def())
         .subcommand(cmd_serve_def())
         .subcommand(cmd_export_catalog_def())
         .subcommand(cmd_download_pack_def())
@@ -123,6 +125,9 @@ fn cmd_build_region_def() -> Command {
         .arg(Arg::new("exclude-bbox").long("exclude-bbox").value_name("W,S,E,N").allow_hyphen_values(true))
         .arg(Arg::new("min-height").long("min-height").default_value("0"))
         .arg(Arg::new("clip-polygon").long("clip-polygon").value_name("SLUG_OR_GEOJSON"))
+        .arg(Arg::new("slug").long("slug").value_name("REGION_ID").help("region_id for a --bbox build"))
+        .arg(Arg::new("cityjson").long("cityjson").value_name("FILE").action(ArgAction::Append))
+        .arg(Arg::new("citygml").long("citygml").value_name("FILE").action(ArgAction::Append))
 }
 
 fn cmd_inspect_def() -> Command {
@@ -240,6 +245,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             m.get_flag("dry-run"),
             m.get_flag("verify"),
         ),
+        Some(("estimate-cost", m)) => cmd_cost::run_estimate_cost(&req_path(m, "dist")?, m),
         Some(("serve", m)) => cmd_serve::run_serve(&req_path(m, "dist")?, parse_u16(m, "port")?),
         Some(("export-catalog", m)) => cmd_catalog::run_export_catalog(
             &req_path(m, "dist")?,
@@ -256,19 +262,20 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
     }
 }
 
+fn paths(m: &ArgMatches, k: &str) -> Vec<PathBuf> {
+    m.get_many::<String>(k)
+        .map(|vals| vals.map(PathBuf::from).collect())
+        .unwrap_or_default()
+}
+
 fn run_ingest_cmd(m: &ArgMatches) -> Result<(), CliError> {
-    let paths = |k: &str| -> Vec<PathBuf> {
-        m.get_many::<String>(k)
-            .map(|vals| vals.map(PathBuf::from).collect())
-            .unwrap_or_default()
-    };
     cmd_ingest::run_ingest(
         opt_str(m, "region"),
         opt_str(m, "bbox"),
         opt_str(m, "sources").unwrap_or("overture,nyc-opendata,dem,imagery"),
-        &paths("cityjson"),
-        &paths("citygml"),
-        &paths("osmpbf"),
+        &paths(m, "cityjson"),
+        &paths(m, "citygml"),
+        &paths(m, "osmpbf"),
         &req_path(m, "cache-dir")?,
         &req_path(m, "out")?,
     )
@@ -295,19 +302,25 @@ fn run_coverage_cmd(format: &str) -> Result<(), CliError> {
 }
 
 fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
-    cmd_build::run_build_region(
-        opt_str(m, "region"),
-        opt_str(m, "bbox"),
-        opt_str(m, "sources").unwrap_or("overture,nyc-opendata,dem,imagery"),
-        &req_path(m, "cache-dir")?,
-        &req_path(m, "out-dir")?,
-        parse_u8(m, "min-zoom")?,
-        parse_u8(m, "max-zoom")?,
-        opt_path(m, "exclusions").as_deref(),
-        opt_str(m, "exclude-bbox"),
-        parse_f32(m, "min-height")?,
-        opt_str(m, "clip-polygon"),
-    )
+    let cache_dir = req_path(m, "cache-dir")?;
+    let out_dir = req_path(m, "out-dir")?;
+    let exclusions = opt_path(m, "exclusions");
+    let (cityjson, citygml) = (paths(m, "cityjson"), paths(m, "citygml"));
+    cmd_build::run_build_region(&cmd_build::RegionBuildArgs {
+        cityjson: &cityjson,
+        citygml: &citygml,
+        region: opt_str(m, "region"),
+        bbox: opt_str(m, "bbox"),
+        slug: opt_str(m, "slug"),
+        sources_csv: opt_str(m, "sources").unwrap_or("overture,nyc-opendata,dem,imagery"),
+        cache_dir: &cache_dir,
+        out_dir: &out_dir,
+        zoom: (parse_u8(m, "min-zoom")?, parse_u8(m, "max-zoom")?),
+        exclusions_path: exclusions.as_deref(),
+        exclude_bbox_csv: opt_str(m, "exclude-bbox"),
+        min_height_m: parse_f32(m, "min-height")?,
+        clip_polygon: opt_str(m, "clip-polygon"),
+    })
 }
 
 fn opt_str<'a>(m: &'a ArgMatches, k: &str) -> Option<&'a str> {

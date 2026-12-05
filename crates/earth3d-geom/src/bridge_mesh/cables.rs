@@ -3,7 +3,8 @@
 use earth3d_core::{BridgeSpec, BridgeStyle, geodetic_to_enu};
 use glam::Vec3;
 
-use super::towers::{TowerLoc, nearest_to_pos, push_prism};
+use super::shape::push_prism;
+use super::towers::{TowerLoc, nearest_to_pos};
 use super::{BRIDGE_STRUCT_ALPHA, DeckSample, to_yup};
 use crate::mesh::BuildingMesh;
 
@@ -25,7 +26,7 @@ pub(super) fn append_suspension_cables(
     let origin_alt = origin.2 as f32;
     let total_len = samples.last().map_or(1.0, |s| s.s_m).max(1.0);
     let (s_start, s_end) = anchor_span_bounds(br, samples, origin, total_len);
-    let cable_rgb = if br.style == BridgeStyle::GothicSuspension {
+    let cable_rgb = if br.style == BridgeStyle::MasonrySuspension {
         [156, 152, 144]
     } else {
         struct_rgb
@@ -68,7 +69,7 @@ pub(super) fn append_suspension_cables(
         }
     }
 
-    if br.style == BridgeStyle::GothicSuspension {
+    if br.style == BridgeStyle::MasonrySuspension {
         append_diagonal_stays(samples, towers, hw, cable_rgba, fid, mesh);
     }
 }

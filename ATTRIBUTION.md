@@ -35,8 +35,10 @@ All generated 3D building tiles, `PMTiles` archives, `OGC 3D Tiles` (`.3tz` / `.
 - **Endpoint:** `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`
 - **Notes:** Used to resolve building base ground elevation (`ground_elev_m`) and compute slope-aware subsurface skirts (`skirt_depth_m`).
 
-### 6. Future Higher-Tier Sources (Supported by Pipeline)
+### 6. Additional Sources
 - **TU Delft / 3DGI `roofer`:** Open-source LoD2.2 roof reconstruction from LiDAR point clouds + footprints (`CityJSONSequence`).
-- **Netherlands 3DBAG:** `CC BY 4.0` (`© 3DBAG / TU Delft / 3DGI`).
+- **Netherlands 3DBAG:** `CC BY 4.0` (`© 3DBAG by tudelft3d and 3DGI`); LoD2 buildings for Dutch regions (`--sources 3dbag`).
+- **PDOK / Beeldmateriaal Nederland:** `CC BY 4.0` (`Beeldmateriaal.nl / PDOK`); Dutch aerial orthophotos (`Actueel_orthoHR` WMTS) for the viewer basemap and roof colours.
+- **Overpass API:** queries OpenStreetMap bridge and tunnel ways (data `© OpenStreetMap contributors`, `ODbL-1.0`).
 - **Japan MLIT Project PLATEAU:** Japanese Government Open Data License (`CC BY 4.0` compatible).
 - **FlightGear Scenery Models:** `GPL-2.0-or-later` (`© FlightGear contributors`).

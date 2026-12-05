@@ -26,6 +26,7 @@ earth3d-publish = { path = "crates/earth3d-publish" }
 
 arrow-array = "54"
 arrow-schema = "54"
+arrow-buffer = "54"
 bytes = "1"
 clap = "4.5"
 earcutr = "0.4"
