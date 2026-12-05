@@ -4,15 +4,14 @@
 //! small lift, so ribbons sit just above the displaced terrain instead of z-fighting it.
 
 mod clip;
+mod deck_seat;
 mod overlap;
 mod ribbon;
 
 use earth3d_core::{GeoBbox, RoadSegment};
 
-pub use clip::{
-    DECK_MATCH_SLACK_M, clip_roads_to_ring, drop_bridge_pieces_over_water,
-    drop_roads_carried_by_decks,
-};
+pub use clip::{clip_roads_to_ring, drop_bridge_pieces_over_water};
+pub use deck_seat::{DECK_MATCH_SLACK_M, seat_roads_on_decks};
 pub use overlap::resolve_road_overlaps;
 pub use ribbon::append_road_ribbon;
 
@@ -20,8 +19,6 @@ pub use ribbon::append_road_ribbon;
 pub const ROAD_BASE_LIFT_M: f32 = 0.12;
 /// Lowest land height the viewer's terrain is clamped to (metres).
 pub const VIEWER_GROUND_FLOOR_M: f32 = 0.32;
-/// Added to `class_id` in `TEXCOORD_1.y` for one-way ribbons (decode class as `id mod 8`).
-pub const ONEWAY_CLASS_OFFSET: f32 = 8.0;
 /// Mitre length limit as a multiple of the half width; sharper joins are bevel-clamped.
 pub const MITRE_LIMIT: f32 = 2.5;
 
@@ -36,8 +33,10 @@ pub struct RoadMesh {
     pub colors: Vec<[u8; 4]>,
     /// `TEXCOORD_0`: `(u, v)` metres; `u` across (negative = left of travel), `v` along.
     pub uv0: Vec<[f32; 2]>,
-    /// `TEXCOORD_1`: `(half_width_m, class_id + 8 if one-way)`.
+    /// `TEXCOORD_1`: `(half_width_m, paint code)`; see [`earth3d_core::RoadPaint::encode`].
     pub uv1: Vec<[f32; 2]>,
+    /// `TEXCOORD_2`: `(lane code, half width in metres of the marked travelled way)`.
+    pub uv2: Vec<[f32; 2]>,
     /// Triangle indices, counter-clockwise seen from above.
     pub indices: Vec<u32>,
 }

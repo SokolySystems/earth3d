@@ -1,5 +1,6 @@
 //! Ground-draped road and rail centrelines (`no_std` + `alloc`) with class-based width defaults.
 
+mod lanes;
 mod polyline;
 
 use alloc::string::String;
@@ -8,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::building::LonLat;
 
+pub use lanes::{
+    BACKWARD_LANES_STEP, LaneLayout, MAX_LANES, ONEWAY_CODE, RoadPaint, STRUCTURE_CODE,
+};
 pub use polyline::{densify_polyline, polyline_length_m, slice_polyline};
 
 /// Render bucket of a road or rail centreline; the discriminant is the GLB `class_id`.
@@ -62,6 +66,30 @@ impl RoadClass {
         }
     }
 
+    /// Whether the class is a vehicle carriageway whose lanes are marked and counted.
+    #[must_use]
+    pub const fn has_marked_lanes(self) -> bool {
+        matches!(self, Self::Motorway | Self::Arterial | Self::Local)
+    }
+
+    /// Whether motor vehicles drive on the class (the denominator of lane-tag coverage).
+    #[must_use]
+    pub const fn is_carriageway(self) -> bool {
+        matches!(
+            self,
+            Self::Motorway | Self::Arterial | Self::Local | Self::Service
+        )
+    }
+
+    /// Nominal width (metres) of one tagged lane when the way carries no explicit width.
+    #[must_use]
+    pub const fn lane_width_m(self) -> f32 {
+        match self {
+            Self::Motorway => 3.6,
+            _ => 3.2,
+        }
+    }
+
     /// Maps Overture `transportation/segment` `subtype` / `class` to a render bucket.
     ///
     /// Returns `None` for segments that should not be drawn at ground level (water routes,
@@ -89,8 +117,7 @@ impl RoadClass {
 
 /// Default paved width (metres) for an Overture road `class` / `subclass` pair.
 ///
-/// Values approximate typical lane counts (3.0–3.6 m lanes) because Overture rarely carries
-/// explicit widths or lane counts.
+/// Used only where neither the segment nor its source way carries a width or a lane count.
 #[must_use]
 pub fn default_road_width_m(subtype: &str, class: Option<&str>, subclass: Option<&str>) -> f32 {
     if subtype == "rail" {
@@ -143,6 +170,18 @@ pub struct RoadSegment {
     /// one-way street), so no centre line is painted.
     #[serde(default)]
     pub is_oneway: bool,
+    /// Marked lanes; the class default when the source carries no lane tags.
+    #[serde(default)]
+    pub lanes: LaneLayout,
+    /// Vertical ordering among crossing ways (OSM `layer`), `0` at ground.
+    #[serde(default)]
+    pub level: i8,
+    /// `OpenStreetMap` way the piece derives from, when the source names one.
+    #[serde(default)]
+    pub osm_way_id: Option<i64>,
+    /// `elev_m` holds the surface of the bridge deck carrying the piece, not terrain.
+    #[serde(default)]
+    pub on_structure: bool,
     /// Per-vertex half-width cap (metres) where a parallel neighbour would otherwise overlap;
     /// empty means `width_m / 2` everywhere.
     #[serde(default)]
@@ -154,6 +193,22 @@ pub struct RoadSegment {
 }
 
 impl RoadSegment {
+    /// Paint attributes of the ribbon.
+    #[must_use]
+    pub fn paint(&self) -> RoadPaint {
+        RoadPaint {
+            class_id: self.class.class_id(),
+            oneway: self.is_oneway,
+            on_structure: self.on_structure,
+            lanes: self.lanes.total,
+            backward: if self.is_oneway {
+                0
+            } else {
+                self.lanes.backward
+            },
+        }
+    }
+
     /// Half-width (metres) of the ribbon at vertex `i`.
     #[must_use]
     pub fn half_width_at(&self, i: usize) -> f32 {
@@ -196,6 +251,10 @@ impl RoadSegment {
             v_start_m: self.v_start_m + prefix as f32,
             is_bridge: self.is_bridge,
             is_oneway: self.is_oneway,
+            lanes: self.lanes,
+            level: self.level,
+            osm_way_id: self.osm_way_id,
+            on_structure: self.on_structure,
             half_width_m: self
                 .half_width_m
                 .get(from..to)

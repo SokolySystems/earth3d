@@ -349,14 +349,14 @@ fn two_levels(lower: OsmWay) -> Vec<OsmWay> {
 #[test]
 fn a_roadway_under_the_span_on_a_lower_layer_is_a_lower_deck() {
     let b = one(&two_levels(deck(3, 0.0, 1000.0, &[("layer", "1")])));
-    let lower = b.lower_deck.expect("lower deck");
+    let lower = b.lower_decks.first().copied().expect("lower deck");
     assert!((lower.drop_m - 7.0).abs() < 1e-3, "{lower:?}");
     let ele = |e: &'static str| [("layer", "1"), ("ele", e)];
     let mut ways = two_levels(deck(3, 0.0, 1000.0, &ele("52")));
     for w in ways.iter_mut().take(2) {
         w.tags.insert("ele".to_string(), "60".to_string());
     }
-    let lower = one(&ways).lower_deck.expect("lower deck");
+    let lower = one(&ways).lower_decks.first().copied().expect("lower deck");
     assert!(
         (lower.drop_m - 8.0).abs() < 1e-3,
         "ele difference {lower:?}"
@@ -367,9 +367,9 @@ fn a_roadway_under_the_span_on_a_lower_layer_is_a_lower_deck() {
 fn single_level_ramps_and_raised_walkways_make_no_lower_deck() {
     let same_layer = one(&two_levels(deck(3, 0.0, 1000.0, &[("layer", "2")])));
     assert!(
-        same_layer.lower_deck.is_none(),
+        same_layer.lower_decks.is_empty(),
         "{:?}",
-        same_layer.lower_deck
+        same_layer.lower_decks
     );
     let ramp = way(
         3,
@@ -382,7 +382,11 @@ fn single_level_ramps_and_raised_walkways_make_no_lower_deck() {
         &[(850.0, 0.0), (1000.0, 0.0)],
     );
     let ramp_only = one(&two_levels(ramp));
-    assert!(ramp_only.lower_deck.is_none(), "{:?}", ramp_only.lower_deck);
+    assert!(
+        ramp_only.lower_decks.is_empty(),
+        "{:?}",
+        ramp_only.lower_decks
+    );
     let walkway = [
         deck(1, 0.0, 1000.0, &[("layer", "1")]),
         deck(2, 0.0, 1000.0, &[("layer", "2"), ("highway", "footway")]),
@@ -391,7 +395,7 @@ fn single_level_ramps_and_raised_walkways_make_no_lower_deck() {
         pylon(5, 750.0, &[]),
     ];
     let raised = one(&walkway);
-    assert!(raised.lower_deck.is_none(), "{:?}", raised.lower_deck);
+    assert!(raised.lower_decks.is_empty(), "{:?}", raised.lower_decks);
 }
 
 #[test]
@@ -400,7 +404,7 @@ fn levels_side_by_side_are_not_stacked() {
     let ways = two_levels(beside);
     let bridges = bridges_from_osm(&ways, bbox(), None);
     assert!(
-        bridges.iter().all(|b| b.lower_deck.is_none()),
+        bridges.iter().all(|b| b.lower_decks.is_empty()),
         "{bridges:?}"
     );
 }
@@ -427,7 +431,11 @@ fn stacked_decks_named_by_level_are_one_bridge_on_shared_towers() {
     let b = one(&ways);
     assert_eq!(b.style, BridgeStyle::SteelSuspension);
     assert_eq!(b.tower_coords.len(), 2);
-    let lower = b.lower_deck.expect("stacked levels give a lower deck");
+    let lower = b
+        .lower_decks
+        .first()
+        .copied()
+        .expect("stacked levels give a lower deck");
     assert!((lower.drop_m - 7.0).abs() < 1e-3, "{lower:?}");
     assert!(
         lower.width_m <= b.deck_width_m,
@@ -435,6 +443,14 @@ fn stacked_decks_named_by_level_are_one_bridge_on_shared_towers() {
         b.deck_width_m
     );
     assert_eq!(b.deck_levels, 2);
+    assert_eq!((b.deck_layer, lower.layer), (2, 1));
+    assert_eq!(
+        b.carried_way_ids,
+        vec![1, 2],
+        "outline and pylons carry nothing"
+    );
+    assert!((b.deck_drop_for_level(1) - 7.0).abs() < 1e-3);
+    assert!(b.deck_drop_for_level(2).abs() < 1e-6 && b.deck_drop_for_level(5).abs() < 1e-6);
 }
 
 #[test]

@@ -5,13 +5,14 @@ use earth3d_core::road::slice_polyline;
 use earth3d_core::{LonLat, RoadClass};
 
 use super::rules::{Piece, SegmentRules};
+use crate::osm_lanes::{LaneTagIndex, resolve_lanes};
 
 /// Which structure a flagged portion belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PortionKind {
     /// `is_bridge` range.
     Bridge,
-    /// `is_tunnel` range or a range with `level < 0`.
+    /// `is_tunnel` range, or a `level < 0` range not known to be an open cutting.
     Tunnel,
 }
 
@@ -28,8 +29,13 @@ pub struct FlaggedPortion {
     pub class: RoadClass,
     /// Raw Overture `class` (e.g. `motorway`, `subway`).
     pub overture_class: String,
-    /// Paved / track width in metres (Overture `width_rules`, else class default).
+    /// Paved / track width in metres (segment or source-way width, else tagged lanes, else
+    /// class default).
     pub width_m: f32,
+    /// Tagged lane count of the source way at the middle of the portion.
+    pub lanes: Option<u8>,
+    /// `OpenStreetMap` ways the portion derives from.
+    pub osm_way_ids: Vec<i64>,
     /// Overture `level_rules` value over the portion (`0` when absent).
     pub level: i32,
     /// Exact sub-polyline of the flagged range (not densified).
@@ -56,6 +62,7 @@ pub(super) fn push_flagged(
     line: &[LonLat],
     row: &RowInfo<'_>,
     rules: &SegmentRules,
+    lane_tags: Option<&LaneTagIndex>,
     out: &mut Vec<FlaggedPortion>,
 ) {
     let Some(class) = structure_class(row.subtype, row.overture_class) else {
@@ -66,9 +73,14 @@ pub(super) fn push_flagged(
         if points.len() < 2 {
             continue;
         }
-        let width_m = rules
-            .width_at(piece)
-            .map_or(row.default_width_m, |w| (w as f32).clamp(1.0, 40.0));
+        let way = rules.way_at(piece).and_then(|id| lane_tags?.get(id));
+        let resolved = resolve_lanes(
+            way,
+            class,
+            rules.oneway_at(piece),
+            rules.width_at(piece).map(|w| w as f32),
+            row.default_width_m,
+        );
         out.push(FlaggedPortion {
             id: format!("{}#{}", row.id, out.len()),
             name: row.name.map(str::to_string),
@@ -79,7 +91,14 @@ pub(super) fn push_flagged(
             },
             class,
             overture_class: row.overture_class.unwrap_or("unknown").to_string(),
-            width_m,
+            width_m: resolved.width_m,
+            lanes: resolved.lanes.tagged.then_some(resolved.lanes.total),
+            osm_way_ids: rules
+                .ways
+                .iter()
+                .filter(|((a, b), _)| *a < piece.t1 && *b > piece.t0)
+                .map(|(_, id)| *id)
+                .collect(),
             level: rules.level_at(piece),
             points,
             elev_m: Vec::new(),

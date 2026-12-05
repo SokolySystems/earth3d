@@ -8,24 +8,21 @@ use earth3d_core::{
 };
 use earth3d_geom::{
     ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, TreeObstacles, clear_trees_off_infrastructure,
-    clip_roads_to_ring, drop_bridge_pieces_over_water, drop_roads_carried_by_decks,
-    drop_water_cutouts_under_bridges, resolve_road_overlaps, runway_exclusions,
+    drop_water_cutouts_under_bridges, runway_exclusions,
     suppress_buildings_overlapping_tunnel_approaches,
 };
 use earth3d_ingest::{
-    DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, PortionKind, RoadIngestOptions,
-    TerrariumDemSampler, TreeTuple, fetch_overture_runways, fetch_overture_segments,
+    DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, PortionKind, TreeTuple,
+    fetch_overture_runways,
 };
 
 use super::RegionBuildArgs;
 use super::filters::{
     maybe_fetch_bridges, maybe_fetch_trees, maybe_fetch_tunnels, maybe_fetch_water,
-    terrarium_source_label, verified_imagery_layers,
+    verified_imagery_layers,
 };
+use super::roads::maybe_fetch_segments;
 use crate::error::CliError;
-
-/// DEM zoom the browser viewer displaces its terrain with; roads drape on the same tiles.
-const VIEWER_DEM_ZOOM: u8 = 13;
 
 /// Overlay layers fetched for one region.
 #[derive(Default)]
@@ -83,7 +80,7 @@ impl RegionOverlays {
     }
 }
 
-fn requested(sources_csv: &str, name: &str) -> bool {
+pub(super) fn requested(sources_csv: &str, name: &str) -> bool {
     sources_csv.split(',').map(str::trim).any(|s| s == name)
 }
 
@@ -150,88 +147,6 @@ fn clear_trees(trees: &mut Vec<TreeTuple>, obstacles: &TreeObstacles<'_>) {
         r.in_footprint,
         trees.len()
     );
-}
-
-/// Reads Overture segments when roads or bridges are requested: ground ribbons are emitted
-/// only for `roads`, flagged portions feed structure layers and presets either way.
-fn maybe_fetch_segments(
-    sources_csv: &str,
-    cache_dir: &Path,
-    bbox: GeoBbox,
-    clip_ring: Option<&[(f64, f64)]>,
-    (bridges, waters): (&[BridgeSpec], &[WaterPolygon]),
-    sources: &mut Vec<SourceProvenance>,
-) -> Result<(Vec<RoadSegment>, Vec<FlaggedPortion>), CliError> {
-    let want_roads = requested(sources_csv, "roads");
-    if !want_roads && !requested(sources_csv, "bridges") {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let cache = HttpCache::new(cache_dir)?;
-    let dem = requested(sources_csv, "dem")
-        .then(|| TerrariumDemSampler::new(cache.clone(), VIEWER_DEM_ZOOM));
-    // Bridge pieces are kept here and removed only where a modelled deck carries them.
-    let opts = RoadIngestOptions {
-        skip_bridges: false,
-    };
-    let (segments, mut prov) =
-        fetch_overture_segments(&cache, DEFAULT_OVERTURE_STAC_URL, bbox, dem.as_ref(), opts)?;
-    let roads = if want_roads {
-        tidy_roads(segments.roads, clip_ring, bridges, waters)
-    } else {
-        Vec::new()
-    };
-    prov.feature_count = roads.len();
-    println!(
-        "ingested {} ground road/rail ribbons and {} bridge/tunnel portions from {}",
-        roads.len(),
-        segments.flagged.len(),
-        prov.source,
-    );
-    sources.push(prov);
-    if dem.is_some() {
-        sources.push(SourceProvenance {
-            source: terrarium_source_label(VIEWER_DEM_ZOOM),
-            license: "Open Terrain / Public".to_string(),
-            reference: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-                .to_string(),
-            feature_count: roads.len(),
-        });
-    }
-    Ok((roads, segments.flagged))
-}
-
-/// Clips to the region ring, removes pieces carried by modelled decks and resolves overlaps.
-fn tidy_roads(
-    mut roads: Vec<RoadSegment>,
-    clip_ring: Option<&[(f64, f64)]>,
-    bridges: &[BridgeSpec],
-    waters: &[WaterPolygon],
-) -> Vec<RoadSegment> {
-    if let Some(ring) = clip_ring {
-        roads = clip_roads_to_ring(roads, ring);
-    }
-    let flagged_count = |r: &[RoadSegment]| r.iter().filter(|r| r.is_bridge).count();
-    let flagged = flagged_count(&roads);
-    roads = drop_roads_carried_by_decks(roads, bridges);
-    let unmodelled = flagged_count(&roads);
-    roads = drop_bridge_pieces_over_water(roads, waters);
-    let kept = flagged_count(&roads);
-    println!(
-        "bridge-flagged road pieces: {} carried by {} modelled decks, {} over water without a \
-         deck dropped, {kept} kept at ground",
-        flagged.saturating_sub(unmodelled),
-        bridges.len(),
-        unmodelled.saturating_sub(kept)
-    );
-    let before = roads.len();
-    roads = resolve_road_overlaps(roads);
-    let narrowed = roads.iter().filter(|r| !r.half_width_m.is_empty()).count();
-    println!(
-        "road overlaps: dropped {} duplicate/covered ribbons, narrowed {narrowed}; {} one-way",
-        before.saturating_sub(roads.len()),
-        roads.iter().filter(|r| r.is_oneway).count()
-    );
-    roads
 }
 
 /// Runway clearance zones from Overture runway centrelines near the region (runways just

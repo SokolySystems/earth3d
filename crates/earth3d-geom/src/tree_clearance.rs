@@ -142,25 +142,27 @@ impl ObstacleGrid {
     }
 
     fn add_corridor(&mut self, t: &TunnelPortalSpec) {
-        let rad = f64::from(t.heading_deg).to_radians();
-        let origin = self.proj.xy(t.portal_coord);
-        let fwd = (rad.sin(), rad.cos());
         let half_w = f64::from(t.width_m) * 0.5 + TREE_CROWN_MARGIN_M;
-        let len = f64::from(t.approach_len_m);
-        let ends = [
-            (origin.0 - fwd.0 * len, origin.1 - fwd.1 * len),
-            (
-                origin.0 + fwd.0 * PORTAL_FACE_MARGIN_M,
-                origin.1 + fwd.1 * PORTAL_FACE_MARGIN_M,
-            ),
-        ];
-        let shape = Shape::Corridor {
-            origin,
-            fwd,
-            half_w,
-            len,
-        };
-        self.insert(TreeBlock::OnApproach, shape, &ends, half_w);
+        for leg in t.approach_legs() {
+            let rad = f64::from(leg.heading_deg).to_radians();
+            let origin = self.proj.xy(leg.inner);
+            let fwd = (rad.sin(), rad.cos());
+            let len = f64::from(leg.len_m);
+            let ends = [
+                (origin.0 - fwd.0 * len, origin.1 - fwd.1 * len),
+                (
+                    origin.0 + fwd.0 * PORTAL_FACE_MARGIN_M,
+                    origin.1 + fwd.1 * PORTAL_FACE_MARGIN_M,
+                ),
+            ];
+            let shape = Shape::Corridor {
+                origin,
+                fwd,
+                half_w,
+                len,
+            };
+            self.insert(TreeBlock::OnApproach, shape, &ends, half_w);
+        }
     }
 
     fn add_footprint(&mut self, b: &BuildingRecord) {

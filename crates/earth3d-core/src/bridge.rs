@@ -39,6 +39,9 @@ pub enum BridgeMaterial {
 /// A second roadway level hung below the main deck inside the same towers, cables and trusses.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LowerDeck {
+    /// OSM `layer` of the ways the level carries.
+    #[serde(default)]
+    pub layer: i32,
     /// Width of the lower roadway in meters.
     pub width_m: f32,
     /// Vertical distance from the main deck surface down to the lower deck surface in meters.
@@ -75,9 +78,16 @@ pub struct BridgeSpec {
     /// Number of vertical roadway decks (`1` or `2`).
     #[serde(default = "default_deck_levels")]
     pub deck_levels: u8,
-    /// Stacked lower roadway, when the carried ways sit on two levels along the same axis.
+    /// OSM `layer` of the ways the main (top) deck carries.
     #[serde(default)]
-    pub lower_deck: Option<LowerDeck>,
+    pub deck_layer: i32,
+    /// Stacked lower roadways, nearest to the main deck first, when the carried ways sit on
+    /// several levels along the same axis.
+    #[serde(default)]
+    pub lower_decks: Vec<LowerDeck>,
+    /// `OpenStreetMap` ways the structure carries; their road ribbons are seated on its decks.
+    #[serde(default)]
+    pub carried_way_ids: Vec<i64>,
     /// Whether an elevated timber/pedestrian promenade runs down the deck centerline.
     #[serde(default)]
     pub has_central_promenade: bool,
@@ -136,6 +146,20 @@ impl BridgeSpec {
         let a = *self.ground_profile_m.get(i)?;
         let b = *self.ground_profile_m.get(i + 1)?;
         Some(a + (b - a) * t)
+    }
+
+    /// Distance in meters below the main deck surface of the deck carrying ways of OSM
+    /// `layer` `level`: the deck with that layer, else the one nearest to it.
+    #[must_use]
+    pub fn deck_drop_for_level(&self, level: i32) -> f32 {
+        let mut best = (self.deck_layer.abs_diff(level), 0.0);
+        for deck in &self.lower_decks {
+            let miss = deck.layer.abs_diff(level);
+            if miss < best.0 {
+                best = (miss, deck.drop_m);
+            }
+        }
+        best.1
     }
 
     /// Returns an `[R, G, B]` tint for towers, trusses, and parapets from the material alone.

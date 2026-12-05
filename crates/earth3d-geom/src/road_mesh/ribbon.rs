@@ -3,7 +3,7 @@
 use earth3d_core::{RoadSegment, geodetic_to_enu};
 use glam::{Vec2, Vec3};
 
-use super::{MITRE_LIMIT, ONEWAY_CLASS_OFFSET, ROAD_BASE_LIFT_M, RoadMesh, viewer_ground_m};
+use super::{MITRE_LIMIT, ROAD_BASE_LIFT_M, RoadMesh, viewer_ground_m};
 
 /// Left-hand unit normal of a 2D direction (east, north).
 fn left_of(d: Vec2) -> Vec2 {
@@ -32,19 +32,21 @@ fn mitre_at(pts: &[Vec2], i: usize) -> Option<Vec2> {
     Some(m / cos_half)
 }
 
-fn push_vertex(
-    mesh: &mut RoadMesh,
-    pos: Vec3,
-    normal: Vec3,
+/// Per-vertex streams besides position and normal.
+struct VertexAttrs {
     rgba: [u8; 4],
     uv0: [f32; 2],
     uv1: [f32; 2],
-) {
+    uv2: [f32; 2],
+}
+
+fn push_vertex(mesh: &mut RoadMesh, pos: Vec3, normal: Vec3, attrs: &VertexAttrs) {
     mesh.positions.push(pos.to_array());
     mesh.normals.push(normal.to_array());
-    mesh.colors.push(rgba);
-    mesh.uv0.push(uv0);
-    mesh.uv1.push(uv1);
+    mesh.colors.push(attrs.rgba);
+    mesh.uv0.push(attrs.uv0);
+    mesh.uv1.push(attrs.uv1);
+    mesh.uv2.push(attrs.uv2);
 }
 
 /// Appends an upward-facing triangle, flipping winding if needed (single-sided material).
@@ -80,8 +82,12 @@ pub fn append_road_ribbon(
         return None;
     }
     let lift = ROAD_BASE_LIFT_M + road.class.stack_lift_m();
+    // A deck surface is kept as modelled; only terrain heights follow the viewer's ground rule.
     let heights: Vec<f32> = (0..road.points.len())
-        .map(|i| viewer_ground_m(road.elev_m.get(i).copied()) + lift)
+        .map(|i| match road.elev_m.get(i).copied() {
+            Some(deck) if road.on_structure => deck + lift,
+            ground => viewer_ground_m(ground) + lift,
+        })
         .collect();
     let enu: Vec<[f64; 3]> = road
         .points
@@ -95,12 +101,7 @@ pub fn append_road_ribbon(
         .collect();
     let rgb = road.class.base_rgb();
     let rgba = [rgb[0], rgb[1], rgb[2], 255];
-    let class_code = f32::from(road.class.class_id())
-        + if road.is_oneway {
-            ONEWAY_CLASS_OFFSET
-        } else {
-            0.0
-        };
+    let (paint_code, lane_code) = road.paint().encode();
     let base = u32::try_from(mesh.positions.len()).ok()?;
 
     let mut v = road.v_start_m;
@@ -109,21 +110,20 @@ pub fn append_road_ribbon(
             v += a.distance(*b);
         }
         let half = road.half_width_at(i);
-        let uv1 = [half, class_code];
         let m = mitre_at(&flat, i)? * half;
         let up = p[2] as f32;
         let center = Vec2::new(p[0] as f32, p[1] as f32);
         let (l, r) = (center + m, center - m);
         let normal = slope_normal(&enu, i);
-        push_vertex(
-            mesh,
-            Vec3::new(l.x, up, -l.y),
-            normal,
+        let mut attrs = VertexAttrs {
             rgba,
-            [-half, v],
-            uv1,
-        );
-        push_vertex(mesh, Vec3::new(r.x, up, -r.y), normal, rgba, [half, v], uv1);
+            uv0: [-half, v],
+            uv1: [half, paint_code],
+            uv2: [lane_code, road.lanes.travel_half_m(half)],
+        };
+        push_vertex(mesh, Vec3::new(l.x, up, -l.y), normal, &attrs);
+        attrs.uv0 = [half, v];
+        push_vertex(mesh, Vec3::new(r.x, up, -r.y), normal, &attrs);
     }
     for i in 0..(road.points.len() as u32).saturating_sub(1) {
         let (l0, r0) = (base + 2 * i, base + 2 * i + 1);
@@ -158,3 +158,6 @@ fn slope_normal(enu: &[[f64; 3]], i: usize) -> Vec3 {
         n
     }
 }
+
+#[cfg(test)]
+mod tests;

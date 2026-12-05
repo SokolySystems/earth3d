@@ -6,7 +6,7 @@ mod rules;
 
 use arrow_array::{Array, RecordBatch, StructArray};
 use earth3d_core::{
-    GeoBbox, LonLat, RoadClass, RoadSegment, SourceProvenance, default_road_width_m,
+    GeoBbox, LaneLayout, LonLat, RoadClass, RoadSegment, SourceProvenance, default_road_width_m,
     road::{densify_polyline, polyline_length_m, slice_polyline},
 };
 use parquet::arrow::arrow_reader::{ArrowReaderOptions, ParquetRecordBatchReaderBuilder};
@@ -14,6 +14,7 @@ use parquet::file::reader::{FileReader, SerializedFileReader};
 
 use crate::error::IngestError;
 use crate::http_cache::HttpCache;
+use crate::osm_lanes::{LaneTagIndex, WayLanes, resolve_lanes};
 use crate::overture::arrow_cols::{read_binary, read_string, read_struct_bbox};
 use crate::overture::{
     build_projection_mask_for, intersecting_collection_assets, resolve_latest_release_catalog,
@@ -31,11 +32,13 @@ const DRAPE_STEP_M: f64 = 12.0;
 /// Apron (~200 m) kept past the requested bbox.
 const APRON_DEG: f64 = 0.002;
 
-/// Options controlling which segment portions are emitted.
+/// Options controlling which segment portions are emitted and how they are painted.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct RoadIngestOptions {
+pub struct RoadIngestOptions<'a> {
     /// Drop bridge-flagged portions (set when a dedicated 3D bridge layer is built).
     pub skip_bridges: bool,
+    /// Lane tags of the source ways; without them every ribbon takes its class default.
+    pub lane_tags: Option<&'a LaneTagIndex>,
 }
 
 /// Ground road ribbons plus the bridge / tunnel portions of the same segments.
@@ -58,7 +61,7 @@ pub fn fetch_overture_roads(
     stac_url: &str,
     bbox: GeoBbox,
     dem: Option<&TerrariumDemSampler>,
-    opts: RoadIngestOptions,
+    opts: RoadIngestOptions<'_>,
 ) -> Result<(Vec<RoadSegment>, SourceProvenance), IngestError> {
     let (segments, prov) = fetch_overture_segments(cache, stac_url, bbox, dem, opts)?;
     Ok((segments.roads, prov))
@@ -75,7 +78,7 @@ pub fn fetch_overture_segments(
     stac_url: &str,
     bbox: GeoBbox,
     dem: Option<&TerrariumDemSampler>,
-    opts: RoadIngestOptions,
+    opts: RoadIngestOptions<'_>,
 ) -> Result<(OvertureSegments, SourceProvenance), IngestError> {
     let release_href = resolve_latest_release_catalog(cache, stac_url)?;
     let release_base = release_href
@@ -133,7 +136,7 @@ fn read_segment_parquet(
     url: &str,
     known_size: Option<u64>,
     target_bbox: GeoBbox,
-    opts: RoadIngestOptions,
+    opts: RoadIngestOptions<'_>,
     out: &mut OvertureSegments,
 ) -> Result<(), IngestError> {
     let reader = cache.open_range_reader(url, known_size)?;
@@ -156,6 +159,7 @@ fn read_segment_parquet(
         "level_rules",
         "width_rules",
         "access_restrictions",
+        "sources",
         "geometry",
         "bbox",
     ];
@@ -176,7 +180,7 @@ fn read_segment_parquet(
 fn decode_segment_batch(
     batch: &RecordBatch,
     target_bbox: GeoBbox,
-    opts: RoadIngestOptions,
+    opts: RoadIngestOptions<'_>,
     out: &mut OvertureSegments,
 ) {
     let (Some(col_id), Some(col_geom)) =
@@ -219,9 +223,23 @@ fn decode_segment_batch(
                 subclass.as_deref(),
             ),
         };
-        let rules = read_segment_rules(batch, row);
+        let mut rules = read_segment_rules(batch, row);
+        rules.bury_below_ground(|id| {
+            opts.lane_tags
+                .and_then(|tags| tags.get(id))
+                .is_some_and(|way| !way.roofed)
+        });
+        if let Some(tags) = opts.lane_tags {
+            // Roofing already cuts through the tunnel ranges; it must not split a painted run.
+            rules.cut_where_ways_differ(|id| {
+                tags.get(id).map(|way| WayLanes {
+                    roofed: false,
+                    ..*way
+                })
+            });
+        }
         for line in &lines {
-            push_flagged(line, &info, &rules, &mut out.flagged);
+            push_flagged(line, &info, &rules, opts.lane_tags, &mut out.flagged);
             push_ground_pieces(line, &info, &rules, opts, &mut out.roads);
         }
     }
@@ -231,19 +249,32 @@ fn push_ground_pieces(
     line: &[LonLat],
     info: &RowInfo<'_>,
     rules: &rules::SegmentRules,
-    opts: RoadIngestOptions,
+    opts: RoadIngestOptions<'_>,
     out: &mut Vec<RoadSegment>,
 ) {
     let Some(class) = RoadClass::from_overture(info.subtype, info.overture_class) else {
         return;
     };
     for piece in rules.pieces(opts.skip_bridges) {
+        let osm_way_id = rules.way_at(piece);
+        let way = osm_way_id.and_then(|id| opts.lane_tags?.get(id));
+        let resolved = resolve_lanes(
+            way,
+            class,
+            rules.oneway_at(piece),
+            rules.width_at(piece).map(|w| w as f32),
+            info.default_width_m,
+        );
         let attrs = PieceAttrs {
             class,
-            width_m: rules
-                .width_at(piece)
-                .map_or(info.default_width_m, |w| (w as f32).clamp(1.0, 40.0)),
-            is_oneway: rules.oneway_at(piece),
+            width_m: resolved.width_m,
+            is_oneway: resolved.is_oneway,
+            lanes: resolved.lanes,
+            level: way
+                .map(|w| w.layer)
+                .filter(|layer| *layer != 0)
+                .unwrap_or(rules.level_at(piece).clamp(-100, 100) as i8),
+            osm_way_id,
         };
         if let Some(seg) = make_piece(line, piece, &attrs, info.id, out.len()) {
             out.push(seg);
@@ -251,12 +282,15 @@ fn push_ground_pieces(
     }
 }
 
-/// Per-piece attributes resolved from the segment rules.
+/// Per-piece attributes resolved from the segment rules and the source way's tags.
 #[derive(Clone, Copy)]
 struct PieceAttrs {
     class: RoadClass,
     width_m: f32,
     is_oneway: bool,
+    lanes: LaneLayout,
+    level: i8,
+    osm_way_id: Option<i64>,
 }
 
 fn make_piece(
@@ -266,11 +300,6 @@ fn make_piece(
     base_id: &str,
     serial: usize,
 ) -> Option<RoadSegment> {
-    let PieceAttrs {
-        class,
-        width_m,
-        is_oneway,
-    } = *attrs;
     let whole = piece.t0 <= 0.0 && piece.t1 >= 1.0;
     let raw = if whole {
         line.to_vec()
@@ -288,11 +317,15 @@ fn make_piece(
         } else {
             format!("{base_id}#{serial}")
         },
-        class,
-        width_m,
+        class: attrs.class,
+        width_m: attrs.width_m,
         v_start_m,
         is_bridge: piece.is_bridge,
-        is_oneway,
+        is_oneway: attrs.is_oneway,
+        lanes: attrs.lanes,
+        level: attrs.level,
+        osm_way_id: attrs.osm_way_id,
+        on_structure: false,
         half_width_m: Vec::new(),
         points,
         elev_m: Vec::new(),

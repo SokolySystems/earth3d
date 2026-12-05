@@ -1,5 +1,6 @@
-//! Stacked decks: a bridge whose carried ways run along the main span on two OSM `layer` values,
-//! one above the other, has a lower roadway hung inside the same towers and trusses.
+//! Stacked decks: a bridge whose carried ways run along the main span on several OSM `layer`
+//! values, one above the other, has a lower roadway per extra layer hung inside the same towers
+//! and trusses.
 //!
 //! `layer` is only an ordering, and approach ramps, stubs and outlines carry their own values, so
 //! a level counts only where its ways follow the axis across most of the central span.
@@ -37,13 +38,14 @@ struct Level {
     ele: Vec<f32>,
 }
 
-/// Lower deck of a stacked bridge, or `None` when the carried ways occupy a single level.
-pub(super) fn lower_deck(
+/// Top `layer` and the lower decks of a stacked bridge, nearest to the top first; no lower decks
+/// when the carried ways occupy a single level.
+pub(super) fn deck_stack(
     deck_ways: &[&OsmWay],
     axis: &Axis,
     frame: &LocalFrame,
     deck_width_m: f32,
-) -> Option<LowerDeck> {
+) -> (i32, Vec<LowerDeck>) {
     let levels = levels(deck_ways, axis, frame);
     let central_bins = ((1.0 - 2.0 * CENTRAL_MARGIN) * axis.length() / SAMPLE_STEP_M).max(1.0);
     let coverage = |l: &Level| (l.bins.len() as f64) / central_bins;
@@ -57,22 +59,30 @@ pub(super) fn lower_deck(
         .map(|(k, l)| (*k, l))
         .collect();
     let mut from_top = qualified.iter().rev();
-    let (top_layer, top) = from_top.next()?;
-    let (low_layer, low) = from_top.next()?;
-    let overlap = top.hi.min(low.hi) - top.lo.max(low.lo);
-    let narrower = (top.hi - top.lo).min(low.hi - low.lo).max(1.0);
-    if overlap < MIN_OVERLAP * narrower {
-        return None;
-    }
-    let mean = |v: &[f32]| (!v.is_empty()).then(|| v.iter().sum::<f32>() / v.len() as f32);
-    let drop = match (mean(&top.ele), mean(&low.ele)) {
-        (Some(a), Some(b)) if a > b => a - b,
-        _ => (top_layer - low_layer) as f32 * STOREY_PER_LAYER_M,
+    let Some((top_layer, top)) = from_top.next() else {
+        // No level stands out: every carried way rides the one deck, whatever its layer.
+        return (levels.keys().next_back().copied().unwrap_or(0), Vec::new());
     };
-    Some(LowerDeck {
-        width_m: ((low.hi - low.lo) as f32).clamp(MIN_WIDTH_M, deck_width_m.max(MIN_WIDTH_M)),
-        drop_m: drop.clamp(MIN_DROP_M, MAX_DROP_M),
-    })
+    let mean = |v: &[f32]| (!v.is_empty()).then(|| v.iter().sum::<f32>() / v.len() as f32);
+    let mut lower = Vec::new();
+    for (layer, low) in from_top {
+        let overlap = top.hi.min(low.hi) - top.lo.max(low.lo);
+        let narrower = (top.hi - top.lo).min(low.hi - low.lo).max(1.0);
+        if overlap < MIN_OVERLAP * narrower {
+            continue;
+        }
+        let storeys = (top_layer - layer) as f32;
+        let drop = match (mean(&top.ele), mean(&low.ele)) {
+            (Some(a), Some(b)) if a > b => a - b,
+            _ => storeys * STOREY_PER_LAYER_M,
+        };
+        lower.push(LowerDeck {
+            layer: *layer,
+            width_m: ((low.hi - low.lo) as f32).clamp(MIN_WIDTH_M, deck_width_m.max(MIN_WIDTH_M)),
+            drop_m: drop.clamp(MIN_DROP_M * storeys, MAX_DROP_M * storeys),
+        });
+    }
+    (*top_layer, lower)
 }
 
 /// Central-span coverage and lateral extent of each `layer` value among straight carried ways.

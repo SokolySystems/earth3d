@@ -55,7 +55,15 @@ fn append_single_tunnel(
         TunnelStyle::RiverTunnelPortal => [138, 128, 114, TUNNEL_STRUCT_ALPHA],
         TunnelStyle::UrbanUnderpass => [122, 122, 118, TUNNEL_STRUCT_ALPHA],
     };
-    portal::append_portal(tp, &frame, ground_y, stone, fid, mesh);
+    let path: Vec<Vec3> = tp
+        .approach_path
+        .iter()
+        .map(|c| {
+            let e = geodetic_to_enu(c.lon, c.lat, origin.2, origin);
+            Vec3::new(e[0] as f32, 0.0, -(e[1] as f32))
+        })
+        .collect();
+    portal::append_portal(tp, &frame, &path, ground_y, stone, fid, mesh);
     if let Some(vt) = tp.vent_tower_coord {
         append_vent_tower(vt, tp.vent_tower_height_m, origin, fid, mesh);
     }

@@ -31,28 +31,29 @@ const HILLSIDE_BEHIND_M: f64 = 8.0;
 /// Rises below this are DEM noise, not a cutting.
 const MIN_RISE_M: f32 = 0.75;
 
-/// Height of the ground at the headwall above the ground at the approach's outer end, sampled on
-/// the axis and at both wall lines. Buildings and decks only raise DEM cells, so each station
-/// takes its lowest sample. Zero when the DEM is flat, falls toward the mouth, or is missing.
+/// Height of the ground at the headwall above the ground at `outer`, the approach's street end,
+/// sampled on the centreline and at both wall lines. Buildings and decks only raise DEM cells, so
+/// each station takes its lowest sample. Zero when the DEM is flat, falls toward the mouth, or is
+/// missing.
 pub(super) fn cutting_rise_m(
     sample: &dyn Fn(LonLat) -> Option<f32>,
     at: LonLat,
     heading_deg: f32,
     width_m: f32,
-    approach_len_m: f32,
+    outer: LonLat,
 ) -> f32 {
     let frame = LocalFrame::new(at);
     let (s, c) = f64::from(heading_deg).to_radians().sin_cos();
     let half = f64::from(width_m) * 0.5;
-    let station = |along: f64| -> Option<f32> {
+    let station = |centre: (f64, f64)| -> Option<f32> {
         [-half, 0.0, half]
             .iter()
-            .filter_map(|&lat| sample(frame.to_lonlat(s * along + c * lat, c * along - s * lat)))
+            .filter_map(|&lat| sample(frame.to_lonlat(centre.0 + c * lat, centre.1 - s * lat)))
             .min_by(f32::total_cmp)
     };
     match (
-        station(HILLSIDE_BEHIND_M),
-        station(-f64::from(approach_len_m)),
+        station((s * HILLSIDE_BEHIND_M, c * HILLSIDE_BEHIND_M)),
+        station(frame.to_xy(outer)),
     ) {
         (Some(head), Some(start)) if head - start >= MIN_RISE_M => head - start,
         _ => 0.0,
