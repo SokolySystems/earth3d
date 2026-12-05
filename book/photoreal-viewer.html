@@ -135,7 +135,6 @@
     const statsEl = document.getElementById("stats-text");
     const modePillEl = document.getElementById("mode-pill");
     const OFFLINE_CACHE_NAME = "earth3d-offline-v2";
-    const MAX_LOADED_TILES = 220;
     let offlineCacheHits = 0;
 
     function setStatsText(txt) {
@@ -766,6 +765,8 @@
           "#include <common>",
           `#include <common>
            attribute vec3 roofEdge;
+           attribute float _feature_id_0;
+           varying float vFeatureId;
            varying vec3 vWorldPos;
            varying vec3 vWorldNormal;
            varying vec2 vCustomUv;
@@ -779,7 +780,8 @@
            vCustomUv = uv;
            // Deck vertices all sit on a kerb, so |across| interpolates to the carriageway half-width
            vDeckHw = abs(uv.y) * 0.1;
-           vRoofEdge = vec3(${ROOF_EDGE_FAR.toFixed(1)}) - roofEdge;`
+           vRoofEdge = vec3(${ROOF_EDGE_FAR.toFixed(1)}) - roofEdge;
+           vFeatureId = _feature_id_0;`
         )
         .replace(
           "#include <defaultnormal_vertex>",
@@ -808,12 +810,21 @@
            varying vec2 vCustomUv;
            varying float vDeckHw;
            varying vec3 vRoofEdge;
+           varying float vFeatureId;
            uniform vec3 uCentreLineColor;
            ${GLSL_HASH}
            ${GLSL_DETAIL}
            // Exact box-filtered coverage of [c-hw, c+hw] over a pixel footprint fw: no aliasing at any distance
            float boxCov(float x, float c, float hw, float fw) {
              return (clamp(x + 0.5 * fw, c - hw, c + hw) - clamp(x - 0.5 * fw, c - hw, c + hw)) / fw;
+           }
+           // Exact box-filtered coverage of the unit-periodic pulse [c-hw, c+hw] over a footprint fw;
+           // unlike boxCov on a fract()ed coordinate it stays correct once fw nears the period
+           float pulseInt(float x, float lo, float w) {
+             return floor(x) * w + clamp(fract(x) - lo, 0.0, w);
+           }
+           float pulseCov(float x, float c, float hw, float fw) {
+             return (pulseInt(x + 0.5 * fw, c - hw, 2.0 * hw) - pulseInt(x - 0.5 * fw, c - hw, 2.0 * hw)) / fw;
            }
            float deckDashInt(float x, float on, float period) {
              return floor(x / period) * on + min(mod(x, period), on);
@@ -880,7 +891,11 @@
            } else if (styleId < 6.5) {
              // Facades: 1 glass, 2 brick, 3 concrete, 4 industrial, 5 stucco, 6 limestone
              float s = facadeStyle;
-             vec3 wallBase = diffuseColor.rgb;
+             // Per-building tone and glass tint (feature ids are per building), constant across a
+             // facade so it reads at any range without aliasing
+             float bldH = hash12(vec2(vFeatureId * 0.618 + 4.1, s * 3.7));
+             float bldH2 = hash12(vec2(vFeatureId * 1.371 - 2.3, 9.2));
+             vec3 wallBase = diffuseColor.rgb * (0.93 + 0.14 * bldH);
              float floorH = (s < 1.5 || s > 5.5) ? 3.9 : ((s > 3.5 && s < 4.5) ? 4.4 : 3.35);
              float bayW = s < 1.5 ? 1.55 : (s < 2.5 ? 2.4 : (s < 3.5 ? 3.0 : (s < 4.5 ? 4.2 : (s < 5.5 ? 2.9 : 3.1))));
              float podiumH = 4.8;
@@ -896,12 +911,16 @@
              float floorIdx = floor(cv);
              float fwX = max(fwidth(cu), 1e-4);
              float fwY = max(fwidth(hAG / fH), 1e-4);
-             // Each axis hands its pattern over to that axis's mean coverage while a bay or a floor still
-             // spans about seven pixels, so neither window columns nor floor bands can beat against the
-             // raster. Everything per-window (tint, lit rooms, blinds) fades with both axes.
+             // Per-window detail (tint, lit rooms, blinds, reveals) is point-sampled noise, so it hands
+             // over to its mean while a bay or floor still spans about seven pixels. The window grid
+             // itself is box-filtered exactly, so window columns and floor bands stay until a period
+             // nears three pixels and only then settle to mean coverage, before they could beat
+             // against the raster.
              float fadeX = smoothstep(0.05, 0.14, fwX);
              float fadeY = smoothstep(0.05, 0.14, fwY);
              float aaFade = (1.0 - fadeX) * (1.0 - fadeY);
+             float gridX = smoothstep(0.22, 0.42, fwX);
+             float gridY = smoothstep(0.26, 0.48, fwY);
              float rnd = hash12(vec2(bayIdx, floorIdx + (podium ? 913.0 : 0.0)));
              float rnd2 = mix(0.5, hash12(vec2(floorIdx * 1.7 + 3.1, bayIdx * 0.9 - 7.3)), aaFade);
 
@@ -918,10 +937,10 @@
              vec2 wh = 0.5 * vec2(win.y - win.x, win.w - win.z);
              // Thin frame around each pane, about 7 cm in wall units
              vec2 fr = min(vec2(0.07 / bW, 0.07 / fH), wh * 0.4);
-             float inX = mix(boxCov(fx, wc.x, wh.x, fwX), 2.0 * wh.x, fadeX);
-             float inY = mix(boxCov(fy, wc.y, wh.y, fwY), 2.0 * wh.y, fadeY);
-             float paneX = mix(boxCov(fx, wc.x, wh.x - fr.x, fwX), 2.0 * (wh.x - fr.x), fadeX);
-             float paneY = mix(boxCov(fy, wc.y, wh.y - fr.y, fwY), 2.0 * (wh.y - fr.y), fadeY);
+             float inX = mix(pulseCov(cu, wc.x, wh.x, fwX), 2.0 * wh.x, gridX);
+             float inY = mix(pulseCov(cv, wc.y, wh.y, fwY), 2.0 * wh.y, gridY);
+             float paneX = mix(pulseCov(cu, wc.x, wh.x - fr.x, fwX), 2.0 * (wh.x - fr.x), gridX);
+             float paneY = mix(pulseCov(cv, wc.y, wh.y - fr.y, fwY), 2.0 * (wh.y - fr.y), gridY);
              float winM = inX * inY;
              float paneM = paneX * paneY;
              float frameM = max(winM - paneM, 0.0);
@@ -941,6 +960,12 @@
              // is the dim interior seen through it, varied a little per pane
              vec3 glassBody = mix(vec3(0.085, 0.100, 0.115), vec3(0.130, 0.150, 0.165), rnd2);
              glassBody *= mix(vec3(1.0), vec3(0.92, 1.02, 1.06), step(0.5, rnd2));
+             glassBody *= mix(vec3(0.90, 0.98, 1.08), vec3(1.08, 1.03, 0.92), bldH2);
+             // Stacks of three floors vary a little in tone, as banks of glazing and blinds do; the
+             // steps are dropped while a stack still spans several pixels
+             float stackFade = 1.0 - smoothstep(0.08, 0.16, fwY * 0.3333);
+             float stackTone = 1.0 + 0.10 * (hash12(vec2(floor(cv / 3.0), vFeatureId * 0.37 + 1.9)) - 0.5) * stackFade;
+             glassBody *= stackTone;
              float lit = step(0.94, rnd) * 0.5 * aaFade;
              float blind = step(0.55, rnd) * step(rnd, 0.70) * step(0.5, wv) * aaFade;
              vec3 glassCol = mix(glassBody, vec3(0.30, 0.24, 0.16), lit);
@@ -995,7 +1020,8 @@
              float skyT = smoothstep(-0.15, 0.45, reflDir.y + (rnd2 - 0.5) * 0.25);
              vec3 skyRefl = mix(vec3(0.22, 0.22, 0.21), vec3(0.50, 0.62, 0.78), skyT);
              skyRefl *= 0.82 + 0.36 * rnd2;
-             glassRefl = skyRefl * mix(0.30, 0.90, fres) * glassMask * (1.0 - 0.6 * lit) * (podium ? 0.65 : 1.0);
+             glassRefl = skyRefl * mix(0.30, 0.90, fres) * glassMask * (1.0 - 0.6 * lit) * (podium ? 0.65 : 1.0)
+               * (0.85 + 0.3 * bldH2) * stackTone;
              facadeRelief = mix(0.10, -0.10, winM) * aaFade * (s < 1.5 ? 0.5 : 1.0);
              // Street-level contact darkening, neutral so it never reads as a blue puddle
              diffuseColor.rgb *= mix(0.80, 1.0, smoothstep(0.0, 3.0, hAG));
@@ -2884,8 +2910,11 @@
     const PINNED_KINDS = ["water", "tunnels"];
     // Roads follow the loaded buildings with a margin so streets never end before blocks do;
     // bridges are landmarks seen from far away, so they reach well beyond the building set.
+    // Buildings stream under a byte budget rather than a tile count: a tile's glTF size tracks its
+    // vertex and index buffers, so the budget bounds memory and vertex work while a whole city
+    // loads when it fits. Tiles not yet fetched are costed at the mean of those loaded so far.
     const STREAMED_LAYERS = {
-      building: { cap: MAX_LOADED_TILES },
+      building: { byteBudget: 384 * 1024 * 1024, tileBytesPrior: 512 * 1024 },
       // detailM / minPx: farther than where a lane-sized feature drops below minPx on screen
       // the ground imagery carries the streets on its own; without imagery the ground is
       // procedural, so ribbons stay out to a wider street-sized feature.
@@ -2903,6 +2932,7 @@
     let streamScheduled = false;
     const pinnedGroups = new Map();
     const loadedTiles = Object.fromEntries(Object.keys(STREAMED_LAYERS).map((k) => [k, new Map()]));
+    const loadedBytes = Object.fromEntries(Object.keys(STREAMED_LAYERS).map((k) => [k, 0]));
     const loadingTileUris = new Set();
     let currentKeep = Object.fromEntries(Object.keys(STREAMED_LAYERS).map((k) => [k, new Set()]));
 
@@ -2919,8 +2949,10 @@
       const b = loadedTiles.building.size;
       const layer = (k, label) => (totalLeaves[k] ? ` · ${label}: ${loadedTiles[k].size}/${totalLeaves[k]}` : "");
       const pinned = PINNED_KINDS.filter((k) => totalLeaves[k]).map((k) => `${k} ${pinnedCounts[k]}/${totalLeaves[k]}`).join(", ");
+      const mb = (n) => Math.round(n / (1024 * 1024));
       setStatsText(
-        `${phase} · Building tiles: ${b} loaded (cap ${MAX_LOADED_TILES}) of ${totalLeaves.building || 0}` +
+        `${phase} · Building tiles: ${b}/${totalLeaves.building || 0}` +
+        ` (${mb(loadedBytes.building)} of ${mb(STREAMED_LAYERS.building.byteBudget)} MB)` +
         layer("roads", "Roads") + layer("bridges", "Bridges") +
         (pinned ? ` · Pinned: ${pinned}` : "") +
         ` · Trees: ${loadedTreeCount.toLocaleString()}`
@@ -2992,15 +3024,27 @@
       return frustum.intersectsBox(leaf.box) || rectDist(leaf, controls.target.x, controls.target.z) < ORBIT_KEEP_M;
     }
 
+    function buildingTileBytes() {
+      const loaded = loadedTiles.building;
+      return loaded.size > 0 ? loadedBytes.building / loaded.size : STREAMED_LAYERS.building.tileBytesPrior;
+    }
+
     // Buildings rank by apparent size (tile radius over camera distance), the 3D Tiles
-    // screen-space criterion, so a capped set fills the foreground before the horizon.
+    // screen-space criterion, so when the budget binds the foreground fills before the horizon.
     function selectBuildings(frustum) {
-      return allLeaves
+      const mean = buildingTileBytes();
+      let bytes = 0;
+      const out = [];
+      const ranked = allLeaves
         .filter((l) => l.kind === "building" && wantedNearTarget(l, frustum))
         .map((l) => ({ l, s: l.radius / camDist(l) }))
-        .sort((a, b) => b.s - a.s)
-        .slice(0, STREAMED_LAYERS.building.cap)
-        .map((e) => e.l);
+        .sort((a, b) => b.s - a.s);
+      for (const { l } of ranked) {
+        bytes += loadedTiles.building.get(l.uri)?.bytes ?? mean;
+        if (bytes > STREAMED_LAYERS.building.byteBudget) break;
+        out.push(l);
+      }
+      return out;
     }
 
     function roadReachM() {
@@ -3038,6 +3082,7 @@
         const res = await cacheFirstFetch(leaf.absUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = await res.arrayBuffer();
+        const bytes = buf.byteLength;
         const gltf = await gltfLoader.parseAsync(buf, leaf.absUrl);
         const rootGroup = gltf.scene;
         const tileSceneMatrix = sceneEcefToYup.clone().multiply(leaf.tileTransform).multiply(GLTF_YUP_TO_ENU_ZUP);
@@ -3062,7 +3107,8 @@
         });
         scene.add(rootGroup);
         if (loadedTiles[kind]) {
-          loadedTiles[kind].set(leaf.uri, { group: rootGroup, lastUsedTick: streamTick, leaf });
+          loadedTiles[kind].set(leaf.uri, { group: rootGroup, lastUsedTick: streamTick, leaf, bytes });
+          loadedBytes[kind] += bytes;
           evictExcessTiles(kind);
         } else {
           pinnedGroups.set(leaf.uri, rootGroup);
@@ -3077,14 +3123,16 @@
     // Least recently wanted tiles go first; tiles in the current keep set only when over cap.
     function evictExcessTiles(kind) {
       const loaded = loadedTiles[kind];
-      const cap = STREAMED_LAYERS[kind].cap;
-      if (loaded.size <= cap) return;
+      const { cap, byteBudget } = STREAMED_LAYERS[kind];
+      const over = () => (byteBudget ? loadedBytes[kind] > byteBudget : loaded.size > cap);
+      if (!over()) return;
       const keep = currentKeep[kind];
       const candidates = Array.from(loaded.entries()).sort((a, b) =>
         (keep.has(a[0]) ? 1 : 0) - (keep.has(b[0]) ? 1 : 0) || a[1].lastUsedTick - b[1].lastUsedTick);
-      while (loaded.size > cap && candidates.length > 0) {
+      while (over() && candidates.length > 0) {
         const [uri, entry] = candidates.shift();
         loaded.delete(uri);
+        loadedBytes[kind] -= entry.bytes;
         disposeObjectGroup(entry.group);
       }
     }
@@ -3199,12 +3247,13 @@
     // ---------------------------------------------------------------------------------
     // Presets
     // ---------------------------------------------------------------------------------
-    // A whole-region overview of a region with more building tiles than the cap can only show
-    // a partial city, so such regions land on their first close-up preset instead; the
+    // A whole-region overview of a region whose buildings would not fit the byte budget can only
+    // show a partial city, so such regions land on their first close-up preset instead; the
     // overview stays one click away.
     function landingPresetId(cfg) {
       const first = cfg.presets[0];
-      if ((totalLeaves.building || 0) <= MAX_LOADED_TILES || first.id !== "overview") return first.id;
+      const { byteBudget, tileBytesPrior } = STREAMED_LAYERS.building;
+      if ((totalLeaves.building || 0) * tileBytesPrior <= byteBudget || first.id !== "overview") return first.id;
       return (cfg.presets.find((p) => p.id !== "overview") || first).id;
     }
 
