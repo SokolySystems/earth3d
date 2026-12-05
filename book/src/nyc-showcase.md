@@ -2,10 +2,10 @@
 
 ## 1. Photorealistic Whole Manhattan OGC 3D Tiles 1.1 (`nyc-manhattan` + `--clip-polygon manhattan-corridor`)
 
-Streams **`nyc-manhattan`** OGC 3D Tiles 1.1 (`tileset.json` + quantized `.glb` payloads including pinned `roads_*.glb`, `water_*.glb`, `tiles/bridges.glb` and `tiles/tunnels.glb`; fused buildings combine **NYC CityGML `DA12–DA14` LoD2** + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center). Every layer comes from open datasets through the same build command used for any other city; the viewer takes its bounds, imagery and camera presets from the region's `manifest.json`:
+Streams **`nyc-manhattan`** OGC 3D Tiles 1.1 (`tileset.json` + quantized `.glb` payloads including pinned `roads_*.glb`, `water_*.glb`, `bridges_*.glb` and `tiles/tunnels.glb`; fused buildings combine **NYC CityGML `DA12–DA14` LoD2** + **Overture Maps** + **NYC Open Data** heights, max `547.7 m` One World Trade Center). Every layer comes from open datasets through the same build command used for any other city; the viewer takes its bounds, imagery and camera presets from the region's `manifest.json`:
 
 - **Vector Water (`overture-maps-water` -> `water_*.glb`)**: `2,731` true shorelines, piers, and Central Park reservoirs from Overture `base/water` clipped cleanly via `i_overlay` (`earcutr` triangulated) with view-space multi-octave wave normals, Fresnel sky reflections, `rawH <= 90 m` riverbed carving (preventing East River DEM spikes), and sunlit specular glints.
-- **Roads, Bridges & Tunnel Portals (`roads_*.glb`, `bridges.glb`, `tunnels.glb`)**: Overture `transportation/segment` ribbons with procedural asphalt, lane dashes, centre lines and one-way handling, draped on the viewer terrain. Bridges are assembled from OpenStreetMap and Overture tags: suspension bridges with open towers, main cables and suspenders where `bridge:structure` and mapped pylons say so (`Brooklyn`, `Manhattan`, `Williamsburg`, `George Washington`), beam viaducts on piers elsewhere. Tunnel portals with headwalls, bores and wing walls sit where tunnel-flagged road segments surface. Landmark detail is generic: no bridge or portal is hand-modelled.
+- **Roads, Bridges & Tunnel Portals (`roads_*.glb`, `bridges_*.glb`, `tunnels.glb`)**: Overture `transportation/segment` ribbons with procedural asphalt, lane dashes, centre lines and one-way handling, draped on the viewer terrain. Bridges are assembled from OpenStreetMap and Overture tags: suspension bridges with open towers, main cables and suspenders where `bridge:structure` and mapped pylons say so (`Brooklyn`, `Manhattan`, `Williamsburg`, `George Washington`), beam viaducts on piers elsewhere. Tunnel portals with headwalls, bores and wing walls sit where tunnel-flagged road segments surface. Landmark detail is generic: no bridge or portal is hand-modelled.
 - **EPS-1 LoD2 Architecture, Rooftop Superstructures & 14,000 Trees (`trees.json`)**: Procedural rooftop penthouses, coping caps, HVAC chillers, and cedar water tanks on flat mid/high-rise buildings (`>= 32 m`), `PMREMGenerator` sky IBL reflections on curtain walls, 4-quadrant procedural architectural PBR facade atlases fading cleanly via `fwidth()`, NYC 2024 6-inch Orthophotography + USGS imagery over a `3×6` Terrarium DEM terrain grid, ACES Filmic tone mapping, camera-tracking `PCFSoftShadowMap` sunlight, S3 frustum/SSE LRU streaming (`MAX_LOADED_TILES = 220`), Cache-First offline playback, and `14,000` Overture `land_cover` multi-lobe instanced trees.
 
 Also see the [**EPS-1 Photorealism Standard**](./photorealism-standard.md), [**Global Coverage & Readiness Atlas (`L0`–`L4`)**](./coverage.md), [**Global Rollout Workflow**](./global-workflow.md), and [**`maplibre-rs-experimental` Photorealism Audit**](./maplibre-rs-audit.md).
@@ -19,7 +19,7 @@ Also see the [**EPS-1 Photorealism Standard**](./photorealism-standard.md), [**G
   </iframe>
 </div>
 <p class="map-caption">
-  Interactive Three.js WebGL2 PBR + S3/Cache-First OGC 3D Tiles 1.1 Whole Manhattan Viewer (Lower Manhattan, Bridges, Tunnels &amp; Battery, Midtown, Central Park, GWB) ·
+  Interactive Three.js WebGL2 PBR + S3/Cache-First OGC 3D Tiles 1.1 Whole Manhattan Viewer (generated views: Overview, Tallest Building, Densest Blocks, Street Level, longest water-crossing bridge, Waterfront) ·
   <a href="./photoreal-viewer.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
 </p>
 
@@ -110,12 +110,12 @@ Visualizes how `earth3d-geom` merges multi-source geometries without z-fighting 
 | Metric | `nyc-manhattan` (Whole Manhattan LoD2+Roads+Water+Trees+Bridges+Tunnels) | `nyc-harbor` (Harbor & Midtown PMTiles) |
 |---|---|---|
 | Bounding box / Clip | `[-74.0280, 40.6920, -73.9080, 40.8800]` (`manhattan-corridor`) | `[-74.0480, 40.6960, -73.9520, 40.7720]` |
-| Raw ingested records | `180,819` Overture + `111,164` NYC Open Data + `113,319` CityGML + `49,416` road ribbons + `476` bridges + `73` tunnel portals + `2,731` Water + `14,000` Trees | `64,533` Overture + `32,422` NYC Open Data |
-| Fused 3D geometries | `62,809` retained (`992` parts; footprints covered by LoD2 dropped) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
+| Raw ingested records | `180,819` Overture + `111,164` NYC Open Data + `113,319` CityGML + `49,762` road ribbons + `476` bridges + `73` tunnel portals + `2,731` Water + `14,000` Trees | `64,533` Overture + `32,422` NYC Open Data |
+| Fused 3D geometries | `62,825` retained (`993` parts; footprints covered by LoD2 dropped) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
 | Max building height | `547.7 m` (One WTC) | `541.0 m` |
-| `buildings.pmtiles` (`z10..=z15`) | `16,628,999 bytes` (`238` MVT tiles) | `18,895,949 bytes` (`155` MVT tiles) |
-| OGC 3D Tiles 1.1 (`3dtiles/`) | `583` `.glb`s (`66` `roads_*.glb`, `8` `water_*.glb`, `bridges.glb`, `tunnels.glb`; `254 MiB` exploded / `263,025,551 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
-| `ml_ground_truth.jsonl` / `trees.json` | `33,566,821 bytes` (`62,809` rows) / `14,000` trees (`1.0 MB`) | `33,781,888 bytes` (`65,052` rows) |
+| `buildings.pmtiles` (`z10..=z15`) | `16,633,366 bytes` (`238` MVT tiles) | `18,895,949 bytes` (`155` MVT tiles) |
+| OGC 3D Tiles 1.1 (`3dtiles/`) | `663` `.glb`s (`66` `roads_*.glb`, `81` `bridges_*.glb`, `8` `water_*.glb`, `tunnels.glb`; `228 MiB` exploded / `237,700,559 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
+| `ml_ground_truth.jsonl` / `trees.json` | `33,575,371 bytes` (`62,825` rows) / `14,000` trees (`1.0 MB`) | `33,781,888 bytes` (`65,052` rows) |
 
 ## Native `maplibre-rs-experimental` Streaming
 

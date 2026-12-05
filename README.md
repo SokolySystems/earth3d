@@ -13,10 +13,12 @@ Copyleft (`AGPL-3.0-or-later`), Rust-first open 3D building pipeline turning ope
   - Overture Maps Foundation STAC + GeoParquet (`building` + `building_part`) with row-group bbox pruning (`ODbL-1.0`)
   - NYC Open Data Building Footprints (`5zhs-2jue` Socrata GeoJSON, `height_roof` & `ground_elevation`)
   - NYC Official 3D Building Model (`DA_WISE_GML.zip`, EPSG:2263 CityGML via `--sources ...,nyc-citygml`)
+  - Overture `transportation/segment` roads, `base/water`, `base/land_cover`, and OpenStreetMap Overpass bridge/tunnel tags (`--sources roads,water,trees,bridges,tunnels`)
+  - Netherlands 3DBAG LoD2.2 tiles resolved for any bbox (`--sources 3dbag`, EPSG:7415)
   - AWS / Mapzen Terrarium DEM (`ground_elev_m` & slope-aware subsurface skirts)
   - USGS National Map Aerial Imagery (`roof_rgb` roof color sampling)
   - CityJSON / `CityJSONSequence` (TU Delft `roofer` / 3DBAG), CityGML (`quick-xml`, EPSG:2263 + WGS84), and OSM `.osm.pbf`
-- **`earth3d-geom`**: Multi-tier fusion (`Tier 0..=3`, `building_part` parent suppression, NYC municipal height upgrade), airport runway exclusion clipping (`i_overlay`), DEM/aerial enrichment, and local-ENU 3D roof/wall/skirt meshing (`earcutr` + `glam`).
+- **`earth3d-geom`**: Multi-tier fusion (`Tier 0..=3`, `building_part` parent suppression, NYC municipal height upgrade), airport runway exclusion clipping (`i_overlay`), DEM/aerial enrichment, local-ENU 3D roof/wall/skirt meshing (`earcutr` + `glam`), and road-ribbon, bridge and tunnel-portal meshes generated from tagged centrelines.
 - **`earth3d-pack`**:
   - Hilbert-ordered `PMTiles` v3 MVT 2.1 compiler (`z10..=z15`)
   - OGC 3D Tiles 1.1 spatial quadtree compiler (`tileset.json`, `KHR_mesh_quantization` `.glb`, and `.3tz` ZIP archive with `@3dtilesIndex1@` MD5 index)

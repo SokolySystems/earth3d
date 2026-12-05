@@ -11,11 +11,13 @@
 | **[NYC Office of Technology and Innovation (OTI)](https://opendata.cityofnewyork.us/)** | NYC Open Data Terms of Use | Photogrammetric roof heights (`height_roof`), NAVD88 ground elevations (`5zhs-2jue`), CityGML LoD2 geometry (`DA_WISE_GML.zip`), & 2024 6-inch aerial orthophotography (`maps.nyc.gov`) | `City of New York, Office of Technology and Innovation (NYC Open Data)` |
 | **[USGS The National Map](https://apps.nationalmap.gov/)** | Public Domain (`CC0`) | High-resolution aerial orthophoto imagery (`USGSImageryOnly`) for basemap & `roof_rgb` color sampling | `U.S. Geological Survey (USGS), The National Map` |
 | **[Mapzen / AWS Open Data Elevation Tiles](https://registry.opendata.aws/terrain-tiles/)** | Open Terrain Compilation (SRTM, USGS NED, global open DEMs) | Terrarium DEM tiles (`256×256` RGB) for `ground_elev_m`, slope-aware subsurface skirts, and 3D terrain mesh | `Mapzen / Registry of Open Data on AWS (Terrarium DEM)` |
+| **[PDOK / Beeldmateriaal Nederland](https://www.pdok.nl/)** | `CC BY 4.0` | Dutch aerial orthophotos (`Actueel_orthoHR`) for the viewer basemap and `roof_rgb` sampling in the Netherlands | `Beeldmateriaal.nl / PDOK` |
+| **[Overpass API](https://overpass-api.de/)** | Data `ODbL-1.0` | Queries OpenStreetMap bridge and tunnel ways that drive 3D bridge and tunnel geometry | `© OpenStreetMap contributors` |
 
 ### Supported Tier 0–2 Open Sources
 
 - **[TU Delft / 3DGI `roofer`](https://github.com/3DBAG/roofer)**: Open-source automated LoD2.2 roof reconstruction from airborne LiDAR point clouds and footprints (`CityJSONSequence`).
-- **[Netherlands 3DBAG](https://3dbag.nl/)** (`CC BY 4.0`): Detailed LoD2.2 roof geometry across the Netherlands (`© 3DBAG / TU Delft / 3DGI`).
+- **[Netherlands 3DBAG](https://3dbag.nl/)** (`CC BY 4.0`): Detailed LoD2.2 roof geometry across the Netherlands (`© 3DBAG by tudelft3d and 3DGI`).
 - **[Japan MLIT Project PLATEAU](https://www.mlit.go.jp/plateau/)** (`CC BY 4.0` compatible): Authoritative CityGML / 3D city models across Japan.
 - **[FlightGear Scenery Models](https://scenery.flightgear.org/)** (`GPL-2.0-or-later`): Community 3D landmarks and aviation corridor models (`© FlightGear contributors`).
 

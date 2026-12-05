@@ -70,7 +70,7 @@ bucket/
 │       ├── trees.json            # Overture canopy [lon,lat,elev,rad,seed]
 │       └── 3dtiles/
 │           ├── tileset.json      # Bounding-region quadtree index
-│           └── tiles/*.glb       # Quantized GLB leaves + bridges.glb + tunnels.glb
+│           └── tiles/*.glb       # Quantized GLB leaves + roads_*/bridges_*/water_* + tunnels.glb
 ├── styles/coverage_globe.json    # maplibre-rs-experimental globe stylesheet
 └── coverage-map.html             # EFB Offline Pack Manager & Globe
 ```
