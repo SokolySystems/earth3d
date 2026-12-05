@@ -60,6 +60,8 @@ Counts, sources and sizes of every built region, generated from the pack manifes
 ## Native `maplibre-rs-experimental` Streaming
 
 ```bash
-cargo run --release -p maplibre-demo -- headed \
-  --style https://luofang34.github.io/earth3d/styles/nyc-manhattan.json
+# The style URL of every built region is listed in the catalog.
+STYLE=$(curl -s https://luofang34.github.io/earth3d/data/catalog.json \
+  | jq -r '.entries[] | select(.id == "nyc-manhattan").urls.style')
+cargo run --release -p maplibre-demo -- headed --style "$STYLE"
 ```

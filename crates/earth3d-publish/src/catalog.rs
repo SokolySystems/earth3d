@@ -1,12 +1,22 @@
-//! Compiles the pack catalog and everything a site derives from it: `data/catalog.json`,
-//! `data/coverage_regions.geojson`, `styles/coverage_globe.json`, one generated style per
-//! built region and the coverage tables of the book.
+//! Compiles the pack catalog and everything a client derives from it: `data/catalog.json`
+//! with its JSON Schema, `data/coverage_regions.geojson`, `styles/coverage_globe.json`, one
+//! generated style and one `TileJSON` per built region, and the coverage tables of the book.
+//!
+//! The catalog is always compiled from the `manifest.json` of every region found, whether the
+//! regions are directories on disk, prefixes of an S3-compatible store or paths under a public
+//! base URL. Nothing is merged into an earlier catalog, so concurrent publishes of different
+//! regions cannot drop each other's entries.
 
 mod entry;
 mod geojson;
 mod markdown;
+mod mirror;
+mod remote;
+mod schema;
+mod store;
+mod tilejson;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,11 +30,19 @@ use crate::style::{coverage_globe_style, region_style};
 
 pub use geojson::coverage_regions_geojson;
 pub use markdown::coverage_markdown;
+pub use mirror::mirror_catalog;
+pub use remote::write_remote_catalog_bundle;
+pub use schema::CATALOG_JSON_SCHEMA;
+pub use store::write_store_catalog_bundle;
+pub use tilejson::region_tilejson;
+
+/// Files served beside a manifest: path relative to the region directory, and size in bytes.
+pub(crate) type PackFiles = BTreeMap<String, u64>;
 
 /// A region directory holding a `manifest.json`.
 pub(crate) struct BuiltPack {
-    /// Directory on disk.
-    pub dir: PathBuf,
+    /// Files actually served for the region, wherever it is hosted.
+    pub files: PackFiles,
     /// Directory name the pack is served under; `None` when the dist root itself is the pack.
     pub served_as: Option<String>,
     pub manifest: RegionManifest,
@@ -54,8 +72,14 @@ fn scan_built_packs(dist_root: &Path) -> Result<Vec<BuiltPack>, PublishError> {
     let mut packs = Vec::new();
     let root_manifest = dist_root.join("manifest.json");
     if root_manifest.is_file() {
+        // Region directories under the root are packs of their own, not files of this one.
+        let mut files = local_files(dist_root)?;
+        files.retain(|rel, _| {
+            let top = rel.split('/').next().unwrap_or(rel);
+            top == "3dtiles" || !rel.contains('/')
+        });
         packs.push(BuiltPack {
-            dir: dist_root.to_path_buf(),
+            files,
             served_as: None,
             manifest: read_manifest(&root_manifest)?,
         });
@@ -73,7 +97,7 @@ fn scan_built_packs(dist_root: &Path) -> Result<Vec<BuiltPack>, PublishError> {
             packs.push(BuiltPack {
                 manifest: read_manifest(&manifest_path)?,
                 served_as: Some(name),
-                dir,
+                files: local_files(&dir)?,
             });
         }
     }
@@ -87,8 +111,11 @@ fn compile_catalog(packs: &[BuiltPack], target: CatalogTarget<'_>) -> GlobalPack
     let mut entries = Vec::new();
     for pack in packs {
         if seen.insert(pack.manifest.region_id.clone()) {
-            let style_url = join_url(&base, &format!("styles/{}.json", pack.style_name()));
-            entries.push(entry::built_entry(pack, &pack_base, style_url));
+            let derived = entry::DerivedUrls {
+                style: join_url(&base, &format!("styles/{}.json", pack.style_name())),
+                tilejson: join_url(&base, &format!("tilejson/{}.json", pack.style_name())),
+            };
+            entries.push(entry::built_entry(pack, &pack_base, derived));
         }
     }
     let mut candidates: Vec<_> = GLOBAL_COVERAGE_CATALOG
@@ -106,6 +133,7 @@ fn compile_catalog(packs: &[BuiltPack], target: CatalogTarget<'_>) -> GlobalPack
     entries.extend(candidates);
 
     GlobalPackCatalog {
+        schema: Some(schema::CATALOG_SCHEMA_REF.to_string()),
         schema_version: 2,
         generated_utc: OffsetDateTime::now_utc()
             .format(&Rfc3339)
@@ -133,9 +161,9 @@ pub fn build_global_catalog(
     Ok(compile_catalog(&scan_built_packs(dist_root)?, target))
 }
 
-/// Builds the catalog and writes `data/catalog.json`, `data/coverage_regions.geojson`,
-/// `styles/coverage_globe.json` and `styles/<region>.json` for every built pack under
-/// `out_dir`.
+/// Builds the catalog and writes `data/catalog.json`, `data/catalog.schema.json`,
+/// `data/coverage_regions.geojson`, `styles/coverage_globe.json` and, for every built pack,
+/// `styles/<region>.json` and `tilejson/<region>.json` under `out_dir`.
 ///
 /// # Errors
 ///
@@ -150,34 +178,60 @@ pub fn write_catalog_bundle(
         base_url,
         pack_prefix,
     };
-    let packs = scan_built_packs(dist_root)?;
-    let catalog = compile_catalog(&packs, target);
+    write_bundle(&scan_built_packs(dist_root)?, out_dir, target)
+}
+
+/// Writes the files every catalog carries, whatever hosts its regions.
+fn write_catalog_documents(
+    catalog: &GlobalPackCatalog,
+    out_dir: &Path,
+) -> Result<(), PublishError> {
     let data_dir = out_dir.join("data");
     let styles_dir = out_dir.join("styles");
     create_dir(&data_dir)?;
     create_dir(&styles_dir)?;
-
-    write_json(&data_dir.join("catalog.json"), &catalog)?;
+    write_json(&data_dir.join("catalog.json"), catalog)?;
+    write_bytes(
+        &data_dir.join("catalog.schema.json"),
+        CATALOG_JSON_SCHEMA.as_bytes(),
+    )?;
     write_json(
         &data_dir.join("coverage_regions.geojson"),
-        &coverage_regions_geojson(&catalog),
+        &coverage_regions_geojson(catalog),
     )?;
     let geojson_url = join_url(&catalog.base_url, "data/coverage_regions.geojson");
     write_json(
         &styles_dir.join("coverage_globe.json"),
         &coverage_globe_style(&style_relative(&geojson_url)),
-    )?;
-    for pack in &packs {
+    )
+}
+
+fn write_bundle(
+    packs: &[BuiltPack],
+    out_dir: &Path,
+    target: CatalogTarget<'_>,
+) -> Result<GlobalPackCatalog, PublishError> {
+    let catalog = compile_catalog(packs, target);
+    write_catalog_documents(&catalog, out_dir)?;
+    let tilejson_dir = out_dir.join("tilejson");
+    create_dir(&tilejson_dir)?;
+    for pack in packs {
         let pmtiles_url = catalog
             .entries
             .iter()
             .find(|e| e.id == pack.manifest.region_id)
             .and_then(|e| e.urls.as_ref()?.pmtiles.as_deref());
         if let Some(url) = pmtiles_url {
-            let style = region_style(&pack.manifest, &style_relative(url));
+            let name = format!("{}.json", pack.style_name());
+            // Both documents sit one directory below the site root.
+            let url = style_relative(url);
             write_json(
-                &styles_dir.join(format!("{}.json", pack.style_name())),
-                &style,
+                &out_dir.join("styles").join(&name),
+                &region_style(&pack.manifest, &url),
+            )?;
+            write_json(
+                &tilejson_dir.join(&name),
+                &region_tilejson(&pack.manifest, &url),
             )?;
         }
     }
@@ -205,20 +259,33 @@ fn style_relative(url: &str) -> String {
         .map_or_else(|| url.to_string(), |rest| format!("../{rest}"))
 }
 
-pub(crate) fn dir_size_bytes(dir: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut total = 0_u64;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            total = total.saturating_add(dir_size_bytes(&path));
-        } else if let Ok(meta) = entry.metadata() {
-            total = total.saturating_add(meta.len());
+/// Every file under `dir`, keyed by its `/`-separated path relative to `dir`.
+pub(crate) fn local_files(dir: &Path) -> Result<PackFiles, PublishError> {
+    fn walk(dir: &Path, rel: &str, out: &mut PackFiles) -> Result<(), PublishError> {
+        let io_error = |source| PublishError::Io {
+            path: dir.to_path_buf(),
+            source,
+        };
+        for entry in fs::read_dir(dir).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            let meta = entry.metadata().map_err(io_error)?;
+            if meta.is_dir() {
+                walk(&entry.path(), &child, out)?;
+            } else {
+                out.insert(child, meta.len());
+            }
         }
+        Ok(())
     }
-    total
+    let mut files = PackFiles::new();
+    walk(dir, "", &mut files)?;
+    Ok(files)
 }
 
 fn normalize_base_url(base_url: &str) -> String {
@@ -253,8 +320,12 @@ fn read_manifest(path: &Path) -> Result<RegionManifest, PublishError> {
         path: path.to_path_buf(),
         source,
     })?;
-    serde_json::from_slice(&bytes)
-        .map_err(|err| PublishError::Json(format!("{}: {err}", path.display())))
+    parse_manifest(&bytes, &path.display().to_string())
+}
+
+/// Parses the `manifest.json` found at `location`.
+fn parse_manifest(bytes: &[u8], location: &str) -> Result<RegionManifest, PublishError> {
+    serde_json::from_slice(bytes).map_err(|err| PublishError::Json(format!("{location}: {err}")))
 }
 
 fn create_dir(path: &Path) -> Result<(), PublishError> {
@@ -264,7 +335,7 @@ fn create_dir(path: &Path) -> Result<(), PublishError> {
     })
 }
 
-fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), PublishError> {
+pub(super) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), PublishError> {
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|err| PublishError::Json(format!("{}: {err}", path.display())))?;
     write_bytes(path, &bytes)

@@ -3330,8 +3330,11 @@
       const entry = REGION_PARAM
         ? entries.find((e) => e.id === REGION_PARAM)
         : entries.find((e) => e.state === "built" && e.urls?.tileset_3d);
-      if (entry?.urls?.tileset_3d) return entry.urls.tileset_3d;
-      if (entry?.id) return `./data/${entry.id}/3dtiles/tileset.json`;
+      // Catalog URLs are absolute or relative to the directory above the catalog's data/, which
+      // is another origin when ?catalog= names a published prefix.
+      const catalogRoot = new URL("../", new URL(CATALOG_URL, window.location.href));
+      if (entry?.urls?.tileset_3d) return new URL(entry.urls.tileset_3d, catalogRoot).href;
+      if (entry?.id) return new URL(`data/${entry.id}/3dtiles/tileset.json`, catalogRoot).href;
       return activeTilesetUrl;
     }
 

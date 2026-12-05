@@ -5,7 +5,7 @@ use earth3d_core::pack_catalog::{
 };
 use earth3d_core::{ArtifactKind, CoverageRegion, find_coverage_region};
 
-use super::{BuiltPack, dir_size_bytes, join_url};
+use super::{BuiltPack, join_url};
 
 /// Sizes, digests and URLs of the artifacts actually present beside a manifest.
 struct ServedArtifacts {
@@ -15,8 +15,14 @@ struct ServedArtifacts {
     tileset_size_bytes: u64,
 }
 
-fn served_artifacts(pack: &BuiltPack, prefix: &str, style_url: String) -> ServedArtifacts {
-    let present = |rel: &str| pack.dir.join(rel).is_file().then(|| join_url(prefix, rel));
+/// URLs of the documents generated per region beside the catalog.
+pub(super) struct DerivedUrls {
+    pub style: String,
+    pub tilejson: String,
+}
+
+fn served_artifacts(pack: &BuiltPack, prefix: &str, derived: DerivedUrls) -> ServedArtifacts {
+    let present = |rel: &str| pack.files.contains_key(rel).then(|| join_url(prefix, rel));
     let mut served = ServedArtifacts {
         urls: PackUrls {
             manifest: join_url(prefix, "manifest.json"),
@@ -25,10 +31,15 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, style_url: String) -> Served
             archive_3tz: None,
             trees: present("trees.json"),
             style: None,
+            tilejson: None,
         },
         pmtiles: (0, None),
         archive: (0, None),
-        tileset_size_bytes: dir_size_bytes(&pack.dir.join("3dtiles")),
+        tileset_size_bytes: pack
+            .files
+            .iter()
+            .filter(|(rel, _)| rel.starts_with("3dtiles/"))
+            .fold(0_u64, |total, (_, size)| total.saturating_add(*size)),
     };
     for art in &pack.manifest.artifacts {
         // An artifact the manifest lists but the site does not serve is not advertised.
@@ -39,7 +50,8 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, style_url: String) -> Served
             ArtifactKind::Pmtiles => {
                 served.pmtiles = (art.size_bytes, Some(art.sha256_hex.clone()));
                 served.urls.pmtiles = Some(url);
-                served.urls.style = Some(style_url.clone());
+                served.urls.style = Some(derived.style.clone());
+                served.urls.tilejson = Some(derived.tilejson.clone());
             }
             ArtifactKind::Tileset3tz => {
                 served.archive = (art.size_bytes, Some(art.sha256_hex.clone()));
@@ -56,14 +68,14 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, style_url: String) -> Served
 pub(super) fn built_entry(
     pack: &BuiltPack,
     pack_base: &str,
-    style_url: String,
+    derived: DerivedUrls,
 ) -> PackCatalogEntry {
     let manifest = &pack.manifest;
     let prefix = pack
         .served_as
         .as_deref()
         .map_or_else(|| pack_base.to_string(), |name| join_url(pack_base, name));
-    let served = served_artifacts(pack, &prefix, style_url);
+    let served = served_artifacts(pack, &prefix, derived);
     let preset = find_coverage_region(&manifest.region_id);
     let [w, s, e, n] = manifest.bounds;
     let build = manifest.build.as_ref();

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "regions": [
+    {
+      "slug": "nyc-manhattan",
+      "region": "nyc-manhattan",
+      "clip_polygon": "manhattan-corridor",
+      "sources": ["overture", "nyc-opendata", "nyc-citygml", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
+    },
+    {
+      "slug": "rotterdam-centre",
+      "bbox": [4.465, 51.903, 4.500, 51.925],
+      "sources": ["overture", "3dbag", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
+    },
+    {
+      "slug": "nyc-harbor",
+      "region": "nyc-harbor",
+      "sources": ["overture", "nyc-opendata", "water", "bridges", "roads", "dem", "imagery"],
+      "serve": "vector"
+    }
+  ]
+}

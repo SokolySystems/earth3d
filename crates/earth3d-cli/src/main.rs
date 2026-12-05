@@ -6,9 +6,13 @@ mod cmd_cost;
 mod cmd_ingest;
 mod cmd_inspect;
 mod cmd_publish;
+mod cmd_regions;
 mod cmd_serve;
 mod error;
 mod viewer;
+
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -41,10 +45,12 @@ fn build_cli() -> Command {
         .subcommand(cmd_build_ml_def())
         .subcommand(cmd_build_region_def())
         .subcommand(cmd_inspect_def())
-        .subcommand(cmd_publish_def())
+        .subcommand(cmd_publish::cmd_publish_def())
         .subcommand(cmd_cost::cmd_estimate_cost_def())
         .subcommand(cmd_serve_def())
-        .subcommand(cmd_export_catalog_def())
+        .subcommand(cmd_catalog::cmd_export_catalog_def())
+        .subcommand(cmd_catalog::cmd_publish_catalog_def())
+        .subcommand(cmd_regions::cmd_regions_plan_def())
         .subcommand(cmd_download_pack_def())
 }
 
@@ -125,7 +131,8 @@ fn cmd_build_region_def() -> Command {
         .arg(Arg::new("exclude-bbox").long("exclude-bbox").value_name("W,S,E,N").allow_hyphen_values(true))
         .arg(Arg::new("min-height").long("min-height").default_value("0"))
         .arg(Arg::new("clip-polygon").long("clip-polygon").value_name("SLUG_OR_GEOJSON"))
-        .arg(Arg::new("slug").long("slug").value_name("REGION_ID").help("region_id for a --bbox build"))
+        .arg(Arg::new("slug").long("slug").value_name("REGION_ID").help("region_id for a --bbox build, or the entry to build with --from"))
+        .arg(Arg::new("from").long("from").value_name("REGION_LIST").help("Build the --slug entry of this region list with the flags it records"))
         .arg(Arg::new("cityjson").long("cityjson").value_name("FILE").action(ArgAction::Append))
         .arg(Arg::new("citygml").long("citygml").value_name("FILE").action(ArgAction::Append))
 }
@@ -139,53 +146,11 @@ fn cmd_inspect_def() -> Command {
         .arg(Arg::new("ml").long("ml"))
 }
 
-fn cmd_publish_def() -> Command {
-    Command::new("publish")
-        .about("Verify dist and compute/pin IPFS CIDs or upload/dry-run to R2")
-        .arg(Arg::new("dist").long("dist").required(true))
-        .arg(Arg::new("r2-endpoint").long("r2-endpoint"))
-        .arg(Arg::new("r2-bucket").long("r2-bucket"))
-        .arg(
-            Arg::new("r2-prefix")
-                .long("r2-prefix")
-                .default_value("earth3d"),
-        )
-        .arg(Arg::new("ipfs-api").long("ipfs-api"))
-        .arg(Arg::new("ipfs-gateway").long("ipfs-gateway"))
-        .arg(
-            Arg::new("dry-run")
-                .long("dry-run")
-                .action(ArgAction::SetTrue),
-        )
-        .arg(Arg::new("verify").long("verify").action(ArgAction::SetTrue))
-}
-
 fn cmd_serve_def() -> Command {
     Command::new("serve")
         .about("Serve built dist directory locally with Range (206) and CORS")
         .arg(Arg::new("dist").long("dist").required(true))
         .arg(Arg::new("port").long("port").default_value("8765"))
-}
-
-fn cmd_export_catalog_def() -> Command {
-    Command::new("export-catalog")
-        .about(
-            "Generate catalog.json, coverage GeoJSON, the coverage globe style, one MapLibre \
-             style per built region and (with --markdown) the book's coverage tables",
-        )
-        .arg(Arg::new("dist").long("dist").required(true))
-        .arg(Arg::new("out-dir").long("out-dir").required(true))
-        .arg(Arg::new("base-url").long("base-url").default_value("."))
-        .arg(
-            Arg::new("pack-prefix")
-                .long("pack-prefix")
-                .default_value("data"),
-        )
-        .arg(
-            Arg::new("markdown")
-                .long("markdown")
-                .help("Write the generated coverage tables to this Markdown file"),
-        )
 }
 
 fn cmd_download_pack_def() -> Command {
@@ -243,27 +208,14 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             opt_path(m, "manifest").as_deref(),
             opt_path(m, "ml").as_deref(),
         ),
-        Some(("publish", m)) => cmd_publish::run_publish(
-            &req_path(m, "dist")?,
-            opt_str(m, "r2-endpoint"),
-            opt_str(m, "r2-bucket"),
-            opt_str(m, "r2-prefix").unwrap_or("earth3d"),
-            opt_str(m, "ipfs-api"),
-            opt_str(m, "ipfs-gateway"),
-            m.get_flag("dry-run"),
-            m.get_flag("verify"),
-        ),
+        Some(("publish", m)) => cmd_publish::run_publish(&req_path(m, "dist")?, m),
         Some(("estimate-cost", m)) => cmd_cost::run_estimate_cost(&req_path(m, "dist")?, m),
         Some(("serve", m)) => cmd_serve::run_serve(&req_path(m, "dist")?, parse_u16(m, "port")?),
-        Some(("export-catalog", m)) => cmd_catalog::run_export_catalog(
-            &req_path(m, "dist")?,
-            &req_path(m, "out-dir")?,
-            (
-                opt_str(m, "base-url").unwrap_or("."),
-                opt_str(m, "pack-prefix").unwrap_or("data"),
-            ),
-            opt_path(m, "markdown").as_deref(),
-        ),
+        Some(("export-catalog", m)) => cmd_catalog::run_export_catalog(&req_path(m, "out-dir")?, m),
+        Some(("publish-catalog", m)) => {
+            cmd_catalog::run_publish_catalog(&req_path(m, "out-dir")?, m)
+        }
+        Some(("regions-plan", m)) => cmd_regions::run_regions_plan(m),
         Some(("download-pack", m)) => cmd_catalog::run_download_pack(
             opt_str(m, "catalog").unwrap_or_default(),
             opt_str(m, "region").unwrap_or_default(),
@@ -315,6 +267,9 @@ fn run_coverage_cmd(format: &str) -> Result<(), CliError> {
 fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
     let cache_dir = req_path(m, "cache-dir")?;
     let out_dir = req_path(m, "out-dir")?;
+    if let Some(list) = opt_str(m, "from") {
+        return cmd_regions::run_build_from_list(m, list, &cache_dir, &out_dir);
+    }
     let exclusions = opt_path(m, "exclusions");
     let (cityjson, citygml) = (paths(m, "cityjson"), paths(m, "citygml"));
     cmd_build::run_build_region(&cmd_build::RegionBuildArgs {

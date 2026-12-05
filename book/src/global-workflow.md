@@ -10,9 +10,11 @@ To scale `earth3d` reliably from New York City to every urban corridor on Earth 
    - **Aerial Orthophoto**: The build picks verified open imagery for the region from the per-country registry in `crates/earth3d-core/src/coverage/imagery.rs` (`USGSImageryOnly` for the US, `PDOK Luchtfoto` for the Netherlands) and records it in the manifest's `viewer` hints. To cover a new country, add its CORS-enabled `{z}/{x}/{y}` endpoint there; regions without one render on a procedural ground.
    - **Roads, Water, Bridges, Tunnels & Trees**: Enable `roads,water,bridges,tunnels,trees` in `--sources` to add Overture `transportation/segment` road ribbons (`roads_*.glb`), Overture `base/water` vector polygons (`water_*.glb`), Overture `base/land_cover` canopy scatter (`trees.json`), and bridges and tunnel portals derived from OpenStreetMap and Overture tags (`bridges_*.glb`, `tunnels.glb`). Nothing is entered by hand per city. See [**EPS-1 Photorealism Standard**](./photorealism-standard.md) for the full fidelity spec.
 
-## Stage 2 — Register Preset in `earth3d-core` (optional)
+## Stage 2 — Add the Place to the Region List
 
-Any place builds directly from `--bbox W,S,E,N --slug <slug>`. Add a recurring corridor to `GLOBAL_COVERAGE_CATALOG` in `crates/earth3d-core/src/coverage.rs` (`#![no_std]` + `alloc`) and optional clipping hull in `crates/earth3d-core/src/manifest.rs`. Both `earth3d coverage` and `earth3d build-region --region <slug>` read from the same canonical Rust registry.
+Any place builds directly from `--bbox W,S,E,N --slug <slug>`. To have it built and published by the workflows, add one entry to `regions.json` (slug, `bbox` or preset `region`, `sources`, optional `clip_polygon`); `earth3d regions-plan` validates the list and `earth3d build-region --from regions.json --slug <slug>` builds the entry. See [CI/CD & R2](./ci-and-r2.md).
+
+A preset is optional. Add a recurring corridor to `GLOBAL_COVERAGE_CATALOG` in `crates/earth3d-core/src/coverage.rs` (`#![no_std]` + `alloc`) and optional clipping hull in `crates/earth3d-core/src/manifest.rs`. Both `earth3d coverage` and `earth3d build-region --region <slug>` read from the same canonical Rust registry.
 
 ## Stage 3 — Mechanically Build Corridor (`--clip-polygon`) or Concentric Rings
 
@@ -66,10 +68,12 @@ earth3d inspect --tz dist/<slug>/buildings.3tz
 
 ## Stage 5 — Publish S3 Catalog, Verify Offline Pack & Promote Tier
 
-1. Deploy `dist/<slug>/3dtiles/` + `buildings.pmtiles` + `trees.json` to **Cloudflare R2** / S3 (`earth3d publish`) or GitHub Pages, and emit the machine-readable catalog, the coverage GeoJSON and one MapLibre style per built region:
+1. Publish the region to **Cloudflare R2** / S3 and recompile the catalog, the coverage GeoJSON and one MapLibre style and TileJSON per built region from the manifests in the store (the `build-publish.yml` workflow runs both for every entry of the region list):
    ```bash
-   earth3d export-catalog --dist dist --out-dir site_out --base-url https://cdn.example.com/earth3d --pack-prefix data
+   earth3d publish --dist dist/<slug> --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix earth3d --verify
+   earth3d publish-catalog --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix earth3d --base-url https://cdn.example.com/earth3d --out-dir catalog-out
    earth3d download-pack --catalog https://cdn.example.com/earth3d/data/catalog.json --region <slug> --out-dir ./offline_packs/<slug>
    ```
+   For a self-hosted static site, `earth3d export-catalog --dist dist --out-dir site_out --base-url <site URL> --pack-prefix data` writes the same bundle from built directories.
 2. Open `photoreal-viewer.html?region=<slug>`; it reads bounds, imagery and camera presets from the region's `manifest.json`. Step through the generated presets and check console errors, roads, bridges, tunnel portals, and water shorelines.
 3. Promote the region's `ReadinessLevel` in `GLOBAL_COVERAGE_CATALOG` (e.g. `L2 -> L3` or `L3 -> L4`) ; the coverage tables and map regenerate from the catalog on the next site build.

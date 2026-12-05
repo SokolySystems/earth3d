@@ -103,7 +103,7 @@ fn download_manifest_artifacts(
     Ok(())
 }
 
-fn fetch_bytes(location: &str) -> Result<Vec<u8>, PublishError> {
+pub(crate) fn fetch_bytes(location: &str) -> Result<Vec<u8>, PublishError> {
     if location.starts_with("http://") || location.starts_with("https://") {
         let resp = ureq::get(location).call().map_err(|err| PublishError::R2 {
             url: location.to_string(),
@@ -127,7 +127,7 @@ fn fetch_bytes(location: &str) -> Result<Vec<u8>, PublishError> {
     })
 }
 
-fn resolve_catalog_root(catalog_url: &str) -> String {
+pub(crate) fn resolve_catalog_root(catalog_url: &str) -> String {
     let trimmed = catalog_url.trim_end_matches('/');
     if let Some(prefix) = trimmed.strip_suffix("/data/catalog.json") {
         return prefix.to_string();
@@ -140,7 +140,7 @@ fn resolve_catalog_root(catalog_url: &str) -> String {
         .map_or_else(|| ".".to_string(), |p| p.to_string_lossy().to_string())
 }
 
-fn resolve_url(root_base: &str, rel_or_abs: &str) -> String {
+pub(crate) fn resolve_url(root_base: &str, rel_or_abs: &str) -> String {
     if rel_or_abs.starts_with("http://")
         || rel_or_abs.starts_with("https://")
         || rel_or_abs.starts_with("file://")

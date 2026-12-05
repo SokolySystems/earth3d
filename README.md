@@ -23,7 +23,7 @@ Copyleft (`AGPL-3.0-or-later`), Rust-first open 3D building pipeline turning ope
   - Hilbert-ordered `PMTiles` v3 MVT 2.1 compiler (`z10..=z15`)
   - OGC 3D Tiles 1.1 spatial quadtree compiler (`tileset.json`, `KHR_mesh_quantization` `.glb`, and `.3tz` ZIP archive with `@3dtilesIndex1@` MD5 index)
   - Structured ML ground-truth JSONL exporter
-- **`earth3d-publish`**: SHA-256 verification, Kubo deterministic IPFS CIDv1 (`--cid-version=1 --raw-leaves --chunker=size-1048576`), and Cloudflare R2 SigV4 uploader.
+- **`earth3d-publish`**: SHA-256 verification, the region list, the pack catalog with generated MapLibre styles, TileJSON and JSON Schema, Kubo deterministic IPFS CIDv1 (`--cid-version=1 --raw-leaves --chunker=size-1048576`), and a pure-Rust SigV4 client for Cloudflare R2 / S3 (upload, list, prune).
 - **`earth3d-cli`**: Unified `earth3d` CLI + local HTTP/1.1 Range (`206`) preview server + `viewer.html`.
 
 ## Quickstart (NYC & Surrounding)
@@ -68,21 +68,40 @@ cargo run --release -p earth3d-cli -- estimate-cost --dist dist/nyc-midtown
 cargo run --release -p earth3d-cli -- serve --dist dist/nyc-midtown --port 8765
 ```
 
-## GitHub Actions CI/CD & Cloudflare R2 Secrets
+## Publishing: region list, GitHub Actions & Cloudflare R2
 
-Heavy regional builds (`nyc-corridor`, `nyc-metro`, `us-delaware`, or full `nyc-citygml`) run in GitHub Actions via [`.github/workflows/build-publish.yml`](.github/workflows/build-publish.yml). Set the `bbox` and `slug` inputs to build and publish any other place instead of a region preset.
+Every published place is one entry of [`regions.json`](regions.json): a `slug`, either a preset `region` or a `bbox`, its `sources`, and optionally `clip_polygon`, `min_zoom` / `max_zoom` and `serve` (`full`, `streaming` or `vector`). To add a place, add an entry; nothing else names regions.
 
-Add these secrets to the `Cloudflare-r2` **environment** in GitHub (**Settings → Environments → Cloudflare-r2**):
+```bash
+# Validate the list and print the job matrix the workflows use
+earth3d regions-plan --file regions.json --format github-matrix
 
-| Secret Name | Required | Example / Description |
+# Build an entry with exactly the flags it records
+earth3d build-region --from regions.json --slug rotterdam-centre --cache-dir cache --out-dir dist/rotterdam-centre
+
+# Upload it: data first, manifest.json last, objects of an earlier publish that are gone removed
+earth3d publish --dist dist/rotterdam-centre --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix earth3d --verify
+
+# Recompile catalog, styles and TileJSON from the manifests found in the store and upload them
+earth3d publish-catalog --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix earth3d --out-dir catalog-out
+```
+
+- [`.github/workflows/region.yml`](.github/workflows/region.yml) builds, verifies, costs and publishes one region. It is reusable: another repository calls it with its own bucket (see [CI/CD & R2](book/src/ci-and-r2.md)).
+- [`.github/workflows/build-publish.yml`](.github/workflows/build-publish.yml) runs it for every entry of the list (on pushes that change the pipeline or the list, or on dispatch), then recompiles the catalog.
+- [`.github/workflows/pages.yml`](.github/workflows/pages.yml) deploys the book, viewers and map engine; tiles are streamed from the store.
+
+Configuration lives in GitHub, not in the repository:
+
+| Name | Kind | Purpose |
 |---|---|---|
-| `R2_ENDPOINT` | Yes (for upload) | `https://<account_id>.r2.cloudflarestorage.com` |
-| `R2_BUCKET` | Yes (for upload) | `earth3d` |
-| `R2_ACCESS_KEY_ID` | Yes (for upload) | Cloudflare R2 S3 API Access Key ID |
-| `R2_SECRET_ACCESS_KEY` | Yes (for upload) | Cloudflare R2 S3 API Secret Access Key |
-| `R2_PUBLIC_BASE_URL` | Optional | `https://tiles.example.com` (prints public `viewer.html` / `PMTiles` / `3D Tiles` links) |
+| `R2_ENDPOINT` | secret, `Cloudflare-r2` environment | `https://<account_id>.r2.cloudflarestorage.com` (any S3-compatible endpoint works) |
+| `R2_BUCKET` | secret, `Cloudflare-r2` environment | Bucket name |
+| `R2_ACCESS_KEY_ID` | secret, `Cloudflare-r2` environment | S3 API Access Key ID |
+| `R2_SECRET_ACCESS_KEY` | secret, `Cloudflare-r2` environment | S3 API Secret Access Key |
+| `EARTH3D_PUBLIC_BASE_URL` | repository variable | Public URL of the bucket root (custom domain or `r2.dev` address). The site reads `<base>/<prefix>/data/catalog.json` from it, and the catalog's URLs are absolute when it is set |
+| `EARTH3D_PREFIX` | repository variable, optional | Key prefix the site reads; `earth3d` when unset |
 
-Without the R2 secrets, the workflow runs in `--dry-run --verify` mode and attaches `manifest.json` + `viewer.html` as workflow artifacts.
+Without the store secrets the workflows verify the builds and print the upload plan (`--dry-run`). Without `EARTH3D_PUBLIC_BASE_URL`, or while the published catalog is unreachable, the site build falls back to building the region list itself and hosting the tiles on GitHub Pages. The bucket's CORS policy must allow `GET` and `HEAD` with the `Range` header from every origin that embeds the data.
 
 ## CI Gate
 
