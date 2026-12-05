@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use earth3d_core::{BridgeStyle, GeoBbox};
 
 use super::*;
-use crate::bridges::bridges_from_osm;
+use crate::bridges::{bridges_from_osm, ingest_osm};
+
+mod ramps;
 
 const LAT0: f64 = 10.0;
 const LON0: f64 = 5.0;
@@ -65,14 +67,21 @@ fn straight(id: i64, north_m: f64) -> OsmWay {
     )
 }
 
-fn fitted(ways: &[OsmWay]) -> Option<Alignment> {
+fn laid(ways: &[OsmWay]) -> Lay {
     let xy: Vec<(f64, f64)> = ways
         .iter()
         .flat_map(|w| w.geom.iter().map(|p| frame().to_xy(*p)))
         .collect();
     let axis = Axis::fit(&xy).expect("axis");
     let refs: Vec<&OsmWay> = ways.iter().collect();
-    alignment(&refs, &axis, &frame())
+    lay(&refs, &axis, &frame())
+}
+
+fn fitted(ways: &[OsmWay]) -> Option<Alignment> {
+    match laid(ways) {
+        Lay::Along(found) => Some(found),
+        Lay::Straight | Lay::Apart => None,
+    }
 }
 
 /// Distance in metres from `p` to the polyline `line`.
@@ -230,5 +239,5 @@ fn ways_curving_apart_share_no_course_and_keep_the_straight_axis() {
     let south = way(2, &[("highway", "service"), ("bridge", "yes")], &south);
     // A short stub along one of them keeps the pair from being symmetric about the axis.
     let stub = along_swing(3, "service", 0.0, (0.0, 150.0));
-    assert_eq!(fitted(&[north, south, stub]), None);
+    assert_eq!(laid(&[north, south, stub]), Lay::Straight);
 }

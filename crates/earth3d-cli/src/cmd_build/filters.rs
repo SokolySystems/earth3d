@@ -111,13 +111,13 @@ pub(super) fn maybe_fetch_bridges(
     bbox: GeoBbox,
     fused: &mut Vec<BuildingRecord>,
     sources: &mut Vec<SourceProvenance>,
-) -> Result<Vec<BridgeSpec>, CliError> {
+) -> Result<(Vec<BridgeSpec>, Vec<String>), CliError> {
     let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
     if !requested.contains(&"bridges") {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let cache = HttpCache::new(cache_dir)?;
-    let (bridges, prov) = fetch_bridges_in_bbox(&cache, bbox);
+    let (bridges, stand_ins, prov) = fetch_bridges_in_bbox(&cache, bbox);
     let removed = suppress_buildings_overlapping_bridges(fused, &bridges);
     println!(
         "ingested {} 3D bridges from {} (suppressed {removed} overlapping bridge-tower footprints)",
@@ -125,7 +125,7 @@ pub(super) fn maybe_fetch_bridges(
         prov.source
     );
     sources.push(prov);
-    Ok(bridges)
+    Ok((bridges, stand_ins))
 }
 
 pub(super) fn maybe_fetch_tunnels(

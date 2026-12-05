@@ -85,7 +85,19 @@ impl Carried {
 /// Outer-edge span of the carried ways in the central part of the bridge; link ramps and ways that
 /// wander laterally are not part of the cross-section.
 pub(super) fn deck_width(deck_ways: &[&OsmWay], axis: &Axis, frame: &LocalFrame) -> f32 {
-    straight_width(deck_ways, axis, frame).unwrap_or(MIN_WIDTH_M)
+    let through: Vec<&OsmWay> = deck_ways.iter().copied().filter(|w| !is_ramp(w)).collect();
+    straight_width(&through, axis, frame).unwrap_or(MIN_WIDTH_M)
+}
+
+/// Whether `way` is a link road: a ramp joining carriageways rather than one of them.
+pub(super) fn is_ramp(way: &OsmWay) -> bool {
+    way.tag("highway").is_some_and(|h| h.ends_with("_link"))
+}
+
+/// Whether `way` is a carriageway or track a structure is built for, as opposed to a ramp
+/// reaching it or a path taken along.
+pub(super) fn is_through(way: &OsmWay) -> bool {
+    !is_ramp(way) && Kind::of(way) != Kind::Path
 }
 
 /// Deck width measured from the straight axis, or `None` when no way holds a constant offset
@@ -246,9 +258,6 @@ fn central_lateral(
         }
     }
     if vs.len() < MIN_SAMPLES {
-        return None;
-    }
-    if way.tag("highway").is_some_and(|h| h.ends_with("_link")) {
         return None;
     }
     let n = vs.len() as f64;

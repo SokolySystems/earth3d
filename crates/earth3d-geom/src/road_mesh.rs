@@ -15,7 +15,7 @@ use earth3d_core::{GeoBbox, RoadSegment};
 pub use carrier::carrier_decks;
 pub(crate) use carrier::{DECK_GAP_M, EDGE_MARGIN_M};
 pub use clip::{clip_roads_to_ring, drop_bridge_pieces_over_water};
-pub use deck_seat::{DECK_MATCH_SLACK_M, seat_roads_on_decks};
+pub use deck_seat::{DECK_MATCH_SLACK_M, seat_roads_on_decks, structures_decked_without};
 pub use overlap::resolve_road_overlaps;
 pub use ribbon::append_road_ribbon;
 

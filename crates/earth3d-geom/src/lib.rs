@@ -29,7 +29,7 @@ pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
 pub use road_mesh::{
     DECK_MATCH_SLACK_M, RoadMesh, RoadTile, carrier_decks, clip_roads_to_ring,
     drop_bridge_pieces_over_water, generate_road_tile_meshes, resolve_road_overlaps,
-    seat_roads_on_decks,
+    seat_roads_on_decks, structures_decked_without,
 };
 pub use roofer::run_roofer_tile;
 pub use tree_clearance::{

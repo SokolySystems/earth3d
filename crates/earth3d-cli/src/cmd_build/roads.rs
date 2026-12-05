@@ -8,7 +8,7 @@ use earth3d_core::road::polyline_length_m;
 use earth3d_core::{BridgeSpec, GeoBbox, LonLat, RoadSegment, SourceProvenance, WaterPolygon};
 use earth3d_geom::{
     carrier_decks, clip_roads_to_ring, drop_bridge_pieces_over_water, resolve_road_overlaps,
-    seat_roads_on_decks,
+    seat_roads_on_decks, structures_decked_without,
 };
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, LaneTagIndex, RoadIngestOptions,
@@ -60,6 +60,8 @@ pub(super) struct SegmentLayers {
     pub flagged: Vec<FlaggedPortion>,
     /// Decks for bridge pieces no ingested structure carries.
     pub carriers: Vec<BridgeSpec>,
+    /// Ids of the stand-in girders whose ramps ride decks without them.
+    pub replaced: HashSet<String>,
 }
 
 /// Reads Overture segments when roads or bridges are requested: ground ribbons are emitted
@@ -69,7 +71,7 @@ pub(super) fn maybe_fetch_segments(
     cache_dir: &Path,
     bbox: GeoBbox,
     clip_ring: Option<&[(f64, f64)]>,
-    (bridges, waters): (&[BridgeSpec], &[WaterPolygon]),
+    (bridges, stand_ins, waters): (&[BridgeSpec], &[String], &[WaterPolygon]),
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<SegmentLayers, CliError> {
     let want_roads = requested(sources_csv, "roads");
@@ -89,10 +91,10 @@ pub(super) fn maybe_fetch_segments(
     };
     let (segments, mut prov) =
         fetch_overture_segments(&cache, DEFAULT_OVERTURE_STAC_URL, bbox, dem.as_ref(), opts)?;
-    let (roads, carriers) = if want_roads {
-        tidy_roads(segments.roads, clip_ring, bridges, waters)
+    let (roads, carriers, replaced) = if want_roads {
+        tidy_roads(segments.roads, clip_ring, (bridges, stand_ins), waters)
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), HashSet::new())
     };
     print_lane_coverage(&roads);
     prov.feature_count = roads.len();
@@ -116,6 +118,7 @@ pub(super) fn maybe_fetch_segments(
         roads,
         flagged: segments.flagged,
         carriers,
+        replaced,
     })
 }
 
@@ -183,13 +186,20 @@ fn bare_structures(roads: &[RoadSegment], bridges: &[BridgeSpec]) -> usize {
 }
 
 /// Clips to the region ring, seats bridge pieces on the ingested structures, gives the rest a
-/// deck of their own and resolves overlaps. Returns the roads and the decks added for them.
+/// deck of their own and resolves overlaps. A stand-in girder seats nothing: the ramps it
+/// stands for get decks from their ribbons. Returns the roads, the decks added for them and
+/// the ids of the stand-ins those decks replace.
 fn tidy_roads(
     mut roads: Vec<RoadSegment>,
     clip_ring: Option<&[(f64, f64)]>,
-    bridges: &[BridgeSpec],
+    (bridges, stand_ins): (&[BridgeSpec], &[String]),
     waters: &[WaterPolygon],
-) -> (Vec<RoadSegment>, Vec<BridgeSpec>) {
+) -> (Vec<RoadSegment>, Vec<BridgeSpec>, HashSet<String>) {
+    let (stand_ins, bridges): (Vec<BridgeSpec>, Vec<BridgeSpec>) = bridges
+        .iter()
+        .cloned()
+        .partition(|b| stand_ins.contains(&b.id));
+    let bridges = bridges.as_slice();
     if let Some(ring) = clip_ring {
         roads = clip_roads_to_ring(roads, ring);
     }
@@ -213,6 +223,7 @@ fn tidy_roads(
     );
     let (carried_roads, carriers) = carrier_decks(seated_roads, bridges);
     roads = carried_roads;
+    let replaced = structures_decked_without(&roads, &stand_ins);
     let carried = left.saturating_sub(unseated(&roads));
     let uncarried = unseated(&roads);
     roads = drop_bridge_pieces_over_water(roads, waters);
@@ -240,5 +251,5 @@ fn tidy_roads(
         before.saturating_sub(roads.len()),
         roads.iter().filter(|r| r.is_oneway).count()
     );
-    (roads, carriers)
+    (roads, carriers, replaced)
 }
