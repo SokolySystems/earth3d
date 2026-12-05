@@ -24,6 +24,7 @@ fn portal() -> TunnelPortalSpec {
         bore_count: 1,
         approach_len_m: 50.0,
         ground_elev_m: 3.0,
+        ground_rise_m: 0.0,
         vent_tower_coord: None,
         vent_tower_height_m: 0.0,
     }

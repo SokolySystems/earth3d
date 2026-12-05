@@ -110,12 +110,12 @@ Visualizes how `earth3d-geom` merges multi-source geometries without z-fighting 
 | Metric | `nyc-manhattan` (Whole Manhattan LoD2+Roads+Water+Trees+Bridges+Tunnels) | `nyc-harbor` (Harbor & Midtown PMTiles) |
 |---|---|---|
 | Bounding box / Clip | `[-74.0280, 40.6920, -73.9080, 40.8800]` (`manhattan-corridor`) | `[-74.0480, 40.6960, -73.9520, 40.7720]` |
-| Raw ingested records | `180,819` Overture + `111,164` NYC Open Data + `113,319` CityGML + `49,762` road ribbons + `476` bridges + `73` tunnel portals + `2,731` Water + `14,000` Trees | `64,533` Overture + `32,422` NYC Open Data |
-| Fused 3D geometries | `62,797` retained (`993` parts; footprints covered by LoD2 dropped) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
+| Raw ingested records | `180,819` Overture + `111,164` NYC Open Data + `113,319` CityGML + `49,790` road ribbons + `467` bridges + `73` tunnel portals + `2,731` Water + `14,000` Trees | `64,533` Overture + `32,422` NYC Open Data |
+| Fused 3D geometries | `62,795` retained (`993` parts; footprints covered by LoD2 dropped) | `65,052` (`2,393` parents suppressed, `29,510` merges) |
 | Max building height | `547.7 m` (One WTC) | `541.0 m` |
-| `buildings.pmtiles` (`z10..=z15`) | `16,617,350 bytes` (`238` MVT tiles) | `18,895,949 bytes` (`155` MVT tiles) |
-| OGC 3D Tiles 1.1 (`3dtiles/`) | `663` `.glb`s (`66` `roads_*.glb`, `81` `bridges_*.glb`, `8` `water_*.glb`, `tunnels.glb`; `228 MiB` exploded / `237,266,974 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
-| `ml_ground_truth.jsonl` / `trees.json` | `33,560,413 bytes` (`62,797` rows) / `14,000` trees (`1.0 MB`) | `33,781,888 bytes` (`65,052` rows) |
+| `buildings.pmtiles` (`z10..=z15`) | `16,616,969 bytes` (`238` MVT tiles) | `18,895,949 bytes` (`155` MVT tiles) |
+| OGC 3D Tiles 1.1 (`3dtiles/`) | `663` `.glb`s (`66` `roads_*.glb`, `81` `bridges_*.glb`, `8` `water_*.glb`, `tunnels.glb`; `228 MiB` exploded / `237,113,251 B` `.3tz`) | `269` `.glb`s (`161,247,338 B` `.3tz`) |
+| `ml_ground_truth.jsonl` / `trees.json` | `33,559,342 bytes` (`62,795` rows) / `13,364` trees (`956 KB`) | `33,781,888 bytes` (`65,052` rows) |
 
 ## Native `maplibre-rs-experimental` Streaming
 

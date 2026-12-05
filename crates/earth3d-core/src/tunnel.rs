@@ -39,6 +39,11 @@ pub struct TunnelPortalSpec {
     pub approach_len_m: f32,
     /// Ground elevation at grade (meters NAVD88/EGM96).
     pub ground_elev_m: f32,
+    /// How far the surrounding ground at the headwall stands above the approach's outer end, from
+    /// the DEM. Positive means the road runs into a cutting whose walls retain that ground; zero
+    /// means an at-grade mouth.
+    #[serde(default)]
+    pub ground_rise_m: f32,
     /// Optional ventilation tower coordinate.
     pub vent_tower_coord: Option<LonLat>,
     /// Ventilation tower height above water/ground in meters.

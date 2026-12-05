@@ -16,6 +16,10 @@ const REFINE_LATERAL_M: f64 = 60.0;
 const MERGE_MAX_DEG: f64 = 65.0;
 const MERGE_MAX_LEN_M: f64 = 2500.0;
 const MERGE_MAX_WIDTH_M: f64 = 120.0;
+/// Ways at least this fraction of a group's longest way count as its main span.
+const DENSIFY_STEP_M: f64 = 10.0;
+const CENTRAL_MARGIN: f64 = 0.2;
+const MAIN_SPAN_FRACTION: f64 = 0.4;
 const CONTINUE_MAX_DEG: f64 = 25.0;
 const PARALLEL_GAP_M: f64 = 25.0;
 const PARALLEL_MAX_DEG: f64 = 15.0;
@@ -193,8 +197,73 @@ fn should_merge(items: &[Item<'_>], a: &[usize], b: &[usize]) -> bool {
         return false;
     }
     let all: Vec<(f64, f64)> = pa.into_iter().chain(pb).collect();
-    Axis::fit(&all)
-        .is_some_and(|ax| ax.length() <= MERGE_MAX_LEN_M && (ax.v1 - ax.v0) <= MERGE_MAX_WIDTH_M)
+    let main_span: Vec<(f64, f64)> = main_span_points(items, a)
+        .into_iter()
+        .chain(main_span_points(items, b))
+        .collect();
+    Axis::fit(&all).is_some_and(|ax| ax.length() <= MERGE_MAX_LEN_M)
+        && central_width_m(&main_span) <= MERGE_MAX_WIDTH_M
+}
+
+/// Lateral extent over the central part of the span, where decks run side by side; bent
+/// approaches at the ends do not count towards the width of the bridge.
+pub(super) fn central_width_m(points: &[(f64, f64)]) -> f64 {
+    let Some(ax) = Axis::fit(points) else {
+        return 0.0;
+    };
+    let (lo, hi) = (
+        ax.u0 + CENTRAL_MARGIN * ax.length(),
+        ax.u1 - CENTRAL_MARGIN * ax.length(),
+    );
+    let (mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &p in points {
+        let (u, v) = ax.to_uv(p);
+        if u >= lo && u <= hi {
+            v0 = v0.min(v);
+            v1 = v1.max(v);
+        }
+    }
+    if v1 >= v0 { v1 - v0 } else { 0.0 }
+}
+
+/// Vertices of the ways that carry the span. Short approach stubs and ramps leaving at an angle
+/// would otherwise make a plain double-deck structure look wider than any bridge.
+fn main_span_points(items: &[Item<'_>], g: &[usize]) -> Vec<(f64, f64)> {
+    let members: Vec<&Item<'_>> = g
+        .iter()
+        .filter_map(|&i| items.get(i))
+        .filter(|it| !it.is_outline)
+        .collect();
+    let longest = members
+        .iter()
+        .filter_map(|it| it.dir_len.map(|d| d.1))
+        .fold(0.0, f64::max);
+    members
+        .iter()
+        .filter(|it| {
+            it.dir_len
+                .is_some_and(|d| d.1 >= MAIN_SPAN_FRACTION * longest)
+        })
+        .flat_map(|it| densify(&it.xy))
+        .collect()
+}
+
+fn densify(line: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for w in line.windows(2) {
+        let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        let n = ((b.0 - a.0).hypot(b.1 - a.1) / DENSIFY_STEP_M)
+            .ceil()
+            .max(1.0) as usize;
+        for k in 0..n {
+            let t = k as f64 / n as f64;
+            out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+        }
+    }
+    out.extend(line.last().copied());
+    out
 }
 
 /// Splits a chain-merged group into straight structures: members must run within

@@ -18,6 +18,7 @@ fn twin_bore_portal(bores: u8) -> TunnelPortalSpec {
         bore_count: bores,
         approach_len_m: 60.0,
         ground_elev_m: 3.0,
+        ground_rise_m: 0.0,
         vent_tower_coord: Some(LonLat {
             lon: 20.00091,
             lat: -0.0121,
@@ -64,19 +65,36 @@ fn each_bore_is_open_and_the_median_is_solid() {
     );
 }
 
+fn wall_top_above_grade(tp: &TunnelPortalSpec, f: f32) -> Option<f32> {
+    let mesh = generate_tunnels_mesh(std::slice::from_ref(tp), ORIGIN);
+    let (portal, fwd, right) = portal_frame(tp);
+    let o = portal + right * (tp.width_m * 0.5 + 0.8) + Vec3::Y * 40.0 + fwd * f;
+    first_hit(&mesh, o, -Vec3::Y).map(|(t, _)| o.y - t - tp.ground_elev_m)
+}
+
 #[test]
-fn wing_walls_descend_to_grade_away_from_the_face() {
+fn at_grade_mouth_has_only_parapet_walls() {
     let tp = twin_bore_portal(2);
-    let mesh = generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN);
-    let (portal, fwd, right) = portal_frame(&tp);
-    let top_at = |f: f32| {
-        let o = portal + right * (tp.width_m * 0.5 + 0.8) + Vec3::Y * 40.0 + fwd * f;
-        first_hit(&mesh, o, -Vec3::Y).map(|(t, _)| 40.0 - t - tp.ground_elev_m)
-    };
-    let near = top_at(-2.0).expect("wall near face");
-    let far = top_at(-tp.approach_len_m + 2.0).expect("wall at outer end");
-    assert!(near > tp.height_m * 0.6, "near wall top {near}");
-    assert!(far < 2.0, "outer wall top should meet grade, got {far}");
+    for f in [-2.0, -tp.approach_len_m * 0.5, -tp.approach_len_m + 2.0] {
+        let top = wall_top_above_grade(&tp, f).expect("wall");
+        assert!(top <= 1.6, "wall at {f} stands {top} m above grade");
+    }
+}
+
+#[test]
+fn cutting_walls_follow_the_hillside_and_never_exceed_a_parapet_above_it() {
+    let mut tp = twin_bore_portal(2);
+    tp.ground_rise_m = 6.0;
+    let len = tp.approach_len_m;
+    for k in 0..=4 {
+        let along = -2.0 - (len - 4.0) * (k as f32) / 4.0;
+        let hill = tp.ground_rise_m * (1.0 + along / len).clamp(0.0, 1.0);
+        let top = wall_top_above_grade(&tp, along).expect("wall");
+        assert!(
+            top <= hill + 1.5 && top >= hill,
+            "wall at {along} is {top} m, hillside {hill} m"
+        );
+    }
 }
 
 #[test]

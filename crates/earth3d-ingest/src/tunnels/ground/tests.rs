@@ -23,3 +23,33 @@ fn no_samples_means_no_grade() {
     };
     assert_eq!(robust_ground_m(&|_| None, at), None);
 }
+
+fn slope_toward_heading(heading_deg: f32, per_m: f64) -> (LonLat, impl Fn(LonLat) -> Option<f32>) {
+    let at = LonLat {
+        lon: -73.969,
+        lat: 40.779,
+    };
+    let frame = LocalFrame::new(at);
+    let (s, c) = f64::from(heading_deg).to_radians().sin_cos();
+    let sample = move |p: LonLat| {
+        let (x, y) = frame.to_xy(p);
+        Some((5.0 + per_m * (x * s + y * c)) as f32)
+    };
+    (at, sample)
+}
+
+#[test]
+fn ground_rising_into_the_hill_is_a_cutting_as_deep_as_the_rise() {
+    let (at, sample) = slope_toward_heading(40.0, 0.1);
+    let rise = cutting_rise_m(&sample, at, 40.0, 12.0, 50.0);
+    assert!((rise - 5.8).abs() < 0.2, "{rise}");
+}
+
+#[test]
+fn flat_or_falling_ground_is_not_a_cutting() {
+    let (at, flat) = slope_toward_heading(40.0, 0.0);
+    assert_eq!(cutting_rise_m(&flat, at, 40.0, 12.0, 50.0), 0.0);
+    let (at, falling) = slope_toward_heading(40.0, -0.1);
+    assert_eq!(cutting_rise_m(&falling, at, 40.0, 12.0, 50.0), 0.0);
+    assert_eq!(cutting_rise_m(&|_| None, at, 40.0, 12.0, 50.0), 0.0);
+}

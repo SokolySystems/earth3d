@@ -10,6 +10,7 @@ pub mod road_mesh;
 pub mod roof;
 pub mod roof_details;
 pub mod roofer;
+pub mod tree_clearance;
 pub mod tunnel_mesh;
 pub mod water_mesh;
 
@@ -30,6 +31,9 @@ pub use road_mesh::{
     resolve_road_overlaps,
 };
 pub use roofer::run_roofer_tile;
+pub use tree_clearance::{
+    TREE_CROWN_MARGIN_M, TreeClearanceReport, TreeObstacles, clear_trees_off_infrastructure,
+};
 pub use tunnel_mesh::{
     TUNNEL_BORE_ALPHA, generate_tunnels_mesh, suppress_buildings_overlapping_tunnel_approaches,
 };

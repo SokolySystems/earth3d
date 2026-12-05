@@ -7,9 +7,10 @@ use earth3d_core::{
     StreetLine, TunnelPortalSpec, WaterPolygon, viewer::LandmarkLine,
 };
 use earth3d_geom::{
-    ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, clip_roads_to_ring,
-    drop_bridge_pieces_over_water, drop_roads_carried_by_decks, drop_water_cutouts_under_bridges,
-    resolve_road_overlaps, runway_exclusions, suppress_buildings_overlapping_tunnel_approaches,
+    ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, TreeObstacles, clear_trees_off_infrastructure,
+    clip_roads_to_ring, drop_bridge_pieces_over_water, drop_roads_carried_by_decks,
+    drop_water_cutouts_under_bridges, resolve_road_overlaps, runway_exclusions,
+    suppress_buildings_overlapping_tunnel_approaches,
 };
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, PortionKind, RoadIngestOptions,
@@ -106,7 +107,7 @@ pub(super) fn fetch_region_overlays(
     if flooded > 0 {
         println!("flooded {flooded} water cutouts beneath modelled bridge decks");
     }
-    let trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
+    let mut trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
     let (roads, flagged) = maybe_fetch_segments(
         sources_csv,
         cache_dir,
@@ -115,6 +116,13 @@ pub(super) fn fetch_region_overlays(
         (&bridges, &waters),
         sources,
     )?;
+    let obstacles = TreeObstacles {
+        roads: &roads,
+        tunnels: &tunnels,
+        bridges: &bridges,
+        buildings: fused,
+    };
+    clear_trees(&mut trees, &obstacles);
     let imagery = verified_imagery_layers(cache_dir, bbox)?;
     Ok(RegionOverlays {
         bridges,
@@ -125,6 +133,23 @@ pub(super) fn fetch_region_overlays(
         flagged,
         imagery,
     })
+}
+
+/// Drops scattered trees standing on ribbons, approaches, decks or footprints.
+fn clear_trees(trees: &mut Vec<TreeTuple>, obstacles: &TreeObstacles<'_>) {
+    if trees.is_empty() {
+        return;
+    }
+    let r = clear_trees_off_infrastructure(trees, obstacles);
+    println!(
+        "trees cleared: {} on roads, {} on tunnel approaches, {} under bridge decks, {} in \
+         footprints; {} kept",
+        r.on_road,
+        r.on_approach,
+        r.under_deck,
+        r.in_footprint,
+        trees.len()
+    );
 }
 
 /// Reads Overture segments when roads or bridges are requested: ground ribbons are emitted

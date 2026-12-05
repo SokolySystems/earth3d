@@ -81,6 +81,18 @@ pub fn fetch_tunnels_in_bbox(
     }
     let mut portals = portals_from_ways(&ways, bbox, dem);
     trim_approaches(&mut portals, &ground_roads);
+    if let Some(dem) = dem {
+        for p in &mut portals {
+            let sample = |c: LonLat| dem.sample_elevation_m(c.lon, c.lat);
+            p.ground_rise_m = ground::cutting_rise_m(
+                &sample,
+                p.portal_coord,
+                p.heading_deg,
+                p.width_m,
+                p.approach_len_m,
+            );
+        }
+    }
     let prov = SourceProvenance {
         source,
         license: "ODbL-1.0".to_string(),

@@ -249,6 +249,7 @@ fn spec_for(group: &[&End], frame: &LocalFrame) -> TunnelPortalSpec {
             45.0
         },
         ground_elev_m: DEFAULT_GROUND_M,
+        ground_rise_m: 0.0,
         vent_tower_coord: None,
         vent_tower_height_m: 0.0,
     }

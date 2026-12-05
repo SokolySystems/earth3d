@@ -334,3 +334,17 @@ fn stacked_decks_named_by_level_are_one_bridge_on_shared_towers() {
     assert_eq!(b.style, BridgeStyle::SteelSuspension);
     assert_eq!(b.tower_coords.len(), 2);
 }
+
+#[test]
+fn bent_approaches_do_not_widen_a_double_deck_structure() {
+    use super::cluster::central_width_m;
+    let line = |north: f64| -> Vec<(f64, f64)> {
+        (0..=100).map(|i| (f64::from(i) * 10.0, north)).collect()
+    };
+    let mut points = line(0.0);
+    points.extend(line(24.0));
+    // An approach that swings 200 m off-axis within the last 10% of the span.
+    points.extend((0..=10).map(|i| (1000.0 + f64::from(i) * 5.0, 20.0 * f64::from(i))));
+    let w = central_width_m(&points);
+    assert!((20.0..=60.0).contains(&w), "width {w}");
+}

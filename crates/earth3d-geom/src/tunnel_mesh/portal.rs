@@ -16,6 +16,8 @@ const PIER_M: f32 = 2.2;
 /// Bore panels sit behind the face so the stone reveal reads as depth.
 const BORE_RECESS_M: f32 = 0.5;
 const BORE_DEPTH_M: f32 = 3.6;
+/// Wall crest above the surrounding ground.
+const PARAPET_M: f32 = 1.0;
 const ROAD_LIFT_M: f32 = 0.22;
 /// Longest wing-wall run; longer cuts would slice through surface streets.
 const MAX_APPROACH_M: f32 = 60.0;
@@ -39,7 +41,7 @@ pub(super) fn append_portal(
         fr,
         ground_y,
         hw,
-        h,
+        tp.ground_rise_m.max(0.0),
         tp.approach_len_m.clamp(10.0, MAX_APPROACH_M),
         stone,
         fid,
@@ -110,7 +112,7 @@ fn append_approach(
     fr: &Frame,
     ground_y: f32,
     hw: f32,
-    h: f32,
+    rise: f32,
     len: f32,
     stone: [u8; 4],
     fid: u32,
@@ -131,13 +133,15 @@ fn append_approach(
         MeshSurfaceKind::Other,
         fid,
     );
-    let wall_top = ground_y + h * 0.92;
+    // Retaining walls follow the hillside: a parapet high at the outer end, and `rise` taller at
+    // the headwall where the road has sunk below the ground behind it.
+    let wall_top = ground_y + rise + PARAPET_M;
     for sgn in [-1.0_f32, 1.0] {
         let (r0, r1) = (sgn * (hw + 0.1), sgn * (hw + 1.5));
         let quad = [
             (0.0, ground_y - 0.5),
             (-len, ground_y - 0.5),
-            (-len, ground_y + 0.9),
+            (-len, ground_y + PARAPET_M),
             (0.0, wall_top),
         ];
         push_side_slab(
@@ -150,8 +154,8 @@ fn append_approach(
         );
         let coping = [
             (0.0, wall_top),
-            (-len, ground_y + 0.9),
-            (-len, ground_y + 1.2),
+            (-len, ground_y + PARAPET_M),
+            (-len, ground_y + PARAPET_M + 0.3),
             (0.0, wall_top + 0.3),
         ];
         let (c0, c1) = (sgn * (hw - 0.1), sgn * (hw + 1.8));
