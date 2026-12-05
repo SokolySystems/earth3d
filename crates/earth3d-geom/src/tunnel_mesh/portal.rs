@@ -28,7 +28,7 @@ const MAX_APPROACH_M: f32 = 60.0;
 /// spreads over neighbouring blocks.
 const BACKING_RUN_M: f32 = 6.0;
 /// Steepest ramp down into a cutting.
-pub(super) const MAX_APPROACH_GRADE: f32 = 0.12;
+pub(super) const MAX_APPROACH_GRADE: f32 = 0.16;
 
 /// Heights of one portal in tile-local metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
