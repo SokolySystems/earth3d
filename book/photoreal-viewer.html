@@ -1160,6 +1160,9 @@
     roadMaterial.onBeforeCompile = (shader) => {
       bindOcclusion(shader);
       shader.uniforms.uCentreLineColor = uCentreLineColor;
+      shader.uniforms.uTunnelCutA = uTunnelCutA;
+      shader.uniforms.uTunnelCutB = uTunnelCutB;
+      shader.uniforms.uTunnelCutCount = uTunnelCutCount;
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
@@ -1167,13 +1170,15 @@
            attribute vec2 roadUv;
            attribute vec2 roadAttr;
            varying vec2 vRoadUv;
-           varying vec2 vRoadAttr;`
+           varying vec2 vRoadAttr;
+           varying vec3 vRoadWorld;`
         )
         .replace(
           "#include <begin_vertex>",
           `#include <begin_vertex>
            vRoadUv = roadUv;
-           vRoadAttr = roadAttr;`
+           vRoadAttr = roadAttr;
+           vRoadWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`
         )
         .replace(
           "#include <project_vertex>",
@@ -1197,7 +1202,11 @@
           `#include <common>
            varying vec2 vRoadUv;
            varying vec2 vRoadAttr;
+           varying vec3 vRoadWorld;
            uniform vec3 uCentreLineColor;
+           uniform vec4 uTunnelCutA[${TUNNEL_CUT_MAX}];
+           uniform vec4 uTunnelCutB[${TUNNEL_CUT_MAX}];
+           uniform int uTunnelCutCount;
            ${GLSL_HASH}
            float boxCov(float x, float c, float hw, float fw) {
              return (clamp(x + 0.5 * fw, c - hw, c + hw) - clamp(x - 0.5 * fw, c - hw, c + hw)) / fw;
@@ -1213,6 +1222,16 @@
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
+           // The portal mesh carries its own sunk roadway; a ribbon draped at street level would
+           // hang over the cutting and its walls.
+           for (int i = 0; i < ${TUNNEL_CUT_MAX}; i++) {
+             if (i >= uTunnelCutCount) break;
+             vec2 cd = vRoadWorld.xz - uTunnelCutA[i].xy;
+             vec2 cf = uTunnelCutA[i].zw;
+             float ca = dot(cd, cf);
+             float cr = abs(cd.y * cf.x - cd.x * cf.y);
+             if (ca > -uTunnelCutB[i].y && ca < ${TUNNEL_BORE_DEPTH_M.toFixed(1)} && cr < uTunnelCutB[i].x + ${TUNNEL_WING_M.toFixed(1)}) discard;
+           }
            diffuseColor.a = 1.0;
            float rId = floor(vRoadAttr.y + 0.5);
            float rCls = mod(rId, 8.0);
