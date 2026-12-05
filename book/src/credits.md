@@ -12,6 +12,8 @@
 | **[USGS The National Map](https://apps.nationalmap.gov/)** | Public Domain (`CC0`) | High-resolution aerial orthophoto imagery (`USGSImageryOnly`) for basemap & `roof_rgb` color sampling | `U.S. Geological Survey (USGS), The National Map` |
 | **[Mapzen / AWS Open Data Elevation Tiles](https://registry.opendata.aws/terrain-tiles/)** | Open Terrain Compilation (SRTM, USGS NED, global open DEMs) | Terrarium DEM tiles (`256×256` RGB) for `ground_elev_m`, slope-aware subsurface skirts, and 3D terrain mesh | `Mapzen / Registry of Open Data on AWS (Terrarium DEM)` |
 | **[PDOK / Beeldmateriaal Nederland](https://www.pdok.nl/)** | `CC BY 4.0` | Dutch aerial orthophotos (`Actueel_orthoHR`) for the viewer basemap and `roof_rgb` sampling in the Netherlands | `Beeldmateriaal.nl / PDOK` |
+| **[EOX Sentinel-2 cloudless 2016](https://cloudless.eox.at/)** | `CC BY 4.0` | 10 m global satellite mosaic (`s2cloudless_3857`): base imagery everywhere, and the only imagery and `roof_rgb` source where no national service is registered | `EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)` |
+| **[Geospatial Information Authority of Japan (GSI)](https://maps.gsi.go.jp/development/ichiran.html)** | GSI Content Terms of Use (`PDL 1.0`, `CC BY 4.0` compatible) | Seamless aerial photo tiles (`seamlessphoto`, zoom 14–18) for the viewer basemap and `roof_rgb` sampling in Japan | `地理院タイル (国土地理院)` with a link to the GSI tile list |
 | **[Overpass API](https://overpass-api.de/)** | Data `ODbL-1.0` | Queries OpenStreetMap bridge and tunnel ways that drive 3D bridge and tunnel geometry | `© OpenStreetMap contributors` |
 
 ### Supported Tier 0–2 Open Sources

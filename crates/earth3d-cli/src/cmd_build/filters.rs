@@ -281,7 +281,7 @@ pub(super) fn enrich_region_rasters(
     let enable_dem = requested.contains(&"dem");
     let enable_imagery = requested.contains(&"imagery") && !imagery.is_empty();
     if requested.contains(&"imagery") && !enable_imagery {
-        println!("imagery: no registered orthophoto service covers this bbox; skipping");
+        println!("imagery: no registered imagery service answered for this bbox; skipping");
     }
     if !enable_dem && !enable_imagery {
         return Ok(());
