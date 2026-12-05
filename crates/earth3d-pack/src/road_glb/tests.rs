@@ -10,6 +10,7 @@ fn sample_mesh() -> RoadMesh {
             mesh.colors.push([76, 76, 78, 255]);
             mesh.uv0.push([u, v]);
             mesh.uv1.push([3.25, 2.0]);
+            mesh.uv2.push([66.0, 3.2]);
         }
     }
     mesh.indices = vec![0, 1, 2, 2, 1, 3];
@@ -27,7 +28,7 @@ fn metre_uvs_round_trip_as_float32() {
         .next()
         .and_then(|m| m.primitives().next())
         .expect("primitive");
-    for (set, expected) in [(0_u32, &mesh.uv0), (1, &mesh.uv1)] {
+    for (set, expected) in [(0_u32, &mesh.uv0), (1, &mesh.uv1), (2, &mesh.uv2)] {
         let acc = prim
             .get(&gltf::Semantic::TexCoords(set))
             .expect("texcoord accessor");

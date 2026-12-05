@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, LonLat};
 
-use super::levels::lower_deck;
+use super::levels::deck_stack;
 use super::pylon::main_span_m;
 use super::width::deck_width;
 use super::{Support, SupportKind, merged_pylons};
@@ -62,7 +62,7 @@ pub(in crate::bridges) fn assemble(
             single_span,
         ),
     );
-    let lower = lower_deck(deck_ways, axis, frame, deck_width_m);
+    let (deck_layer, lower_decks) = deck_stack(deck_ways, axis, frame, deck_width_m);
     let at = |u: f64| frame.to_lonlat(axis.to_xy(u, axis.v_mid).0, axis.to_xy(u, axis.v_mid).1);
     let centerline = vec![at(axis.u0), at(0.5 * (axis.u0 + axis.u1)), at(axis.u1)];
     let tower_coords: Vec<LonLat> = towers.iter().map(|t| at(t.0)).collect();
@@ -88,8 +88,10 @@ pub(in crate::bridges) fn assemble(
         deck_thickness_m: dims.thick,
         deck_clearance_m: dims.clearance,
         approach_elev_m: 4.0,
-        deck_levels: if lower.is_some() { 2 } else { 1 },
-        lower_deck: lower,
+        deck_levels: u8::try_from(lower_decks.len() + 1).unwrap_or(u8::MAX),
+        deck_layer,
+        lower_decks,
+        carried_way_ids: deck_ways.iter().map(|w| w.id).collect(),
         has_central_promenade: false,
         cable_count: if deck_width_m >= 24.0 { 4 } else { 2 },
         tower_fractions: fractions,

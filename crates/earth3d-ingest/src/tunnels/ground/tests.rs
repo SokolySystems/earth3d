@@ -38,18 +38,33 @@ fn slope_toward_heading(heading_deg: f32, per_m: f64) -> (LonLat, impl Fn(LonLat
     (at, sample)
 }
 
+/// The street end of a straight approach `len_m` long.
+fn outer_end(at: LonLat, heading_deg: f64, len_m: f64) -> LonLat {
+    let (s, c) = heading_deg.to_radians().sin_cos();
+    LocalFrame::new(at).to_lonlat(-s * len_m, -c * len_m)
+}
+
 #[test]
 fn ground_rising_into_the_hill_is_a_cutting_as_deep_as_the_rise() {
     let (at, sample) = slope_toward_heading(40.0, 0.1);
-    let rise = cutting_rise_m(&sample, at, 40.0, 12.0, 50.0);
+    let rise = cutting_rise_m(&sample, at, 40.0, 12.0, outer_end(at, 40.0, 50.0));
     assert!((rise - 5.8).abs() < 0.2, "{rise}");
 }
 
 #[test]
 fn flat_or_falling_ground_is_not_a_cutting() {
     let (at, flat) = slope_toward_heading(40.0, 0.0);
-    assert_eq!(cutting_rise_m(&flat, at, 40.0, 12.0, 50.0), 0.0);
+    assert_eq!(
+        cutting_rise_m(&flat, at, 40.0, 12.0, outer_end(at, 40.0, 50.0)),
+        0.0
+    );
     let (at, falling) = slope_toward_heading(40.0, -0.1);
-    assert_eq!(cutting_rise_m(&falling, at, 40.0, 12.0, 50.0), 0.0);
-    assert_eq!(cutting_rise_m(&|_| None, at, 40.0, 12.0, 50.0), 0.0);
+    assert_eq!(
+        cutting_rise_m(&falling, at, 40.0, 12.0, outer_end(at, 40.0, 50.0)),
+        0.0
+    );
+    assert_eq!(
+        cutting_rise_m(&|_| None, at, 40.0, 12.0, outer_end(at, 40.0, 50.0)),
+        0.0
+    );
 }

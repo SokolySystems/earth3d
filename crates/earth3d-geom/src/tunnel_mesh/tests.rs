@@ -16,7 +16,9 @@ fn twin_bore_portal(bores: u8) -> TunnelPortalSpec {
         width_m: 26.0,
         height_m: 9.5,
         bore_count: bores,
+        bores: Vec::new(),
         approach_len_m: 60.0,
+        approach_path: Vec::new(),
         ground_elev_m: 3.0,
         ground_rise_m: 0.0,
         vent_tower_coord: Some(LonLat {
@@ -258,4 +260,56 @@ fn hillside_portal_keeps_the_road_at_street_grade() {
     let lv = portal::portal_levels(3.0, 12.0, 7.0, 60.0);
     assert!((lv.mouth_y - 3.0).abs() < 1e-4);
     assert!((lv.top_y - 16.0).abs() < 1e-4);
+}
+
+/// Floor quads of `mesh` as `(street-end centre, mouth-end centre)`, in emission order.
+fn floor_stretches(mesh: &BuildingMesh) -> Vec<(Vec3, Vec3)> {
+    let floor: Vec<usize> = (0..mesh.positions.len())
+        .filter(|&i| mesh.colors[i][3] == BRIDGE_DECK_ALPHA)
+        .collect();
+    floor
+        .chunks(4)
+        .map(|q| {
+            let p = |k: usize| Vec3::from(mesh.positions[q[k]]);
+            ((p(0) + p(1)) * 0.5, (p(2) + p(3)) * 0.5)
+        })
+        .collect()
+}
+
+#[test]
+fn a_routed_approach_bends_with_its_path_and_sinks_evenly_to_the_mouth() {
+    let mut tp = twin_bore_portal(1);
+    tp.width_m = 9.0;
+    tp.heading_deg = 90.0;
+    let m_per_deg = 111_320.0;
+    let west = |east_m: f64, north_m: f64| LonLat {
+        lon: tp.portal_coord.lon + east_m / m_per_deg,
+        lat: tp.portal_coord.lat + north_m / 110_574.0,
+    };
+    // 20 m straight out of the mouth, then 30 m veering north.
+    tp.approach_path = vec![west(0.0, 0.0), west(-20.0, 0.0), west(-46.0, 15.0)];
+    tp.approach_len_m = 50.0;
+    let mesh = generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN);
+    let stretches = floor_stretches(&mesh);
+    assert_eq!(stretches.len(), 2, "one floor quad per straight stretch");
+    let (portal, _, _) = portal_frame(&tp);
+    let (outer, bend) = stretches[0];
+    let (bend_again, mouth) = stretches[1];
+    assert!(
+        bend.distance(bend_again) < 0.05,
+        "stretches join end to end"
+    );
+    assert!((mouth.x - portal.x).abs() < 0.05 && (mouth.z - portal.z).abs() < 0.05);
+    assert!((outer.x - (portal.x - 46.0)).abs() < 0.3 && (outer.z - (portal.z - 15.0)).abs() < 0.3);
+    // The floor falls at one grade along the whole path, not per stretch.
+    let grade = |a: Vec3, b: Vec3| (a.y - b.y) / Vec3::new(a.x - b.x, 0.0, a.z - b.z).length();
+    let (g0, g1) = (grade(outer, bend), grade(bend, mouth));
+    assert!(g0 > 0.02 && (g0 - g1).abs() < 1e-3, "{g0} vs {g1}");
+    assert!(g0 <= portal::MAX_APPROACH_GRADE + 1e-3);
+
+    // The straight portal of the same length is a single stretch along the axis.
+    tp.approach_path.clear();
+    let straight = floor_stretches(&generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN));
+    assert_eq!(straight.len(), 1);
+    assert!((straight[0].0.z - portal.z).abs() < 0.05);
 }

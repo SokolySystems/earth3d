@@ -3,10 +3,13 @@
 //!
 //! No tunnel is named in code; portals exist only where ingested tunnel-flagged roads end.
 
+use std::collections::HashSet;
+
 use earth3d_core::{GeoBbox, LonLat, RoadSegment, SourceProvenance, TunnelPortalSpec};
 
 use crate::http_cache::HttpCache;
 use crate::osm_infra::{fetch_osm_infra, short};
+use crate::osm_lanes::fetch_osm_lane_tags;
 use crate::overture::DEFAULT_OVERTURE_STAC_URL;
 use crate::overture_roads::{PortionKind, RoadIngestOptions, fetch_overture_segments};
 use crate::raster::TerrariumDemSampler;
@@ -54,26 +57,32 @@ pub fn fetch_tunnels_in_bbox(
     let mut ways = Vec::new();
     let mut ground_roads: Vec<RoadSegment> = Vec::new();
     let mut source = String::new();
+    let mut osm_ids: HashSet<i64> = HashSet::new();
     match fetch_osm_infra(cache, bbox) {
         Ok(osm) => {
+            osm_ids.extend(
+                osm.iter()
+                    .filter(|w| w.tag("tunnel") == Some("yes"))
+                    .map(|w| w.id),
+            );
             ways.extend(tunnel_ways_from_osm(&osm));
             source.push_str("osm-overpass");
         }
         Err(err) => source.push_str(&format!("osm-overpass(FAILED: {})", short(&err))),
     }
-    match fetch_overture_segments(
-        cache,
-        DEFAULT_OVERTURE_STAC_URL,
-        bbox,
-        None,
-        RoadIngestOptions::default(),
-    ) {
+    // Ground ribbons decide where an approach must stop, so they need their tagged widths.
+    let lane_tags = fetch_osm_lane_tags(cache, bbox).ok();
+    let opts = RoadIngestOptions {
+        skip_bridges: false,
+        lane_tags: lane_tags.as_ref(),
+    };
+    match fetch_overture_segments(cache, DEFAULT_OVERTURE_STAC_URL, bbox, None, opts) {
         Ok((segments, _)) => {
             let tunnels = segments
                 .flagged
                 .iter()
                 .filter(|f| f.kind == PortionKind::Tunnel);
-            ways.extend(tunnel_ways_from_overture(tunnels));
+            ways.extend(tunnel_ways_from_overture(tunnels, &osm_ids));
             ground_roads = segments.roads;
             source.push_str("+overture-segments");
         }
@@ -89,7 +98,7 @@ pub fn fetch_tunnels_in_bbox(
                 p.portal_coord,
                 p.heading_deg,
                 p.width_m,
-                p.approach_len_m,
+                approach_outer_end(p),
             );
         }
     }
@@ -100,4 +109,13 @@ pub fn fetch_tunnels_in_bbox(
         feature_count: portals.len(),
     };
     (portals, prov)
+}
+
+/// Where the approach cutting of `p` meets the street.
+fn approach_outer_end(p: &TunnelPortalSpec) -> LonLat {
+    p.approach_path.last().copied().unwrap_or_else(|| {
+        let (s, c) = f64::from(p.heading_deg).to_radians().sin_cos();
+        let len = f64::from(p.approach_len_m);
+        crate::local_frame::LocalFrame::new(p.portal_coord).to_lonlat(-s * len, -c * len)
+    })
 }

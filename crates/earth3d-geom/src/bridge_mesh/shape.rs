@@ -181,7 +181,13 @@ pub(crate) fn push_side_slab(
     push_extrusion(mesh, pts, rgba, fid);
 }
 
-fn push_extrusion(mesh: &mut BuildingMesh, pts: [(Vec3, Vec3); 4], rgba: [u8; 4], fid: u32) {
+/// Closed prism through a quad given as four `(near, far)` corner pairs.
+pub(crate) fn push_extrusion(
+    mesh: &mut BuildingMesh,
+    pts: [(Vec3, Vec3); 4],
+    rgba: [u8; 4],
+    fid: u32,
+) {
     let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     let front = pts.map(|p| p.0);
     let back = pts.map(|p| p.1);

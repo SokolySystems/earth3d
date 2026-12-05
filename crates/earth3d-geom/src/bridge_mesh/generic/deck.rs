@@ -3,15 +3,18 @@
 use glam::Vec3;
 
 use super::Plan;
+use crate::bridge_mesh::deck::{deck_levels, push_slab_segment};
 use crate::bridge_mesh::shape::{push_quad, push_rail, shade};
 use crate::bridge_mesh::{BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, DeckSample};
 use crate::mesh::BuildingMesh;
-use earth3d_core::MeshSurfaceKind;
+use earth3d_core::{BridgeSpec, MeshSurfaceKind};
 
 const SIDEWALK_M: f32 = 1.5;
 const KERB_M: f32 = 0.18;
 const PARAPET_W_M: f32 = 0.35;
 const PARAPET_H_M: f32 = 0.95;
+/// Slab depth of a roadway hung below the main deck.
+const LOWER_SLAB_M: f32 = 1.2;
 /// Approach fill is walled solid up to this height under the girder; taller spans get piers.
 pub(super) const EMBANKMENT_MAX_M: f32 = 4.5;
 /// A merged slab may deviate this far from its straight chord and bend this little in plan.
@@ -19,6 +22,38 @@ const CHORD_TOL_M: f32 = 0.12;
 const GROUND_TOL_M: f32 = 0.3;
 const RIGHT_COS_MIN: f32 = 0.9997;
 const MAX_RUN_M: f32 = 140.0;
+
+/// Roadways hung below the main deck, drawn wherever they stand clear of the terrain.
+pub(super) fn append_lower_decks(
+    br: &BridgeSpec,
+    plan: &Plan,
+    trim: [u8; 4],
+    fid: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let soffit = shade(trim, 22);
+    for level in deck_levels(br).into_iter().skip(1) {
+        let up = Vec3::Y * -level.drop_m;
+        let half_w = level.half_w.min(plan.width * 0.5);
+        for (i, pair) in plan.samples.windows(2).enumerate() {
+            let [a, b] = pair else { continue };
+            let ground = |k: usize| plan.ground.get(k).copied().unwrap_or(f32::NEG_INFINITY);
+            let buried = |s: &DeckSample, g: f32| s.pos.y - level.drop_m - LOWER_SLAB_M < g + 0.3;
+            if buried(a, ground(i)) || buried(b, ground(i + 1)) {
+                continue;
+            }
+            let ds = (b.s_m - a.s_m).max(1.0);
+            push_slab_segment(
+                mesh,
+                (a, b),
+                up,
+                (half_w, LOWER_SLAB_M, ds),
+                (trim, soffit),
+                fid,
+            );
+        }
+    }
+}
 
 pub(super) fn append_deck(plan: &Plan, trim: [u8; 4], fid: u32, mesh: &mut BuildingMesh) {
     let asphalt = [54, 58, 64, BRIDGE_DECK_ALPHA];

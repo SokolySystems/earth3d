@@ -64,19 +64,26 @@ way[\"highway\"][\"tunnel\"=\"yes\"]({b});\
 /// Returns [`IngestError::Json`] on malformed JSON or when Overpass reports a `remark` (timeout or
 /// memory error), since such partial results must not be treated as "no features".
 pub fn parse_overpass_json(bytes: &[u8], context: &str) -> Result<Vec<OsmWay>, IngestError> {
+    Ok(overpass_elements(bytes, context)?
+        .iter()
+        .filter_map(parse_way)
+        .collect())
+}
+
+/// `elements` of an Overpass JSON response, or an error for malformed JSON and `remark`s.
+pub(crate) fn overpass_elements(bytes: &[u8], context: &str) -> Result<Vec<Value>, IngestError> {
     let bad = |reason: String| IngestError::Json {
         context: context.to_string(),
         reason,
     };
-    let root: Value = serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?;
+    let mut root: Value = serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?;
     if let Some(remark) = root.get("remark").and_then(Value::as_str) {
         return Err(bad(format!("overpass remark: {remark}")));
     }
-    let elements = root
-        .get("elements")
-        .and_then(Value::as_array)
-        .ok_or_else(|| bad("missing `elements` array".to_string()))?;
-    Ok(elements.iter().filter_map(parse_way).collect())
+    match root.get_mut("elements").map(Value::take) {
+        Some(Value::Array(elements)) => Ok(elements),
+        _ => Err(bad("missing `elements` array".to_string())),
+    }
 }
 
 fn parse_way(el: &Value) -> Option<OsmWay> {
@@ -130,18 +137,30 @@ pub fn fetch_osm_infra(cache: &HttpCache, bbox: GeoBbox) -> Result<Vec<OsmWay>, 
         max_lon: bbox.max_lon + PAD_DEG,
         max_lat: bbox.max_lat + PAD_DEG,
     };
+    fetch_overpass(
+        cache,
+        |timeout_s| overpass_query(bbox, timeout_s),
+        parse_overpass_json,
+    )
+}
+
+/// Runs an Overpass query through the disk cache, retrying with a distinct timeout (and so a
+/// distinct cache key) when a cached response turns out to be an Overpass error.
+pub(crate) fn fetch_overpass<T>(
+    cache: &HttpCache,
+    query_for: impl Fn(u32) -> String,
+    parse: impl Fn(&[u8], &str) -> Result<T, IngestError>,
+) -> Result<T, IngestError> {
     let mut last = None;
     for attempt in 0..MAX_ATTEMPTS {
-        let query = overpass_query(bbox, BASE_TIMEOUT_S.wrapping_add(attempt));
+        let query = query_for(BASE_TIMEOUT_S.wrapping_add(attempt));
         let url = format!("{OVERPASS_URL}?data={}", percent_encode(&query));
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs(u64::from(attempt) * 8));
         }
-        let outcome = cache
-            .get_bytes(&url)
-            .and_then(|bytes| parse_overpass_json(&bytes, &url));
+        let outcome = cache.get_bytes(&url).and_then(|bytes| parse(&bytes, &url));
         match outcome {
-            Ok(ways) => return Ok(ways),
+            Ok(parsed) => return Ok(parsed),
             Err(err) => last = Some(err),
         }
     }

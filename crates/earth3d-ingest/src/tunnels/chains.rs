@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use earth3d_core::{GeoBbox, LonLat, TunnelPortalSpec, TunnelStyle};
+use earth3d_core::{GeoBbox, LonLat, TunnelBore, TunnelPortalSpec, TunnelStyle};
 
 use crate::local_frame::LocalFrame;
 
@@ -16,6 +16,16 @@ const BORE_MERGE_HEADING_DEG: f64 = 35.0;
 /// Distance inside the tunnel at which the entering azimuth is measured, smoothing node jitter.
 const HEADING_PROBE_M: f64 = 20.0;
 const DEFAULT_GROUND_M: f32 = 3.0;
+/// Carriageways whose edges lie closer than this share a tube; a wider gap is the wall
+/// between two bores.
+const BORE_WALL_GAP_M: f64 = 3.0;
+/// Clear space between the outer lane edges and the bore lining.
+const BORE_SIDE_CLEAR_M: f64 = 0.6;
+const MIN_BORE_M: f64 = 4.5;
+/// Thinnest wall between two neighbouring bores.
+const MIN_WALL_M: f64 = 0.4;
+/// Width of one tagged lane inside a tunnel.
+const TUNNEL_LANE_M: f32 = 3.5;
 
 /// Road class of a tunnel way, deciding default bore width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +49,8 @@ pub struct TunnelWay {
     pub lanes: Option<f32>,
     /// Mapped carriageway width in metres.
     pub width_m: Option<f32>,
+    /// Whether traffic only runs in the order of `points`.
+    pub oneway: bool,
 }
 
 impl TunnelWay {
@@ -49,9 +61,9 @@ impl TunnelWay {
             Carriage::Local => 6.5,
         };
         self.width_m
-            .or(self.lanes.map(|l| l * 3.4 + 1.0))
+            .or(self.lanes.map(|l| l * TUNNEL_LANE_M))
             .unwrap_or(default)
-            .clamp(5.0, 20.0)
+            .clamp(3.0, 20.0)
     }
 }
 
@@ -61,6 +73,8 @@ struct End {
     width_m: f32,
     chain_m: f64,
     motorway: bool,
+    /// `1` when traffic only enters the tunnel here, `-1` when it only leaves, `0` for both.
+    flow: i8,
 }
 
 type Key = (i64, i64);
@@ -109,6 +123,11 @@ fn chain_ends(ways: &[TunnelWay], bbox: GeoBbox, frame: &LocalFrame) -> Vec<End>
                 width_m: way.carriage_width_m(),
                 chain_m,
                 motorway: way.carriage == Carriage::Motorway,
+                flow: match (way.oneway, reversed) {
+                    (false, _) => 0,
+                    (true, false) => 1,
+                    (true, true) => -1,
+                },
             });
         }
     }
@@ -209,6 +228,38 @@ fn merge_bores(ends: &[End]) -> Vec<Vec<&End>> {
     out
 }
 
+/// Groups carriageways (lateral centre, width, flow) into bores as `(lo, hi)` lateral extents,
+/// left to right. Opposing one-way carriageways never share a bore: a tube carrying both
+/// directions is mapped as one two-way way.
+fn bore_extents(mut carriageways: Vec<(f64, f64, i8)>) -> Vec<(f64, f64)> {
+    carriageways.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut bores: Vec<(f64, f64, i8)> = Vec::new();
+    for (centre, width, flow) in carriageways {
+        let (lo, hi) = (centre - width * 0.5, centre + width * 0.5);
+        match bores.last_mut() {
+            Some(last)
+                if lo - last.1 <= BORE_WALL_GAP_M && i16::from(last.2) * i16::from(flow) >= 0 =>
+            {
+                last.1 = last.1.max(hi);
+                if last.2 == 0 {
+                    last.2 = flow;
+                }
+            }
+            _ => bores.push((lo, hi, flow)),
+        }
+    }
+    // Neighbouring bores keep at least a thin wall between their linings.
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (lo, hi, _) in bores {
+        let grow = BORE_SIDE_CLEAR_M.max((MIN_BORE_M - (hi - lo)) * 0.5);
+        let lo = out
+            .last()
+            .map_or(lo - grow, |prev| (lo - grow).max(prev.1 + MIN_WALL_M));
+        out.push((lo, hi + grow));
+    }
+    out
+}
+
 fn spec_for(group: &[&End], frame: &LocalFrame) -> TunnelPortalSpec {
     let n = group.len().max(1) as f64;
     let cx = group.iter().map(|e| e.xy.0).sum::<f64>() / n;
@@ -219,13 +270,20 @@ fn spec_for(group: &[&End], frame: &LocalFrame) -> TunnelPortalSpec {
     });
     let heading = sx.atan2(sy).to_degrees().rem_euclid(360.0);
     let (hs, hc) = heading.to_radians().sin_cos();
-    let lateral: Vec<f64> = group
-        .iter()
-        .map(|e| (e.xy.0 - cx) * hc - (e.xy.1 - cy) * hs)
-        .collect();
-    let spread = lateral.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-        - lateral.iter().copied().fold(f64::INFINITY, f64::min);
-    let widest = group.iter().map(|e| e.width_m).fold(0.0, f32::max);
+    let extents = bore_extents(
+        group
+            .iter()
+            .map(|e| {
+                let lateral = (e.xy.0 - cx) * hc - (e.xy.1 - cy) * hs;
+                (lateral, f64::from(e.width_m), e.flow)
+            })
+            .collect(),
+    );
+    let lo = extents.first().map_or(0.0, |b| b.0);
+    let hi = extents.last().map_or(0.0, |b| b.1);
+    // The headwall is centred on its bores, not on the mean of the way ends.
+    let mid = 0.5 * (lo + hi);
+    let (cx, cy) = (cx + mid * hc, cy - mid * hs);
     let long = group
         .iter()
         .any(|e| e.motorway && e.chain_m >= LONG_TUNNEL_M);
@@ -240,14 +298,22 @@ fn spec_for(group: &[&End], frame: &LocalFrame) -> TunnelPortalSpec {
         },
         portal_coord: coord,
         heading_deg: heading as f32,
-        width_m: ((spread.max(0.0) as f32) + widest).clamp(7.0, 44.0),
+        width_m: ((hi - lo) as f32).clamp(MIN_BORE_M as f32, 60.0),
         height_m: if long { 9.0 } else { 7.0 },
-        bore_count: if group.len() >= 2 { 2 } else { 1 },
+        bore_count: u8::try_from(extents.len()).unwrap_or(u8::MAX).max(1),
+        bores: extents
+            .iter()
+            .map(|(a, b)| TunnelBore {
+                offset_m: (0.5 * (a + b) - mid) as f32,
+                width_m: (b - a) as f32,
+            })
+            .collect(),
         approach_len_m: if long {
             super::approach::MAX_APPROACH_M
         } else {
             45.0
         },
+        approach_path: Vec::new(),
         ground_elev_m: DEFAULT_GROUND_M,
         ground_rise_m: 0.0,
         vent_tower_coord: None,

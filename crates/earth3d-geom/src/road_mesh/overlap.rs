@@ -24,6 +24,12 @@ fn rank(class: RoadClass) -> (bool, u8) {
     (class == RoadClass::Rail, class.class_id())
 }
 
+/// Whether two ribbons lie on the same surface: both on the ground, or on the same deck level.
+/// Ribbons stacked on different decks, or a deck over a street, never crowd each other.
+fn same_surface(a: &RoadSegment, b: &RoadSegment) -> bool {
+    a.on_structure == b.on_structure && (!a.on_structure || a.level == b.level)
+}
+
 struct Local {
     origin: LonLat,
     m_per_lon: f64,
@@ -224,7 +230,7 @@ fn vertex_cap(
             continue;
         };
         let (mine, theirs) = (rank(me.class), rank(other.class));
-        if mine.0 != theirs.0 || theirs.1 > mine.1 {
+        if mine.0 != theirs.0 || theirs.1 > mine.1 || !same_surface(me, other) {
             continue;
         }
         let Some(d) = lateral_hit(idx, (rj, e), p, dir) else {

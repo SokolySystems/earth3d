@@ -29,15 +29,21 @@ struct Corridor {
 }
 
 impl Corridor {
-    fn new(t: &TunnelPortalSpec) -> Self {
-        let rad = f64::from(t.heading_deg).to_radians();
-        Self {
-            origin: t.portal_coord,
-            m_per_deg_lon: M_PER_DEG_LON_EQ * t.portal_coord.lat.to_radians().cos().max(0.05),
-            fwd: (rad.sin(), rad.cos()),
-            half_w: f64::from(t.width_m) * 0.5 + SIDE_MARGIN_M,
-            len: f64::from(t.approach_len_m),
-        }
+    /// One corridor per straight stretch of the approach cutting.
+    fn legs(t: &TunnelPortalSpec) -> Vec<Self> {
+        t.approach_legs()
+            .into_iter()
+            .map(|leg| {
+                let rad = f64::from(leg.heading_deg).to_radians();
+                Self {
+                    origin: leg.inner,
+                    m_per_deg_lon: M_PER_DEG_LON_EQ * leg.inner.lat.to_radians().cos().max(0.05),
+                    fwd: (rad.sin(), rad.cos()),
+                    half_w: f64::from(t.width_m) * 0.5 + SIDE_MARGIN_M,
+                    len: f64::from(leg.len_m),
+                }
+            })
+            .collect()
     }
 
     fn local(&self, p: LonLat) -> (f64, f64) {
@@ -69,7 +75,10 @@ impl Corridor {
 }
 
 fn overlaps_approach(fp: &FootprintPolygon, t: &TunnelPortalSpec) -> bool {
-    let c = Corridor::new(t);
+    Corridor::legs(t).iter().any(|c| overlaps_corridor(fp, c))
+}
+
+fn overlaps_corridor(fp: &FootprintPolygon, c: &Corridor) -> bool {
     let ring: Vec<(f64, f64)> = fp.exterior.iter().map(|p| c.local(*p)).collect();
     if ring.iter().any(|p| c.contains(*p)) {
         return true;

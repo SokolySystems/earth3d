@@ -37,13 +37,13 @@ pub use manifest::{
     ArtifactKind, ArtifactRecord, REGION_PRESETS, RegionManifest, RegionPreset, RegionStats,
     SourceProvenance, find_clip_corridor, find_region_preset,
 };
-pub use road::{RoadClass, RoadSegment, default_road_width_m};
+pub use road::{LaneLayout, RoadClass, RoadPaint, RoadSegment, default_road_width_m};
 pub use style::{
     FACADE_STYLE_COMMERCIAL_GLASS, FACADE_STYLE_CONCRETE_MIDRISE, FACADE_STYLE_INDUSTRIAL,
     FACADE_STYLE_LANDMARK_STONE, FACADE_STYLE_RESIDENTIAL_BRICK, FACADE_STYLE_SUBURBAN_SIDING,
     FacadeStyleId, RegionArchetype, assign_facade_style, parse_color_hex_or_name,
 };
-pub use tunnel::{TunnelPortalSpec, TunnelStyle};
+pub use tunnel::{ApproachLeg, TunnelBore, TunnelPortalSpec, TunnelStyle};
 pub use viewer::{
     CameraPreset, ImageryLayer, StreetLine, ViewerHints, build_viewer_hints,
     imagery_layers_for_bbox,

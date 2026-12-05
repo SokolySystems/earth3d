@@ -2,6 +2,7 @@
 //! resolved into ground-drawable `[t0, t1]` pieces of a segment.
 
 mod access;
+mod sources;
 
 use std::sync::Arc;
 
@@ -16,8 +17,11 @@ const DROP_FLAGS: &[&str] = &["is_abandoned", "is_disused", "is_indoor"];
 pub(crate) struct SegmentRules {
     /// Ranges never drawn at ground for other reasons (indoor, abandoned track).
     pub drop: Vec<(f64, f64)>,
-    /// Tunnel-flagged or below-ground (`level < 0`) ranges.
+    /// Ranges hidden below ground: tunnel-flagged, or below-ground (`level < 0`) ranges that
+    /// [`SegmentRules::bury_below_ground`] did not find to be open cuttings.
     pub tunnel: Vec<(f64, f64)>,
+    /// Ranges with `level < 0` and no tunnel flag, not yet decided.
+    pub below: Vec<(f64, f64)>,
     /// Explicit `level_rules` values with their ranges.
     pub levels: Vec<((f64, f64), i32)>,
     /// Ranges flagged as bridge decks.
@@ -26,6 +30,11 @@ pub(crate) struct SegmentRules {
     pub widths: Vec<((f64, f64), f64)>,
     /// Ranges where motor traffic is denied in one heading (one-way).
     pub oneway: Vec<(f64, f64)>,
+    /// `OpenStreetMap` ways the geometry derives from, with their ranges, in order.
+    pub ways: Vec<((f64, f64), i64)>,
+    /// Positions where the carriageway changes (lanes, direction, width or layer of the
+    /// source way), so each drawn piece has one layout.
+    pub lane_cuts: Vec<f64>,
 }
 
 /// One drawable piece of a segment: `[t0, t1]` length fraction and bridge flag.
@@ -51,8 +60,10 @@ impl SegmentRules {
             cuts.push(a.clamp(0.0, 1.0));
             cuts.push(b.clamp(0.0, 1.0));
         }
+        cuts.extend(self.lane_cuts.iter().map(|t| t.clamp(0.0, 1.0)));
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|b, a| (*b - *a).abs() < 1e-9);
+        let layout_changes = |t: f64| self.lane_cuts.iter().any(|c| (c - t).abs() < 1e-9);
 
         let mut out: Vec<Piece> = Vec::new();
         for w in cuts.windows(2) {
@@ -64,7 +75,11 @@ impl SegmentRules {
                 continue;
             }
             match out.last_mut() {
-                Some(prev) if prev.is_bridge == is_bridge && (prev.t1 - a).abs() < 1e-9 => {
+                Some(prev)
+                    if prev.is_bridge == is_bridge
+                        && (prev.t1 - a).abs() < 1e-9
+                        && !layout_changes(*a) =>
+                {
                     prev.t1 = *b;
                 }
                 _ => out.push(Piece {
@@ -117,6 +132,52 @@ impl SegmentRules {
             .iter()
             .find(|((a, b), _)| *a <= mid && mid <= *b)
             .map_or(0, |(_, v)| *v)
+    }
+
+    /// Source way covering the middle of `piece`.
+    pub(crate) fn way_at(&self, piece: Piece) -> Option<i64> {
+        let mid = 0.5 * (piece.t0 + piece.t1);
+        self.ways
+            .iter()
+            .find(|((a, b), _)| *a <= mid && mid <= *b)
+            .map(|(_, id)| *id)
+    }
+
+    /// Settles the below-ground ranges: the parts deriving from a way that `open_air` knows to
+    /// carry no tunnel or cover tag are roads in an open cutting and stay drawable; the rest is hidden
+    /// like a tunnel, since a negative level alone usually means an unmapped one.
+    pub(crate) fn bury_below_ground(&mut self, open_air: impl Fn(i64) -> bool) {
+        for (lo, hi) in std::mem::take(&mut self.below) {
+            let mut covered = lo;
+            for &((a, b), id) in &self.ways {
+                let (a, b) = (a.max(lo).max(covered), b.min(hi));
+                if b <= a {
+                    continue;
+                }
+                if a > covered {
+                    self.tunnel.push((covered, a));
+                }
+                if !open_air(id) {
+                    self.tunnel.push((a, b));
+                }
+                covered = b;
+            }
+            if hi > covered {
+                self.tunnel.push((covered, hi));
+            }
+        }
+    }
+
+    /// Records a cut wherever consecutive source ways map to different `key`s.
+    pub(crate) fn cut_where_ways_differ<K: PartialEq>(&mut self, key: impl Fn(i64) -> K) {
+        for pair in self.ways.windows(2) {
+            let [(_, a), ((start, _), b)] = pair else {
+                continue;
+            };
+            if key(*a) != key(*b) {
+                self.lane_cuts.push(*start);
+            }
+        }
     }
 
     /// Whether `piece` is one-way for motor traffic at its middle.
@@ -218,7 +279,7 @@ fn push_level_ranges(col: Option<&Arc<dyn Array>>, row: usize, rules: &mut Segme
         let range = between_at(&st, i);
         rules.levels.push((range, values.value(i)));
         if values.value(i) < 0 {
-            rules.tunnel.push(range);
+            rules.below.push(range);
         }
     }
 }
@@ -248,5 +309,6 @@ pub(crate) fn read_segment_rules(batch: &arrow_array::RecordBatch, row: usize) -
     push_level_ranges(batch.column_by_name("level_rules"), row, &mut rules);
     push_width_ranges(batch.column_by_name("width_rules"), row, &mut rules);
     access::push_oneway_ranges(batch.column_by_name("access_restrictions"), row, &mut rules);
+    sources::push_source_ways(batch.column_by_name("sources"), row, &mut rules);
     rules
 }

@@ -3,6 +3,7 @@
 mod filters;
 mod manifest;
 mod overlays;
+mod roads;
 
 use std::path::Path;
 

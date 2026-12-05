@@ -3,6 +3,7 @@
 mod cables;
 mod deck;
 mod generic;
+mod profile;
 pub(crate) mod shape;
 mod tiles;
 pub(crate) mod towers;
@@ -18,6 +19,7 @@ use earth3d_core::{BridgeSpec, BridgeStyle, BuildingRecord, LonLat, geodetic_to_
 use glam::Vec3;
 
 use crate::mesh::BuildingMesh;
+pub use profile::{deck_axis_length_m, deck_surface_elevation_m};
 pub use tiles::{BridgeTile, generate_bridge_tile_meshes};
 pub use water_cutouts::drop_water_cutouts_under_bridges;
 
@@ -27,7 +29,11 @@ use shape::{push_oriented_box, push_prism};
 use towers::{append_anchorages, append_bridge_towers};
 use truss::{append_arch_ribs, append_cantilever_truss, append_open_deck_truss};
 
-/// Vertex alpha marker for paved bridge roadway asphalt surfaces (`COLOR_0.a == 8`).
+/// Shortest centreline a tower-and-cable or truss deck is meshed for.
+const MIN_ARCH_SPAN_M: f32 = 10.0;
+
+/// Vertex alpha marker for bare bridge deck and tunnel approach paving (`COLOR_0.a == 8`); the
+/// lanes on it are the road ribbons seated on the surface.
 pub const BRIDGE_DECK_ALPHA: u8 = 8;
 /// Vertex alpha marker for structural stone/steel towers, trusses, cables, and piers (`COLOR_0.a == 9`).
 pub const BRIDGE_STRUCT_ALPHA: u8 = 9;
@@ -139,8 +145,7 @@ fn append_single_bridge(
         BRIDGE_STRUCT_ALPHA,
     ];
 
-    let approach_y = br.approach_elev_m - origin.2 as f32;
-    append_roadway_decks(br, &samples, approach_y, trim_rgba, fid, mesh);
+    append_roadway_decks(br, &samples, trim_rgba, fid, mesh);
     if br.has_central_promenade {
         append_promenade(&samples, fid, mesh);
     }
@@ -280,22 +285,15 @@ fn polyline_lengths(pts: &[Vec3]) -> (Vec<f32>, f32) {
 
 fn sample_centerline(pts: &[Vec3], br: &BridgeSpec, origin_alt: f32) -> Vec<DeckSample> {
     let (cum, total) = polyline_lengths(pts);
-    if total < 10.0 {
+    if total < MIN_ARCH_SPAN_M {
         return Vec::new();
     }
-    let steps = if br.style == BridgeStyle::Beam {
-        (total / 36.0).ceil().clamp(6.0, 28.0) as usize
-    } else {
-        (total / 24.0).ceil().clamp(24.0, 110.0) as usize
-    };
+    let steps = profile::arch_station_count(br, total);
     let mut raw_pos = Vec::with_capacity(steps.wrapping_add(1));
     for i in 0..=steps {
         let s = total * (i as f32 / steps as f32);
         let mut p = interp_polyline(pts, &cum, s);
-        let t = (s / total).clamp(0.0, 1.0);
-        let arch = 4.0 * t * (1.0 - t);
-        let y_m = br.approach_elev_m + (br.deck_clearance_m - br.approach_elev_m) * arch;
-        p.y = y_m - origin_alt;
+        p.y = profile::arch_elevation_m(br, s / total) - origin_alt;
         raw_pos.push((p, s));
     }
     raw_pos

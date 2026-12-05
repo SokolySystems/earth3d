@@ -781,7 +781,6 @@
       shader.uniforms.uGroundTex = uGroundTex;
       shader.uniforms.uGroundRect = uGroundRect;
       shader.uniforms.uGroundOn = uGroundOn;
-      shader.uniforms.uCentreLineColor = uCentreLineColor;
       bindSharedDetailUniforms(shader);
 
       shader.vertexShader = shader.vertexShader
@@ -794,7 +793,6 @@
            varying vec3 vWorldPos;
            varying vec3 vWorldNormal;
            varying vec2 vCustomUv;
-           varying float vDeckHw;
            varying vec3 vRoofEdge;`
         )
         .replace(
@@ -802,8 +800,6 @@
           `#include <begin_vertex>
            vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
            vCustomUv = uv;
-           // Deck vertices all sit on a kerb, so |across| interpolates to the carriageway half-width
-           vDeckHw = abs(uv.y) * 0.1;
            vRoofEdge = vec3(${ROOF_EDGE_FAR.toFixed(1)}) - roofEdge;
            vFeatureId = _feature_id_0;`
         )
@@ -832,10 +828,8 @@
            varying vec3 vWorldPos;
            varying vec3 vWorldNormal;
            varying vec2 vCustomUv;
-           varying float vDeckHw;
            varying vec3 vRoofEdge;
            varying float vFeatureId;
-           uniform vec3 uCentreLineColor;
            ${GLSL_HASH}
            ${GLSL_DETAIL}
            // Exact box-filtered coverage of [c-hw, c+hw] over a pixel footprint fw: no aliasing at any distance
@@ -850,12 +844,7 @@
            float pulseCov(float x, float c, float hw, float fw) {
              return (pulseInt(x + 0.5 * fw, c - hw, 2.0 * hw) - pulseInt(x - 0.5 * fw, c - hw, 2.0 * hw)) / fw;
            }
-           float deckDashInt(float x, float on, float period) {
-             return floor(x / period) * on + min(mod(x, period), on);
-           }
-           float deckDashCov(float x, float on, float period, float fw) {
-             return (deckDashInt(x + 0.5 * fw, on, period) - deckDashInt(x - 0.5 * fw, on, period)) / fw;
-           }`
+           `
         )
         .replace(
           "#include <color_fragment>",
@@ -1053,32 +1042,11 @@
              // Foundation skirt
              diffuseColor.rgb = vec3(0.10, 0.11, 0.13);
            } else if (styleId < 8.5) {
-             // Bridge deck and tunnel approach asphalt. vCustomUv is i16 decimetres of (metres along the
-             // segment, metres across from the centreline); markings scale with the carriageway width.
+             // Bare paving of bridge decks and tunnel approach floors. Lanes are never drawn here: the
+             // carriageways are the road ribbons seated on these surfaces, with their tagged lanes.
              vec2 dUv = vCustomUv * 0.1;
-             float dHw = max(vDeckHw, 0.5);
-             float dfu = max(fwidth(dUv.y), 1e-4);
-             float dfv = max(fwidth(dUv.x), 1e-4);
-             float dMarkFade = 1.0 - smoothstep(0.10, 0.40, max(dfu, dfv * 0.5));
-             float dGrainFade = 1.0 - smoothstep(0.015, 0.09, max(dfu, dfv));
-             vec3 deckCol = vec3(0.16, 0.17, 0.19) * (1.0 + (hash12(floor(dUv * 9.0)) - 0.5) * 0.12 * dGrainFade);
-             float dPaint = boxCov(abs(dUv.y), dHw - 0.45, 0.075, dfu);
-             vec3 dPaintCol = vec3(0.80, 0.80, 0.76);
-             float dLanes = max(1.0, floor(2.0 * dHw / 3.3 + 0.35));
-             if (dLanes > 1.5) {
-               dLanes = max(2.0, 2.0 * floor(dLanes * 0.5 + 0.5));
-               float lw = 2.0 * dHw / dLanes;
-               float k = clamp(floor((dUv.y + dHw) / lw + 0.5), 1.0, dLanes - 1.0);
-               float c = -dHw + k * lw;
-               if (abs(c) < 0.05) {
-                 float dbl = boxCov(dUv.y, -0.17, 0.06, dfu) + boxCov(dUv.y, 0.17, 0.06, dfu);
-                 if (dbl > dPaint) dPaintCol = uCentreLineColor;
-                 dPaint = max(dPaint, dbl);
-               } else {
-                 dPaint = max(dPaint, boxCov(dUv.y, c, 0.075, dfu) * deckDashCov(dUv.x, 3.0, 12.0, dfv));
-               }
-             }
-             diffuseColor.rgb = mix(deckCol, dPaintCol, clamp(dPaint, 0.0, 1.0) * dMarkFade);
+             float dGrainFade = 1.0 - smoothstep(0.015, 0.09, max(fwidth(dUv.x), fwidth(dUv.y)));
+             diffuseColor.rgb = vec3(0.16, 0.17, 0.19) * (1.0 + (hash12(floor(dUv * 9.0)) - 0.5) * 0.12 * dGrainFade);
            } else if (styleId < 9.5) {
              // Bridge granite towers, steel trusses, arches, cables & promenade
              float course = step(fract(vWorldPos.y * 0.75), 0.08) + step(fract(wallU * 0.35), 0.05);
@@ -1142,7 +1110,9 @@
     // ---------------------------------------------------------------------------------
     // Material: road ribbons (tiles/roads_*.glb)
     //   TEXCOORD_0 = (u across from centreline, v along) metres
-    //   TEXCOORD_1 = (half_width_m, class_id) 0 motorway .. 5 rail, +8 when one-way; COLOR_0 = base tone
+    //   TEXCOORD_1 = (half_width_m, class_id) 0 motorway .. 5 rail, +8 when one-way, +16 when seated on a
+    //                bridge deck; COLOR_0 = base tone
+    //   TEXCOORD_2 = (lanes + 32 * lanes against the centreline direction, half width of the marked lanes)
     // ---------------------------------------------------------------------------------
     const roadMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -1169,16 +1139,48 @@
           `#include <common>
            attribute vec2 roadUv;
            attribute vec2 roadAttr;
+           attribute vec2 roadLane;
+           attribute vec2 roadCentre;
+           uniform vec4 uTunnelCutA[${TUNNEL_CUT_MAX}];
+           uniform vec4 uTunnelCutB[${TUNNEL_CUT_MAX}];
+           uniform int uTunnelCutCount;
            varying vec2 vRoadUv;
            varying vec2 vRoadAttr;
-           varying vec3 vRoadWorld;`
+           varying vec2 vRoadLane;
+           varying vec3 vRoadWorld;
+           varying float vRoadSeated;`
         )
         .replace(
           "#include <begin_vertex>",
           `#include <begin_vertex>
            vRoadUv = roadUv;
            vRoadAttr = roadAttr;
-           vRoadWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+           vRoadLane = roadLane;
+           vRoadWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           // A carriageway running into a tunnel is the approach roadway: inside a portal cutting its
+           // vertices ride the cutting floor down to the mouth. Both edges of a ribbon follow its
+           // centreline, so a ribbon is either wholly on the floor or wholly at street level.
+           vRoadSeated = 0.0;
+           float seatY = 1.0e9;
+           for (int i = 0; i < ${TUNNEL_CUT_MAX}; i++) {
+             if (i >= uTunnelCutCount) break;
+             vec2 cd = roadCentre - uTunnelCutA[i].xy;
+             vec2 cf = uTunnelCutA[i].zw;
+             float ca = dot(cd, cf);
+             float cr = abs(cd.y * cf.x - cd.x * cf.y);
+             vec4 cb = uTunnelCutB[i];
+             if (ca > -cb.y && ca < ${TUNNEL_BORE_DEPTH_M.toFixed(1)} && cr < cb.x) {
+               // Stretches of one cutting overlap where they join; the deeper floor is the real one
+               float floorY = cb.w - cb.z * clamp((ca + cb.y) / cb.y, 0.0, 1.0);
+               seatY = min(seatY, floorY + ${TUNNEL_FLOOR_LIFT_M.toFixed(2)} + 0.12);
+               vRoadSeated = 1.0;
+             }
+           }
+           if (vRoadSeated > 0.5) {
+             float dy = seatY - vRoadWorld.y;
+             transformed += inverse(mat3(modelMatrix)) * vec3(0.0, dy, 0.0);
+             vRoadWorld.y += dy;
+           }`
         )
         .replace(
           "#include <project_vertex>",
@@ -1190,8 +1192,12 @@
            // carriageways, minor under major) a fixed order instead of distance z-fighting.
            {
              float rd = length(mvPosition.xyz);
-             float rank = 5.0 - clamp(mod(floor(roadAttr.y + 0.5), 8.0), 0.0, 5.0);
+             float rCode = floor(roadAttr.y + 0.5);
+             float rank = 5.0 - clamp(mod(rCode, 8.0), 0.0, 5.0);
              float pull = 1.5 + rd * 0.0015 + rank * (0.03 + rd * 0.0004);
+             // On a deck or a cutting floor the ribbon lies on a modelled slab, not on bulging terrain,
+             // and a long pull would show it through the slab from below or through the walls beside it.
+             if (mod(floor(rCode / 16.0), 2.0) > 0.5 || vRoadSeated > 0.5) pull = 0.06 + rank * 0.01 + rd * 0.00005;
              mvPosition.xyz *= max(1.0 - pull / max(rd, 1.0), 0.5);
              gl_Position = projectionMatrix * mvPosition;
            }`
@@ -1202,7 +1208,9 @@
           `#include <common>
            varying vec2 vRoadUv;
            varying vec2 vRoadAttr;
+           varying vec2 vRoadLane;
            varying vec3 vRoadWorld;
+           varying float vRoadSeated;
            uniform vec3 uCentreLineColor;
            uniform vec4 uTunnelCutA[${TUNNEL_CUT_MAX}];
            uniform vec4 uTunnelCutB[${TUNNEL_CUT_MAX}];
@@ -1222,10 +1230,10 @@
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           // The portal mesh carries its own sunk roadway; a ribbon draped at street level would
-           // hang over the cutting and its walls.
+           // Ribbons that merely pass beside a portal stay at street level and would hang over the
+           // cutting and its walls; the approach carriageways themselves ride the floor.
            for (int i = 0; i < ${TUNNEL_CUT_MAX}; i++) {
-             if (i >= uTunnelCutCount) break;
+             if (i >= uTunnelCutCount || vRoadSeated > 0.5) break;
              vec2 cd = vRoadWorld.xz - uTunnelCutA[i].xy;
              vec2 cf = uTunnelCutA[i].zw;
              float ca = dot(cd, cf);
@@ -1236,8 +1244,14 @@
            float rId = floor(vRoadAttr.y + 0.5);
            float rCls = mod(rId, 8.0);
            // Each carriageway of a divided road is its own one-way ribbon, so it has no centre line
-           bool oneWay = rId > 7.5;
+           bool oneWay = mod(floor(rId / 8.0), 2.0) > 0.5;
            float rHw = max(vRoadAttr.x, 0.3);
+           // Lane count and direction split are the source way's tags (class default where untagged);
+           // the marked lanes can be narrower than the paving when parking or cycle lanes flank them.
+           float lCode = floor(vRoadLane.x + 0.5);
+           float nl = mod(lCode, 32.0);
+           float nBack = floor(lCode / 32.0);
+           float tHw = clamp(vRoadLane.y, 0.3, rHw);
            float ru = vRoadUv.x;
            float rv = vRoadUv.y;
            float fu = max(fwidth(ru), 1e-4);
@@ -1256,20 +1270,21 @@
              // Darker wheel tracks and gutter seams give lanes some wear
              rBase *= 1.0 - 0.06 * smoothstep(rHw - 0.6, rHw, abs(ru));
              // Ribbons narrow to nothing where parallel carriageways meet; their tips carry no paint
-             float edge = boxCov(abs(ru), rHw - 0.35, 0.075, fu) * smoothstep(0.8, 1.6, rHw);
+             float edgeAt = tHw < rHw - 0.5 ? tHw : rHw - 0.35;
+             float edge = boxCov(abs(ru), edgeAt, 0.075, fu) * smoothstep(0.8, 1.6, rHw);
              paint = max(paint, edge);
-             float nl = max(1.0, floor(2.0 * rHw / 3.3 + 0.35));
-             if (!oneWay && rCls > 0.5 && rHw > 2.3) nl = max(2.0, 2.0 * floor(nl * 0.5 + 0.5));
              if (nl > 1.5) {
-               float lw = 2.0 * rHw / nl;
-               float k = clamp(floor((ru + rHw) / lw + 0.5), 1.0, nl - 1.0);
-               float c = -rHw + k * lw;
-               if (!oneWay && rCls > 0.5 && abs(c) < 0.05) {
-                 float dbl = boxCov(ru, -0.17, 0.06, fu) + boxCov(ru, 0.17, 0.06, fu);
+               float lw = 2.0 * tHw / nl;
+               // Lanes squeezed where the ribbon narrows towards a merge carry no lines
+               float lwFade = smoothstep(1.6, 2.4, lw);
+               float k = clamp(floor((ru + tHw) / lw + 0.5), 1.0, nl - 1.0);
+               float c = -tHw + k * lw;
+               if (!oneWay && nBack > 0.5 && abs(k - nBack) < 0.5) {
+                 float dbl = (boxCov(ru, c - 0.17, 0.06, fu) + boxCov(ru, c + 0.17, 0.06, fu)) * lwFade;
                  if (dbl > paint) paintCol = uCentreLineColor;
                  paint = max(paint, dbl);
                } else {
-                 float dash = boxCov(ru, c, 0.075, fu) * dashCov(rv, 3.0, 12.0, fv);
+                 float dash = boxCov(ru, c, 0.075, fu) * dashCov(rv, 3.0, 12.0, fv) * lwFade;
                  paint = max(paint, dash);
                }
              }
@@ -1332,9 +1347,11 @@
       const m0 = xform(findTexForChannel(0));
       const uv1 = geo.attributes.uv1;
       const m1 = xform(findTexForChannel(1));
+      const uv2 = geo.attributes.uv2;
       const n = uv0.count;
       const a0 = new Float32Array(n * 2);
       const a1 = new Float32Array(n * 2);
+      const a2 = new Float32Array(n * 2);
       const v = new THREE.Vector2();
       for (let i = 0; i < n; i++) {
         v.set(uv0.getX(i), uv0.getY(i));
@@ -1350,9 +1367,26 @@
           a1[i * 2] = 3.0;
           a1[i * 2 + 1] = 2.0;
         }
+        if (uv2) {
+          a2[i * 2] = uv2.getX(i);
+          a2[i * 2 + 1] = uv2.getY(i);
+        } else {
+          // Tiles without a lane attribute: as many 3.3 m lanes as fit, an even count split by a
+          // centre line on two-way streets
+          const hw = a1[i * 2];
+          const code = Math.round(a1[i * 2 + 1]);
+          const cls = code % 8;
+          const oneWay = (code & 8) !== 0;
+          let nl = cls < 3 ? Math.max(1, Math.floor((2 * hw) / 3.3 + 0.35)) : 0;
+          const paired = !oneWay && cls > 0 && cls < 3 && hw > 2.3;
+          if (paired) nl = Math.max(2, 2 * Math.ceil(nl / 2));
+          a2[i * 2] = nl + (paired ? 32 * (nl / 2) : 0);
+          a2[i * 2 + 1] = hw;
+        }
       }
       geo.setAttribute("roadUv", new THREE.BufferAttribute(a0, 2));
       geo.setAttribute("roadAttr", new THREE.BufferAttribute(a1, 2));
+      geo.setAttribute("roadLane", new THREE.BufferAttribute(a2, 2));
       if (!geo.attributes.color) {
         const c = new Float32Array(n * 3).fill(0.12);
         geo.setAttribute("color", new THREE.BufferAttribute(c, 3));
@@ -2082,9 +2116,11 @@
     // as it sinks towards the mouth (a 12 m grid alone could still bulge over a 10 m approach, so
     // the terrain shader also drops any fragment above the floor inside it), and wing-wall
     // footings follow the ground down.
-    const TUNNEL_CUT_MAX = 16;
+    const TUNNEL_CUT_MAX = 32;
     const TUNNEL_BORE_DEPTH_M = 4.0;
     const TUNNEL_WING_M = 1.6;
+    // Height of the approach floor quad above the floor level the cuts are measured to
+    const TUNNEL_FLOOR_LIFT_M = 0.22;
     const TUNNEL_CUT_GRADE = 0.35;
     const tunnelCuts = [];
     const tunnelMeshes = [];
@@ -2151,12 +2187,20 @@
             cuts.push({
               mx: mouth.x, mz: mouth.z, ox: outer.x, oz: outer.z, fx: fx / fl, fz: fz / fl, len: fl,
               hw: Math.max(...quad.map((k) => Math.abs(uv.getY(k) * 0.1))),
-              floorY0: outer.y - 0.22, drop: Math.max(outer.y - mouth.y, 0), floorElev: NaN, floorY: NaN,
+              floorY0: outer.y - TUNNEL_FLOOR_LIFT_M, drop: Math.max(outer.y - mouth.y, 0), floorElev: NaN, floorY: NaN,
             });
           }
         }
         i += 3;
       }
+      // A cutting that bends is a chain of straight stretches, street end first: each one starts
+      // where the last ended, already sunk by the stretches before it.
+      cuts.forEach((c, k) => {
+        const prev = cuts[k - 1];
+        const joined = prev && Math.hypot(c.ox - prev.mx, c.oz - prev.mz) < 0.3;
+        c.head = joined ? prev.head : c;
+        c.sunk = joined ? prev.sunk + prev.drop : 0;
+      });
       return cuts;
     }
 
@@ -2166,20 +2210,34 @@
       if (!demSampler) return;
       for (const m of tunnelMeshes) for (const c of m.userData.tunnelCuts) tunnelCuts.push(c);
       for (const c of tunnelCuts) {
-        const ll = sceneToLonLat(c.ox, c.oz);
+        const street = c.head;
+        const ll = sceneToLonLat(street.ox, street.oz);
         // Over water the viewer has no ground reading of its own, so the producer's height stands
-        c.floorElev = isInWaterMask(c.ox, c.oz) ? NaN : baseTerrainElevAt(ll.lon, ll.lat, c.ox, c.oz);
+        c.floorElev = isInWaterMask(street.ox, street.oz) ? NaN : baseTerrainElevAt(ll.lon, ll.lat, street.ox, street.oz);
         if (!Number.isFinite(c.floorElev)) {
           c.floorY = c.floorY0;
           continue;
         }
         const llm = sceneToLonLat(c.mx, c.mz);
-        c.floorY = lonLatToScene(llm.lon, llm.lat, c.floorElev).y;
+        c.floorY = lonLatToScene(llm.lon, llm.lat, c.floorElev).y - c.sunk;
       }
+      tunnelCutsPickedAt.set(Infinity, Infinity, Infinity);
+      pickNearTunnelCuts();
+    }
+
+    // The shaders open the ground and seat the carriageways for a fixed number of cuttings, so the
+    // set follows the view: those nearest to what the camera looks at, or to the camera itself.
+    const tunnelCutsPickedAt = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const tunnelCutsPickedFrom = new THREE.Vector3();
+    function pickNearTunnelCuts() {
       const t = controls.target;
+      const e = camera.position;
+      if (tunnelCutsPickedAt.distanceTo(t) < 25 && tunnelCutsPickedFrom.distanceTo(e) < 25) return;
+      tunnelCutsPickedAt.copy(t);
+      tunnelCutsPickedFrom.copy(e);
       const near = tunnelCuts
         .filter((c) => Number.isFinite(c.floorElev))
-        .map((c) => ({ c, d: Math.hypot(c.mx - t.x, c.mz - t.z) }))
+        .map((c) => ({ c, d: Math.min(Math.hypot(c.mx - t.x, c.mz - t.z), Math.hypot(c.mx - e.x, c.mz - e.z)) }))
         .sort((p, q) => p.d - q.d)
         .slice(0, TUNNEL_CUT_MAX);
       near.forEach(({ c }, i) => {
@@ -2245,8 +2303,8 @@
       scheduleTerrainRebuild();
     }
 
-    // Road tiles hold ground-level ribbons only (pieces carried by bridge decks are dropped and
-    // tunnels excluded upstream), so the viewer's terrain is the ground authority for every vertex.
+    // Tunnels are excluded from road tiles upstream, and ribbons carried by a bridge deck are flagged
+    // and keep their deck height; for every other vertex the viewer's terrain is the ground authority.
     // The producer's heights come from DEM samples on the centreline; where a bare-earth DEM still
     // holds an overpass or a deck over a cutting, a ribbon edge would otherwise keep that height
     // while its other edge drops to the ground, standing up as a vertical shard. Major classes sit
@@ -2270,6 +2328,14 @@
         }
         mesh.userData.origWorld = w;
         geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(src.count * 3), 3));
+        // Ribbon vertices come in left/right pairs across the centreline
+        const centre = new Float32Array(src.count * 2);
+        for (let i = 0; i + 1 < src.count; i += 2) {
+          const cx = 0.5 * (w[i * 3] + w[i * 3 + 3]);
+          const cz = 0.5 * (w[i * 3 + 2] + w[i * 3 + 5]);
+          centre.set([cx, cz, cx, cz], i * 2);
+        }
+        geo.setAttribute("roadCentre", new THREE.BufferAttribute(centre, 2));
       }
       const w = mesh.userData.origWorld;
       const inv = mesh.matrixWorld.clone().invert();
@@ -2278,11 +2344,12 @@
       const v = new THREE.Vector3();
       for (let i = 0; i < pos.count; i++) {
         v.set(w[i * 3], w[i * 3 + 1], w[i * 3 + 2]);
-        const ll = sceneToLonLat(v.x, v.z);
-        const sy = terrainSurfaceY(ll.lon, ll.lat);
-        if (sy !== null) {
-          const cls = attr ? THREE.MathUtils.clamp(Math.round(attr.getY(i)) % 8, 0, 5) : 3;
-          v.y = sy + ROAD_CLASS_LIFT_M[cls];
+        const code = attr ? Math.round(attr.getY(i)) : 3;
+        // Ribbons seated on a bridge deck keep the producer's deck height
+        if ((code & 16) === 0) {
+          const ll = sceneToLonLat(v.x, v.z);
+          const sy = terrainSurfaceY(ll.lon, ll.lat);
+          if (sy !== null) v.y = sy + ROAD_CLASS_LIFT_M[THREE.MathUtils.clamp(code % 8, 0, 5)];
         }
         v.applyMatrix4(inv);
         pos.setXYZ(i, v.x, v.y, v.z);
@@ -3395,6 +3462,7 @@
       uSharedTime.value = t;
       controls.update();
       if (regionCfg) {
+        pickNearTunnelCuts();
         syncSunShadowFrustum();
         if (t - lastDetailUpdate > 0.2) {
           lastDetailUpdate = t;

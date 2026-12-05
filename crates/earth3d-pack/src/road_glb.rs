@@ -23,7 +23,8 @@ fn push_f32_pairs(pairs: &[[f32; 2]], bin: &mut Vec<u8>) {
 }
 
 /// Encodes a road tile as binary glTF: `POSITION` (int16, quantized), `NORMAL` (int8
-/// normalized), `COLOR_0` (uint8 normalized RGBA), `TEXCOORD_0` / `TEXCOORD_1` (float32).
+/// normalized), `COLOR_0` (uint8 normalized RGBA), `TEXCOORD_0` / `TEXCOORD_1` / `TEXCOORD_2`
+/// (float32).
 ///
 /// # Errors
 ///
@@ -33,7 +34,8 @@ pub fn encode_road_glb(mesh: &RoadMesh) -> Result<Vec<u8>, PackError> {
     let consistent = mesh.normals.len() == v_count
         && mesh.colors.len() == v_count
         && mesh.uv0.len() == v_count
-        && mesh.uv1.len() == v_count;
+        && mesh.uv1.len() == v_count
+        && mesh.uv2.len() == v_count;
     if v_count == 0 || mesh.indices.is_empty() || !consistent {
         return Err(PackError::Glb(format!(
             "invalid road mesh ({v_count} vertices, {} indices)",
@@ -42,7 +44,7 @@ pub fn encode_road_glb(mesh: &RoadMesh) -> Result<Vec<u8>, PackError> {
     }
     let bounds = compute_pos_bounds(&mesh.positions);
     let mut bin = Vec::new();
-    let mut views: Vec<(usize, usize, usize, u32)> = Vec::with_capacity(6);
+    let mut views: Vec<(usize, usize, usize, u32)> = Vec::with_capacity(7);
     let mut mark = |bin: &Vec<u8>, start: usize, stride: usize, target: u32| {
         views.push((start, bin.len() - start, stride, target));
     };
@@ -63,6 +65,9 @@ pub fn encode_road_glb(mesh: &RoadMesh) -> Result<Vec<u8>, PackError> {
     mark(&bin, start, 8, ARRAY_BUFFER);
     let start = bin.len();
     push_f32_pairs(&mesh.uv1, &mut bin);
+    mark(&bin, start, 8, ARRAY_BUFFER);
+    let start = bin.len();
+    push_f32_pairs(&mesh.uv2, &mut bin);
     mark(&bin, start, 8, ARRAY_BUFFER);
 
     let start = bin.len();
@@ -108,6 +113,7 @@ fn road_gltf_json(
     let v_count = mesh.positions.len();
     let (uv0_min, uv0_max) = uv_min_max(&mesh.uv0);
     let (uv1_min, uv1_max) = uv_min_max(&mesh.uv1);
+    let (uv2_min, uv2_max) = uv_min_max(&mesh.uv2);
     let buffer_views: Vec<serde_json::Value> = views
         .iter()
         .map(|&(off, len, stride, target)| {
@@ -140,8 +146,8 @@ fn road_gltf_json(
             "doubleSided": false
         }],
         "meshes": [{ "primitives": [{
-            "attributes": { "POSITION": 0, "NORMAL": 1, "COLOR_0": 2, "TEXCOORD_0": 3, "TEXCOORD_1": 4 },
-            "indices": 5,
+            "attributes": { "POSITION": 0, "NORMAL": 1, "COLOR_0": 2, "TEXCOORD_0": 3, "TEXCOORD_1": 4, "TEXCOORD_2": 5 },
+            "indices": 6,
             "material": 0
         }]}],
         "accessors": [
@@ -150,8 +156,9 @@ fn road_gltf_json(
             { "bufferView": 2, "componentType": 5121, "normalized": true, "count": v_count, "type": "VEC4" },
             { "bufferView": 3, "componentType": 5126, "count": v_count, "type": "VEC2", "min": uv0_min, "max": uv0_max },
             { "bufferView": 4, "componentType": 5126, "count": v_count, "type": "VEC2", "min": uv1_min, "max": uv1_max },
+            { "bufferView": 5, "componentType": 5126, "count": v_count, "type": "VEC2", "min": uv2_min, "max": uv2_max },
             {
-                "bufferView": 5, "componentType": if use_u16 { 5123 } else { 5125 },
+                "bufferView": 6, "componentType": if use_u16 { 5123 } else { 5125 },
                 "count": mesh.indices.len(), "type": "SCALAR"
             }
         ],

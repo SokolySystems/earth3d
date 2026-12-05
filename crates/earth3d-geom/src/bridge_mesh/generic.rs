@@ -94,8 +94,9 @@ impl Plan {
 /// Deck-surface elevations (absolute meters) for evenly spaced `ground` stations over `total` meters.
 ///
 /// The deck leaves each end flush with the terrain, climbs at no more than [`MAX_GRADE`], and holds
-/// a level that clears the highest interior terrain by the land or water clearance.
-pub(super) fn deck_elevations(ground: &[f32], total: f32) -> Vec<f32> {
+/// a level that clears the highest interior terrain by the land or water clearance plus `stack_m`,
+/// the depth of the roadways hung below the main deck.
+pub(super) fn deck_elevations(ground: &[f32], total: f32, stack_m: f32) -> Vec<f32> {
     let n = ground.len();
     let (Some(&g0), Some(&g1)) = (ground.first(), ground.last()) else {
         return Vec::new();
@@ -110,7 +111,7 @@ pub(super) fn deck_elevations(ground: &[f32], total: f32) -> Vec<f32> {
         } else {
             LAND_CLEARANCE_M
         };
-        acc.max(g.max(0.0) + clear)
+        acc.max(g.max(0.0) + clear + stack_m)
     });
     ground
         .iter()
@@ -123,21 +124,29 @@ pub(super) fn deck_elevations(ground: &[f32], total: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Builds the terrain-aware deck plan for a footprint-derived bridge, or `None` when degenerate.
-pub(super) fn build_plan(br: &BridgeSpec, pts: &[Vec3], origin_alt: f32) -> Option<Plan> {
-    let (cum, total) = super::polyline_lengths(pts);
+/// Terrain and deck-surface elevations (absolute meters) at the deck's evenly spaced stations, or
+/// `None` when the span is too short or carries no terrain profile.
+pub(super) fn deck_profile_abs(br: &BridgeSpec, total: f32) -> Option<(Vec<f32>, Vec<f32>)> {
     if total < 20.0 {
         return None;
     }
     let steps = ((total / SAMPLE_SPACING_M).ceil() as usize).clamp(6, 600);
+    let ground_abs: Vec<f32> = (0..=steps)
+        .map(|i| br.ground_at((i as f32) / (steps as f32)))
+        .collect::<Option<_>>()?;
+    let stack_m = super::deck::deepest_drop_m(br);
+    let deck_abs = deck_elevations(&ground_abs, total, stack_m);
+    Some((ground_abs, deck_abs))
+}
+
+/// Builds the terrain-aware deck plan for a footprint-derived bridge, or `None` when degenerate.
+pub(super) fn build_plan(br: &BridgeSpec, pts: &[Vec3], origin_alt: f32) -> Option<Plan> {
+    let (cum, total) = super::polyline_lengths(pts);
+    let (ground_abs, deck_abs) = deck_profile_abs(br, total)?;
+    let steps = ground_abs.len().saturating_sub(1).max(1);
     let stations: Vec<f32> = (0..=steps)
         .map(|i| total * (i as f32) / (steps as f32))
         .collect();
-    let ground_abs: Vec<f32> = stations
-        .iter()
-        .map(|&s| br.ground_at(s / total))
-        .collect::<Option<_>>()?;
-    let deck_abs = deck_elevations(&ground_abs, total);
     let xz: Vec<Vec3> = stations
         .iter()
         .map(|&s| super::interp_polyline(pts, &cum, s))
@@ -193,6 +202,7 @@ pub(super) fn append_generic_bridge(
     };
     let trim = plan.trim_rgba(br);
     deck::append_deck(&plan, trim, fid, mesh);
+    deck::append_lower_decks(br, &plan, trim, fid, mesh);
     let skip = match br.style {
         BridgeStyle::CableStayed => stayed::append_pylons_and_cables(&plan, trim, fid, mesh),
         BridgeStyle::Arch => arch::append_deck_arch(&plan, trim, fid, mesh),

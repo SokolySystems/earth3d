@@ -37,7 +37,9 @@ pub(super) fn stone_suspension() -> BridgeSpec {
         deck_clearance_m: 41.0,
         approach_elev_m: 14.0,
         deck_levels: 1,
-        lower_deck: None,
+        deck_layer: 0,
+        lower_decks: Vec::new(),
+        carried_way_ids: Vec::new(),
         has_central_promenade: true,
         cable_count: 4,
         tower_fractions: vec![0.34, 0.66],
@@ -155,10 +157,12 @@ fn stacked_bridge_hangs_a_lower_deck_inside_the_same_truss() {
     let mut br = stone_suspension();
     br.has_central_promenade = false;
     br.deck_levels = 2;
-    br.lower_deck = Some(earth3d_core::LowerDeck {
+    br.deck_layer = 2;
+    br.lower_decks = vec![earth3d_core::LowerDeck {
+        layer: 1,
         width_m: 20.0,
         drop_m: 7.0,
-    });
+    }];
     let mesh = generate_bridges_mesh(std::slice::from_ref(&br), (10.0, 0.0, 0.0));
     let deck_y: Vec<f32> = mesh
         .positions
@@ -173,12 +177,21 @@ fn stacked_bridge_hangs_a_lower_deck_inside_the_same_truss() {
         deck_y.iter().any(|y| (y - (top - 7.0)).abs() < 0.5),
         "no roadway 7 m below the main deck"
     );
-    // Where the main deck descends to its approaches the lower roadway has left the structure.
+    // The lower roadway runs the whole structure, 7 m under the main deck from abutment to
+    // abutment, at the same heights the road ribbons are seated on.
     let lowest = deck_y.iter().copied().fold(f32::MAX, f32::min);
     assert!(
-        lowest >= br.approach_elev_m - 1e-3,
-        "lower deck dips to {lowest}, below its approaches"
+        (lowest - (br.approach_elev_m - 7.0)).abs() < 0.5,
+        "lower deck ends at {lowest}"
     );
+    for frac in [0.0_f32, 0.2, 0.5, 0.9] {
+        let main = deck_surface_elevation_m(&br, frac).expect("meshed span");
+        let lower = main - br.deck_drop_for_level(1);
+        assert!(
+            deck_y.iter().any(|y| (y - lower).abs() < 0.6),
+            "no lower slab at {lower} ({frac} along)"
+        );
+    }
     let lowest_struct = mesh
         .positions
         .iter()

@@ -42,7 +42,7 @@ No bridge is hand-modelled. Every crossing in every region is assembled from Ope
 
 ### 2.3 Tunnels, Approaches & Vent Towers (`tunnel.rs`, `tunnel_mesh.rs`, `tunnels.rs`)
 
-Tunnel portals are placed where tunnel-flagged road segments (OSM `tunnel=*`, Overture segment flags) begin and end, oriented by the segment azimuth and sized from the road class:
+Tunnel portals are placed where tunnel-flagged road segments (OSM `tunnel=*`, Overture segment flags) begin and end, oriented by the segment azimuth, with one bore per tube sized from its tagged lanes. The approach cutting follows the carriageways that leave the mouth:
 
 1. Oriented **stone/concrete headwalls** with arched openings;
 2. Twin or single **recessed dark matte bores** (`TUNNEL_BORE_ALPHA = 12`, non-metallic matte shader branch);
@@ -51,7 +51,7 @@ Tunnel portals are placed where tunnel-flagged road segments (OSM `tunnel=*`, Ov
 
 ### 2.4 Roads (`overture_roads.rs`, `road_mesh/`)
 
-Overture `transportation/segment` centrelines become class-width ribbons with mitred joins, packed as pinned `roads_<n>.glb` tiles. One-way carriageways are flagged from access rules, duplicate and overlapping parallel ribbons are dropped or narrowed, and bridge and tunnel portions are left to the structures above. The viewer drapes ribbons onto its own terrain and draws asphalt, edge lines, lane dashes and centre lines procedurally.
+Overture `transportation/segment` centrelines become ribbons with mitred joins, packed as pinned `roads_<n>.glb` tiles. Each segment is cut by the OpenStreetMap ways its `sources` name, and every piece takes that way's `lanes`, `lanes:forward`/`lanes:backward`, `oneway` and `width` tags; a way without lane tags falls back to its class default, and the build log reports the tagged share. Duplicate and overlapping parallel ribbons on the same surface are dropped or narrowed. Bridge pieces are seated on the modelled deck of their OSM `layer`, so each deck of a stacked bridge carries its own carriageways; tunnel portions are left to the portals, while a road mapped below ground level without a tunnel or cover tag is an open cutting and stays drawn. The viewer drapes ground ribbons onto its own terrain, lowers the ones inside a portal cutting onto its floor, and draws asphalt, edge lines, the tagged number of lane dashes and a centre line between opposing directions procedurally.
 
 ---
 
