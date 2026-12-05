@@ -67,7 +67,7 @@ cargo run --release -p earth3d-cli -- serve --dist dist/nyc-midtown --port 8765
 
 ## GitHub Actions CI/CD & Cloudflare R2 Secrets
 
-Heavy regional builds (`nyc-corridor`, `nyc-metro`, `us-delaware`, or full `nyc-citygml`) run in GitHub Actions via [`.github/workflows/build-publish.yml`](.github/workflows/build-publish.yml).
+Heavy regional builds (`nyc-corridor`, `nyc-metro`, `us-delaware`, or full `nyc-citygml`) run in GitHub Actions via [`.github/workflows/build-publish.yml`](.github/workflows/build-publish.yml). Set the `bbox` and `slug` inputs to build and publish any other place instead of a region preset.
 
 Add these **Repository Secrets** in GitHub (**Settings → Secrets and variables → Actions**):
 

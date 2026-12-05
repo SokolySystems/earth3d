@@ -15,10 +15,20 @@ on:
           - nyc-metro
           - us-delaware
       sources:
-        description: "Comma-separated open sources (add nyc-citygml to include NYC DA_WISE_GML.zip)"
+        description: "Comma-separated open sources (add nyc-opendata,nyc-citygml in NYC or 3dbag in the Netherlands)"
         required: true
         type: string
-        default: "overture,nyc-opendata,dem,imagery"
+        default: "overture,water,trees,bridges,tunnels,roads,dem,imagery"
+      bbox:
+        description: "Optional west,south,east,north bbox; when set it replaces the region preset and builds any place on Earth"
+        required: false
+        type: string
+        default: ""
+      slug:
+        description: "Output name for a bbox build (e.g. rotterdam-centre)"
+        required: false
+        type: string
+        default: ""
       min_zoom:
         description: "Minimum PMTiles zoom level"
         required: true
@@ -39,12 +49,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: "earth3d-build-${{ inputs.region }}"
+  group: "earth3d-build-${{ inputs.slug || inputs.region }}"
   cancel-in-progress: false
 
 jobs:
   build-and-publish:
-    name: Build ${{ inputs.region }} & Publish to R2
+    name: Build ${{ inputs.slug || inputs.region }} & Publish to R2
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,28 +79,40 @@ jobs:
           SOURCES: ${{ inputs.sources }}
           MIN_ZOOM: ${{ inputs.min_zoom }}
           MAX_ZOOM: ${{ inputs.max_zoom }}
+          BBOX: ${{ inputs.bbox }}
+          SLUG: ${{ inputs.slug }}
         run: |
+          set -euo pipefail
+          if [ -n "$BBOX" ]; then
+            if [ -z "$SLUG" ]; then
+              echo "::error::slug is required when bbox is set"
+              exit 1
+            fi
+            AREA=(--bbox "$BBOX" --slug "$SLUG")
+            OUT="$SLUG"
+          else
+            AREA=(--region "$REGION")
+            OUT="$REGION"
+          fi
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
           ./target/release/earth3d build-region \
-            --region "$REGION" \
+            "${AREA[@]}" \
             --sources "$SOURCES" \
             --min-zoom "$MIN_ZOOM" \
             --max-zoom "$MAX_ZOOM" \
             --cache-dir cache \
-            --out-dir "dist/$REGION"
+            --out-dir "dist/$OUT"
 
       - name: Inspect and verify built artifacts
-        env:
-          REGION: ${{ inputs.region }}
         run: |
           ./target/release/earth3d inspect \
-            --pmtiles "dist/$REGION/buildings.pmtiles" \
-            --tz "dist/$REGION/buildings.3tz" \
-            --manifest "dist/$REGION/manifest.json" \
-            --ml "dist/$REGION/ml_ground_truth.jsonl"
+            --pmtiles "dist/$OUT/buildings.pmtiles" \
+            --tz "dist/$OUT/buildings.3tz" \
+            --manifest "dist/$OUT/manifest.json" \
+            --ml "dist/$OUT/ml_ground_truth.jsonl"
 
       - name: Publish to Cloudflare R2 (or dry-run if secrets unset)
         env:
-          REGION: ${{ inputs.region }}
           FORCE_DRY_RUN: ${{ inputs.dry_run }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
@@ -99,7 +121,7 @@ jobs:
           R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
-          DIST="dist/$REGION"
+          DIST="dist/$OUT"
           if [ "$FORCE_DRY_RUN" != "true" ] \
             && [ -n "$R2_ENDPOINT" ] \
             && [ -n "$R2_BUCKET" ] \
@@ -125,9 +147,9 @@ jobs:
       - name: Upload manifest & viewer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: earth3d-${{ inputs.region }}-summary
+          name: earth3d-${{ inputs.slug || inputs.region }}-summary
           path: |
-            dist/${{ inputs.region }}/manifest.json
-            dist/${{ inputs.region }}/manifest.json.sha256
-            dist/${{ inputs.region }}/viewer.html
-            dist/${{ inputs.region }}/*.sha256
+            dist/${{ env.OUT }}/manifest.json
+            dist/${{ env.OUT }}/manifest.json.sha256
+            dist/${{ env.OUT }}/viewer.html
+            dist/${{ env.OUT }}/*.sha256
