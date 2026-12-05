@@ -1367,6 +1367,66 @@
       return layer.url_template.replaceAll("{z}", z).replaceAll("{x}", x).replaceAll("{y}", y);
     }
 
+    // ArcGIS cached map services publish a tile-availability map. A layer's bounds are only a
+    // bounding box, so tiles inside it but outside the service's coverage would each be a 404;
+    // checking the map first means they are never requested.
+    const TILEMAP_BLOCK = 32;
+    const ARCGIS_TILE_RE = /^(.*\/MapServer)\/tile\/\{z\}\/\{y\}\/\{x\}$/;
+    const tilemapServices = new Map();
+
+    function tilemapService(layer) {
+      const m = ARCGIS_TILE_RE.exec(layer.url_template);
+      if (!m) return null;
+      let svc = tilemapServices.get(m[1]);
+      if (!svc) {
+        svc = { base: m[1], blocks: new Map(), enabled: null };
+        svc.enabled = fetch(`${m[1]}?f=json`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((info) => /\bTilemap\b/i.test(info?.capabilities || ""))
+          .catch(() => false);
+        tilemapServices.set(m[1], svc);
+      }
+      return svc;
+    }
+
+    // Resolves to a predicate over (x, y) for one aligned block, or null when availability is unknown
+    function tilemapBlock(svc, z, bx, by) {
+      const key = `${z}/${bx}/${by}`;
+      let block = svc.blocks.get(key);
+      if (!block) {
+        const left = bx * TILEMAP_BLOCK;
+        const top = by * TILEMAP_BLOCK;
+        block = fetch(`${svc.base}/tilemap/${z}/${top}/${left}/${TILEMAP_BLOCK}/${TILEMAP_BLOCK}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((tm) => {
+            if (tm?.error?.code === 422) return () => false;
+            const loc = tm?.location;
+            if (!Array.isArray(tm?.data) || !loc) return null;
+            return (x, y) => {
+              const c = x - loc.left;
+              const r = y - loc.top;
+              if (c < 0 || r < 0 || c >= loc.width || r >= loc.height) return true;
+              return tm.data[r * loc.width + c] !== 0;
+            };
+          })
+          .catch(() => null);
+        svc.blocks.set(key, block);
+      }
+      return block;
+    }
+
+    async function layerHasTile(layer, z, x, y) {
+      const svc = tilemapService(layer);
+      if (!svc || !(await svc.enabled)) return true;
+      const has = await tilemapBlock(svc, z, Math.floor(x / TILEMAP_BLOCK), Math.floor(y / TILEMAP_BLOCK));
+      return has ? has(x, y) : true;
+    }
+
+    async function loadLayerTile(layer, z, x, y) {
+      if (!(await layerHasTile(layer, z, x, y))) return null;
+      return loadCorsImage(tileUrl(layer, z, x, y));
+    }
+
     function loadCorsImage(url) {
       return new Promise((resolve) => {
         const img = new Image();
@@ -2328,7 +2388,7 @@
         const apronBox = intersectBounds(apronState.b, base.bounds);
         if (apronBox) {
           await fetchImagePool(collectUniqueTiles(apronBox, az).map((t) => async () => {
-            const img = await loadCorsImage(tileUrl(base, az, t.tx, t.ty));
+            const img = await loadLayerTile(base, az, t.tx, t.ty);
             if (img) drawTileInto(apronState.ctx, apronState.canvas, apronState.b, img, t.tb);
           }), 6);
           apronState.tex.needsUpdate = true;
@@ -2347,7 +2407,7 @@
         const tiles = collectUniqueTiles(box, z);
         let sinceFlush = 0;
         await fetchImagePool(tiles.map((t) => async () => {
-          const img = await loadCorsImage(tileUrl(pass.layer, z, t.tx, t.ty));
+          const img = await loadLayerTile(pass.layer, z, t.tx, t.ty);
           if (!img) return;
           applyTileImageToSurfaces(img, t.tb);
           if (++sinceFlush >= 60) {
@@ -2427,7 +2487,7 @@
         (async () => {
           let found = null;
           for (const layer of detailLayersFor(job.level.z, tileXYToBounds(job.tx, job.ty, job.level.z))) {
-            found = await loadCorsImage(tileUrl(layer, job.level.z, job.tx, job.ty));
+            found = await loadLayerTile(layer, job.level.z, job.tx, job.ty);
             if (found) break;
           }
           cacheTouch(key, found);
@@ -2727,34 +2787,52 @@
     }
 
     // ---------------------------------------------------------------------------------
-    // 3D Tiles streaming: pinned layers (water/roads/bridges/tunnels) + LRU-capped buildings
+    // 3D Tiles streaming: water and tunnels pinned (they reshape the terrain); buildings, roads
+    // and bridges stream by frustum and distance under per-layer caps with LRU eviction
     // ---------------------------------------------------------------------------------
     const gltfLoader = new GLTFLoader();
-    let totalBuildingLeaves = 0;
-    const pinnedCounts = { water: 0, roads: 0, bridges: 0, tunnels: 0 };
+    const PINNED_KINDS = ["water", "tunnels"];
+    // Roads follow the loaded buildings with a margin so streets never end before blocks do;
+    // bridges are landmarks seen from far away, so they reach well beyond the building set.
+    const STREAMED_LAYERS = {
+      building: { cap: MAX_LOADED_TILES },
+      // detailM / minPx: farther than where a lane-sized feature drops below minPx on screen
+      // the ground imagery carries the streets on its own; without imagery the ground is
+      // procedural, so ribbons stay out to a wider street-sized feature.
+      roads: { cap: 96, marginM: 450, minRadiusM: 2500, detailM: 4.5, bareDetailM: 15, minPx: 1.5 },
+      bridges: { cap: 128, minRadiusM: 7000, reachScale: 2.5 },
+    };
+    // Tiles this close to the orbit target stay wanted when behind the camera, so orbiting
+    // does not reveal holes while the next pump catches up.
+    const ORBIT_KEEP_M = 1800;
+    const TILE_Y_RANGE = [-60, 650];
+    const pinnedCounts = Object.fromEntries(PINNED_KINDS.map((k) => [k, 0]));
+    const totalLeaves = {};
     let allLeaves = [];
     let streamTick = 0;
     let streamScheduled = false;
     const pinnedGroups = new Map();
-    const loadedBuildingTiles = new Map();
+    const loadedTiles = Object.fromEntries(Object.keys(STREAMED_LAYERS).map((k) => [k, new Map()]));
     const loadingTileUris = new Set();
-    let currentKeepSet = new Set();
+    let currentKeep = Object.fromEntries(Object.keys(STREAMED_LAYERS).map((k) => [k, new Set()]));
 
     function leafKind(uri) {
       const base = uri.split("/").pop().toLowerCase();
       if (base.startsWith("water_")) return "water";
       if (base.startsWith("roads_")) return "roads";
-      if (base.startsWith("bridges")) return "bridges";
+      if (base === "bridges.glb" || base.startsWith("bridges_")) return "bridges";
       if (base.startsWith("tunnels")) return "tunnels";
       return "building";
     }
 
     function updateStatusLine(phase = "Ready") {
-      const pinnedTotal = allLeaves.length - totalBuildingLeaves;
-      const extras = Object.entries(pinnedCounts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(", ");
+      const b = loadedTiles.building.size;
+      const layer = (k, label) => (totalLeaves[k] ? ` · ${label}: ${loadedTiles[k].size}/${totalLeaves[k]}` : "");
+      const pinned = PINNED_KINDS.filter((k) => totalLeaves[k]).map((k) => `${k} ${pinnedCounts[k]}/${totalLeaves[k]}`).join(", ");
       setStatsText(
-        `${phase} · Building tiles: ${loadedBuildingTiles.size} loaded (cap ${MAX_LOADED_TILES}) of ${totalBuildingLeaves}` +
-        ` · Pinned: ${pinnedGroups.size}/${pinnedTotal}${extras ? ` (${extras})` : ""}` +
+        `${phase} · Building tiles: ${b} loaded (cap ${MAX_LOADED_TILES}) of ${totalLeaves.building || 0}` +
+        layer("roads", "Roads") + layer("bridges", "Bridges") +
+        (pinned ? ` · Pinned: ${pinned}` : "") +
         ` · Trees: ${loadedTreeCount.toLocaleString()}`
       );
     }
@@ -2762,15 +2840,72 @@
     function disposeObjectGroup(group) {
       scene.remove(group);
       group.traverse((obj) => {
-        if (obj.isMesh && obj.geometry) obj.geometry.dispose();
+        if (!obj.isMesh || !obj.geometry) return;
+        const i = drapedRoadMeshes.indexOf(obj);
+        if (i >= 0) drapedRoadMeshes.splice(i, 1);
+        obj.geometry.dispose();
       });
     }
 
-    function scoreLeafSse(leaf, frustum) {
-      if (leaf.kind !== "building") return -1e18;
-      const distSq = leaf.sortPos.distanceToSquared(controls.target);
-      const inFrustum = frustum.containsPoint(leaf.sortPos) || distSq < 1800 * 1800;
-      return (inFrustum ? 0.0 : 5e8) + distSq;
+    // Horizontal distance from a scene point to a leaf's region rectangle (0 inside it)
+    function rectDist(leaf, x, z) {
+      const dx = Math.max(leaf.rect.minX - x, 0, x - leaf.rect.maxX);
+      const dz = Math.max(leaf.rect.minZ - z, 0, z - leaf.rect.maxZ);
+      return Math.hypot(dx, dz);
+    }
+
+    function rectGap(a, b) {
+      const dx = Math.max(a.rect.minX - b.rect.maxX, 0, b.rect.minX - a.rect.maxX);
+      const dz = Math.max(a.rect.minZ - b.rect.maxZ, 0, b.rect.minZ - a.rect.maxZ);
+      return Math.hypot(dx, dz);
+    }
+
+    function camDist(leaf) {
+      return Math.max(leaf.box.distanceToPoint(camera.position), 1);
+    }
+
+    function wantedNearTarget(leaf, frustum) {
+      return frustum.intersectsBox(leaf.box) || rectDist(leaf, controls.target.x, controls.target.z) < ORBIT_KEEP_M;
+    }
+
+    // Buildings rank by apparent size (tile radius over camera distance), the 3D Tiles
+    // screen-space criterion, so a capped set fills the foreground before the horizon.
+    function selectBuildings(frustum) {
+      return allLeaves
+        .filter((l) => l.kind === "building" && wantedNearTarget(l, frustum))
+        .map((l) => ({ l, s: l.radius / camDist(l) }))
+        .sort((a, b) => b.s - a.s)
+        .slice(0, STREAMED_LAYERS.building.cap)
+        .map((e) => e.l);
+    }
+
+    function roadReachM() {
+      const cfg = STREAMED_LAYERS.roads;
+      const detail = regionCfg?.imagery.length > 0 ? cfg.detailM : cfg.bareDetailM;
+      const pxPerRadian = window.innerHeight / THREE.MathUtils.degToRad(camera.fov);
+      return (detail * pxPerRadian) / cfg.minPx;
+    }
+
+    function selectRoads(frustum, buildings) {
+      const cfg = STREAMED_LAYERS.roads;
+      const t = controls.target;
+      const reach = roadReachM();
+      return allLeaves
+        .filter((l) => l.kind === "roads" && wantedNearTarget(l, frustum) && camDist(l) < reach)
+        .filter((l) => rectDist(l, t.x, t.z) < cfg.minRadiusM || buildings.some((b) => rectGap(l, b) < cfg.marginM))
+        .sort((a, b) => camDist(a) - camDist(b))
+        .slice(0, cfg.cap);
+    }
+
+    function selectBridges(frustum, buildings) {
+      const cfg = STREAMED_LAYERS.bridges;
+      const t = controls.target;
+      const reach = buildings.reduce((m, b) => Math.max(m, rectDist(b, t.x, t.z) + b.radius), 0);
+      const radius = Math.max(cfg.minRadiusM, reach * cfg.reachScale);
+      return allLeaves
+        .filter((l) => l.kind === "bridges" && wantedNearTarget(l, frustum) && rectDist(l, t.x, t.z) < radius)
+        .sort((a, b) => camDist(a) - camDist(b))
+        .slice(0, cfg.cap);
     }
 
     async function loadSingleLeaf(leaf) {
@@ -2799,9 +2934,9 @@
           obj.receiveShadow = true;
         });
         scene.add(rootGroup);
-        if (kind === "building") {
-          loadedBuildingTiles.set(leaf.uri, { group: rootGroup, lastUsedTick: streamTick });
-          evictExcessBuildingTiles(currentKeepSet);
+        if (loadedTiles[kind]) {
+          loadedTiles[kind].set(leaf.uri, { group: rootGroup, lastUsedTick: streamTick });
+          evictExcessTiles(kind);
         } else {
           pinnedGroups.set(leaf.uri, rootGroup);
           pinnedCounts[kind]++;
@@ -2812,19 +2947,45 @@
       }
     }
 
-    function evictExcessBuildingTiles(keepSet) {
-      if (loadedBuildingTiles.size <= MAX_LOADED_TILES) return;
-      const evictCandidates = Array.from(loadedBuildingTiles.entries())
-        .sort((a, b) => {
-          const ka = keepSet.has(a[0]) ? 1 : 0;
-          const kb = keepSet.has(b[0]) ? 1 : 0;
-          return ka - kb || a[1].lastUsedTick - b[1].lastUsedTick;
-        });
-      while (loadedBuildingTiles.size > MAX_LOADED_TILES && evictCandidates.length > 0) {
-        const [uri, entry] = evictCandidates.shift();
-        loadedBuildingTiles.delete(uri);
+    // Least recently wanted tiles go first; tiles in the current keep set only when over cap.
+    function evictExcessTiles(kind) {
+      const loaded = loadedTiles[kind];
+      const cap = STREAMED_LAYERS[kind].cap;
+      if (loaded.size <= cap) return;
+      const keep = currentKeep[kind];
+      const candidates = Array.from(loaded.entries()).sort((a, b) =>
+        (keep.has(a[0]) ? 1 : 0) - (keep.has(b[0]) ? 1 : 0) || a[1].lastUsedTick - b[1].lastUsedTick);
+      while (loaded.size > cap && candidates.length > 0) {
+        const [uri, entry] = candidates.shift();
+        loaded.delete(uri);
         disposeObjectGroup(entry.group);
       }
+    }
+
+    function planStream() {
+      camera.updateMatrixWorld();
+      const projScreen = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const frustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
+      const buildings = selectBuildings(frustum);
+      const wanted = {
+        building: buildings,
+        roads: selectRoads(frustum, buildings),
+        bridges: selectBridges(frustum, buildings),
+      };
+      const queue = allLeaves.filter((l) => PINNED_KINDS.includes(l.kind) && !pinnedGroups.has(l.uri) && !loadingTileUris.has(l.uri));
+      for (const [kind, leaves] of Object.entries(wanted)) {
+        currentKeep[kind] = new Set(leaves.map((l) => l.uri));
+        for (const leaf of leaves) {
+          const cached = loadedTiles[kind].get(leaf.uri);
+          if (cached) cached.lastUsedTick = streamTick;
+          else if (!loadingTileUris.has(leaf.uri)) queue.push(leaf);
+        }
+        evictExcessTiles(kind);
+      }
+      // Nearest first across layers so the street under the camera arrives with its blocks
+      const pinnedFirst = (l) => (PINNED_KINDS.includes(l.kind) ? 0 : 1);
+      queue.sort((a, b) => pinnedFirst(a) - pinnedFirst(b) || camDist(a) - camDist(b));
+      return queue;
     }
 
     async function pumpSseStream() {
@@ -2832,35 +2993,8 @@
         updateStatusLine("Ready");
         return;
       }
-      streamTick++;
-      camera.updateMatrixWorld();
-      const projScreen = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      const frustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
-
-      const scored = allLeaves.map((leaf) => ({ leaf, score: scoreLeafSse(leaf, frustum) }));
-      scored.sort((a, b) => a.score - b.score);
-
-      const queue = [];
-      const keepSet = new Set();
-      let bCount = 0;
-      for (const { leaf } of scored) {
-        if (leaf.kind !== "building") {
-          if (!pinnedGroups.has(leaf.uri) && !loadingTileUris.has(leaf.uri)) queue.push(leaf);
-          continue;
-        }
-        if (bCount >= MAX_LOADED_TILES) break;
-        bCount++;
-        keepSet.add(leaf.uri);
-        const cached = loadedBuildingTiles.get(leaf.uri);
-        if (cached) {
-          cached.lastUsedTick = streamTick;
-        } else if (!loadingTileUris.has(leaf.uri)) {
-          queue.push(leaf);
-        }
-      }
-      currentKeepSet = keepSet;
-      evictExcessBuildingTiles(keepSet);
-
+      streamTick = streamTick + 1;
+      const queue = planStream();
       if (queue.length === 0) {
         updateStatusLine("Ready");
         return;
@@ -2870,8 +3004,8 @@
       async function worker() {
         while (cursor < queue.length) {
           const leaf = queue[cursor++];
-          // A newer pump may have moved the camera on; skip buildings no longer wanted
-          if (leaf.kind === "building" && !currentKeepSet.has(leaf.uri)) continue;
+          // A newer pump may have moved the camera on; skip streamed tiles no longer wanted
+          if (currentKeep[leaf.kind] && !currentKeep[leaf.kind].has(leaf.uri)) continue;
           if (loadingTileUris.has(leaf.uri)) continue;
           loadingTileUris.add(leaf.uri);
           await loadSingleLeaf(leaf);
@@ -2912,12 +3046,23 @@
       }
       if (node.content && node.content.uri) {
         const absUrl = new URL(node.content.uri, baseUrl).href;
-        let sortPos = new THREE.Vector3(0, 0, 0);
+        // Leaves without a region bound sit at the origin with an unbounded rectangle, so
+        // they are always wanted rather than silently never loaded
+        const rect = { minX: -Infinity, maxX: Infinity, minZ: -Infinity, maxZ: Infinity };
         if (Array.isArray(node.boundingVolume?.region)) {
-          const r = node.boundingVolume.region;
-          sortPos = lonLatToScene(THREE.MathUtils.radToDeg((r[0] + r[2]) * 0.5), THREE.MathUtils.radToDeg((r[1] + r[3]) * 0.5), 0);
+          const [w, s, e, n] = node.boundingVolume.region.map((v) => THREE.MathUtils.radToDeg(v));
+          const corners = [[w, s], [e, s], [e, n], [w, n]].map(([lon, lat]) => lonLatToScene(lon, lat, 0));
+          rect.minX = Math.min(...corners.map((c) => c.x));
+          rect.maxX = Math.max(...corners.map((c) => c.x));
+          rect.minZ = Math.min(...corners.map((c) => c.z));
+          rect.maxZ = Math.max(...corners.map((c) => c.z));
         }
-        out.push({ uri: node.content.uri, absUrl, tileTransform: nodeMatrix, sortPos, kind: leafKind(node.content.uri) });
+        const box = new THREE.Box3(
+          new THREE.Vector3(rect.minX, TILE_Y_RANGE[0], rect.minZ),
+          new THREE.Vector3(rect.maxX, TILE_Y_RANGE[1], rect.maxZ),
+        );
+        const radius = Number.isFinite(rect.minX) ? 0.5 * Math.hypot(rect.maxX - rect.minX, rect.maxZ - rect.minZ) : 1e9;
+        out.push({ uri: node.content.uri, absUrl, tileTransform: nodeMatrix, rect, box, radius, kind: leafKind(node.content.uri) });
       }
       if (Array.isArray(node.children)) {
         for (const child of node.children) collectTileLeaves(child, baseUrl, nodeMatrix, out);
@@ -2927,6 +3072,15 @@
     // ---------------------------------------------------------------------------------
     // Presets
     // ---------------------------------------------------------------------------------
+    // A whole-region overview of a region with more building tiles than the cap can only show
+    // a partial city, so such regions land on their first close-up preset instead; the
+    // overview stays one click away.
+    function landingPresetId(cfg) {
+      const first = cfg.presets[0];
+      if ((totalLeaves.building || 0) <= MAX_LOADED_TILES || first.id !== "overview") return first.id;
+      return (cfg.presets.find((p) => p.id !== "overview") || first).id;
+    }
+
     function applyPreset(name) {
       if (!regionCfg) return;
       const presets = regionCfg.presets;
@@ -2970,6 +3124,10 @@
         return;
       }
       applyRegionConfig(cfg);
+      // Leaves first: the landing view depends on how many building tiles the region has
+      allLeaves = [];
+      if (tileset?.root) collectTileLeaves(tileset.root, tilesetAbsUrl, null, allLeaves);
+      for (const l of allLeaves) totalLeaves[l.kind] = (totalLeaves[l.kind] || 0) + 1;
       // ?camera=lon,lat,h&target=lon,lat,h gives a shareable ad-hoc viewpoint
       const camArg = (params.get("camera") || "").split(",").map(Number);
       const tgtArg = (params.get("target") || "").split(",").map(Number);
@@ -2977,7 +3135,7 @@
         cfg.presets.push({ id: "url", label: "Link view", target: tgtArg, camera: camArg });
         applyPreset("url");
       } else {
-        applyPreset(params.get("view") || cfg.presets[0].id);
+        applyPreset(params.get("view") || landingPresetId(cfg));
       }
 
       buildApron();
@@ -2990,9 +3148,6 @@
       if (DEBUG_ROADS) void buildDebugRoads();
 
       if (tileset?.root) {
-        allLeaves = [];
-        collectTileLeaves(tileset.root, tilesetAbsUrl, null, allLeaves);
-        totalBuildingLeaves = allLeaves.filter((l) => l.kind === "building").length;
         void loadVectorTrees(tilesetAbsUrl);
         await pumpSseStream();
       } else {
@@ -3020,7 +3175,6 @@
       renderer.render(scene, camera);
     }
     animate();
-    window.__dbg = { THREE, scene, camera, controls, tunnelCuts, tunnelMeshes, terrainSurfaceY, sceneToLonLat, lonLatToScene }; // TEMP-DEBUG
   </script>
 </body>
 </html>
