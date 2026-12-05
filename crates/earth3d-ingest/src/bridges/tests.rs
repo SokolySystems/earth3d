@@ -5,6 +5,8 @@ use earth3d_core::{BridgeStyle, GeoBbox, LonLat};
 use super::*;
 
 mod contiguity;
+mod input_order;
+mod typed_extent;
 
 const LAT0: f64 = 10.0;
 const LON0: f64 = 5.0;

@@ -26,6 +26,16 @@ pub(super) fn declared(ways: &[&OsmWay]) -> Option<Declared> {
         .max_by_key(|d| rank(*d))
 }
 
+/// Whether `way` declares a form with members of its own (cables, an arch rib, a truss), which
+/// only the part of a line built that way has; a girder declaration says nothing a neighbouring
+/// span could not share.
+pub(super) fn declares_form(way: &OsmWay) -> bool {
+    matches!(
+        declared(&[way]),
+        Some(Declared::Suspension | Declared::CableStayed | Declared::Arch | Declared::Truss)
+    )
+}
+
 const fn rank(d: Declared) -> u8 {
     match d {
         Declared::Floating => 0,
