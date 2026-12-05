@@ -1,4 +1,4 @@
-//! Portal headwall with arched bores, wing walls, approach roadway, and the earth berm behind the face.
+//! Portal headwall with arched bores, wing walls, approach roadway, and a short backing behind the face.
 
 use earth3d_core::TunnelPortalSpec;
 use glam::Vec3;
@@ -17,6 +17,11 @@ const PIER_M: f32 = 2.2;
 const BORE_RECESS_M: f32 = 0.5;
 const BORE_DEPTH_M: f32 = 3.6;
 const ROAD_LIFT_M: f32 = 0.22;
+/// Longest wing-wall run; longer cuts would slice through surface streets.
+const MAX_APPROACH_M: f32 = 60.0;
+/// Backing behind the headwall stays at parapet height and as wide as the face so it never
+/// spreads over neighbouring blocks.
+const BACKING_RUN_M: f32 = 6.0;
 
 pub(super) fn append_portal(
     tp: &TunnelPortalSpec,
@@ -35,7 +40,7 @@ pub(super) fn append_portal(
         ground_y,
         hw,
         h,
-        tp.approach_len_m.max(20.0),
+        tp.approach_len_m.clamp(10.0, MAX_APPROACH_M),
         stone,
         fid,
         mesh,
@@ -176,13 +181,11 @@ fn append_berm(
         stone[2].saturating_sub(40),
         TUNNEL_STRUCT_ALPHA,
     ];
-    let run = (h + 2.0) * 2.8;
     let quad = [
         (HEADWALL_DEPTH_M - 0.05, ground_y - 0.5),
-        (HEADWALL_DEPTH_M + run, ground_y - 0.5),
-        (HEADWALL_DEPTH_M + run, ground_y + 0.2),
+        (HEADWALL_DEPTH_M + BACKING_RUN_M, ground_y - 0.5),
+        (HEADWALL_DEPTH_M + BACKING_RUN_M, ground_y + 0.4),
         (HEADWALL_DEPTH_M - 0.05, ground_y + h + 1.9),
     ];
-    let half = hw + PIER_M;
-    push_side_slab(mesh, fr, quad, (-half, half), earth, fid);
+    push_side_slab(mesh, fr, quad, (-hw, hw), earth, fid);
 }

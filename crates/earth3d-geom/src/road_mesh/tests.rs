@@ -257,3 +257,103 @@ fn lower_class_inside_a_wider_road_collapses_and_continuations_are_untouched() {
         );
     }
 }
+
+fn line_through(cx: f64, angle_deg: f64, half_len: f64) -> Vec<LonLat> {
+    let (dx, dy) = (angle_deg.to_radians().cos(), angle_deg.to_radians().sin());
+    (0..=10)
+        .map(|k| {
+            let t = -half_len + 2.0 * half_len * f64::from(k) / 10.0;
+            at(cx + dx * t, dy * t)
+        })
+        .collect()
+}
+
+/// An avenue ending at a junction with a street crossing at `angle_deg` keeps full width
+/// (square butt end) up to and including its last vertex.
+fn assert_full_width_into_junction(angle_deg: f64) {
+    let avenue = named(
+        "avenue",
+        road(east_line(0.0, 0.0, 100.0), 13.6, RoadClass::Arterial),
+    );
+    let cross = named(
+        "cross",
+        road(
+            line_through(100.0, angle_deg, 80.0),
+            13.6,
+            RoadClass::Arterial,
+        ),
+    );
+    let out = resolve_road_overlaps(vec![avenue, cross]);
+    let avenue = out.iter().find(|r| r.id == "avenue").expect("avenue kept");
+    for i in 0..avenue.points.len() {
+        let h = avenue.half_width_at(i);
+        assert!(
+            (h - 6.8).abs() < 1e-4,
+            "{angle_deg}° junction: vertex {i} half {h}"
+        );
+    }
+    let mesh = mesh_of(avenue);
+    let last = mesh.uv1.len() - 1;
+    assert!((mesh.uv1[last][0] - 6.8).abs() < 1e-4 && (mesh.uv1[last - 1][0] - 6.8).abs() < 1e-4);
+}
+
+#[test]
+fn ribbon_meeting_a_cross_street_at_right_angles_keeps_full_width() {
+    assert_full_width_into_junction(90.0);
+}
+
+#[test]
+fn shallow_crossing_is_a_junction_not_a_parallel_neighbour() {
+    // A diagonal (Broadway-like) street crossing at 20° lies inside the parallel cone but meets
+    // the avenue at a junction, so it must not taper the avenue's end to a point.
+    assert_full_width_into_junction(20.0);
+}
+
+fn deck(from_m: f64, to_m: f64, width: f32) -> earth3d_core::BridgeSpec {
+    earth3d_core::BridgeSpec {
+        id: "deck".to_string(),
+        name: "Deck".to_string(),
+        style: earth3d_core::BridgeStyle::Beam,
+        material: earth3d_core::BridgeMaterial::Concrete,
+        centerline: vec![at(from_m, 0.0), at(to_m, 0.0)],
+        tower_coords: Vec::new(),
+        anchorage_coords: Vec::new(),
+        deck_width_m: width,
+        deck_thickness_m: 2.8,
+        deck_clearance_m: 13.5,
+        approach_elev_m: 8.5,
+        deck_levels: 1,
+        has_central_promenade: false,
+        cable_count: 2,
+        tower_fractions: Vec::new(),
+        tower_height_m: 0.0,
+        tower_width_m: 0.0,
+        cable_sag_m: 0.0,
+        ground_profile_m: Vec::new(),
+    }
+}
+
+#[test]
+fn only_bridge_pieces_on_a_modelled_deck_are_dropped() {
+    let flagged = |id: &str, north_m: f64, (a, b): (f64, f64)| {
+        let mut r = named(id, road(east_line(north_m, a, b), 8.0, RoadClass::Local));
+        r.is_bridge = true;
+        r
+    };
+    let roads = vec![
+        // Carriageway 4 m off a 20 m wide deck's centreline: carried (4 <= 10 + 6).
+        flagged("on-deck", 4.0, (10.0, 190.0)),
+        // Flagged overpass elsewhere with no modelled deck: stays at ground.
+        flagged("unmodelled", 400.0, (0.0, 60.0)),
+        // Parallel flagged piece 30 m away from the deck: not carried by it.
+        flagged("beside", 30.0, (10.0, 190.0)),
+        // Ground road under the deck is not bridge-flagged and always stays.
+        named(
+            "under",
+            road(east_line(0.0, 50.0, 150.0), 8.0, RoadClass::Local),
+        ),
+    ];
+    let kept = drop_roads_carried_by_decks(roads, &[deck(0.0, 200.0, 20.0)]);
+    let ids: Vec<&str> = kept.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["unmodelled", "beside", "under"]);
+}

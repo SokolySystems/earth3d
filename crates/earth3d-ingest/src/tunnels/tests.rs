@@ -92,3 +92,33 @@ fn portals_outside_the_bbox_are_dropped() {
     let ways = [road(&[(9000.0, 0.0), (9500.0, 0.0)], Carriage::Motorway)];
     assert!(portals_from_ways(&ways, bbox(), None).is_empty());
 }
+
+fn ground(pts: &[(f64, f64)]) -> earth3d_core::RoadSegment {
+    earth3d_core::RoadSegment {
+        id: "g".to_string(),
+        class: earth3d_core::RoadClass::Local,
+        width_m: 10.0,
+        v_start_m: 0.0,
+        is_bridge: false,
+        is_oneway: false,
+        half_width_m: Vec::new(),
+        points: pts.iter().map(|&(e, n)| at(e, n)).collect(),
+        elev_m: Vec::new(),
+    }
+}
+
+#[test]
+fn approach_stops_before_a_crossing_street_and_is_capped() {
+    let ways = [road(&[(0.0, 0.0), (500.0, 0.0)], Carriage::Motorway)];
+    let mut portals = portals_from_ways(&ways, bbox(), None);
+    let west = portals
+        .iter()
+        .position(|p| (p.heading_deg - 90.0).abs() < 1.0)
+        .expect("west portal");
+    assert!(portals[west].approach_len_m <= 60.0);
+    let cross = ground(&[(-30.0, -80.0), (-30.0, 80.0)]);
+    let own = ground(&[(-200.0, 0.0), (0.0, 0.0)]);
+    trim_approaches(&mut portals, &[cross, own]);
+    let len = portals[west].approach_len_m;
+    assert!((15.0..=25.0).contains(&len), "{len}");
+}

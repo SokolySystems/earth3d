@@ -45,6 +45,7 @@ pub use style::{
 };
 pub use tunnel::{TunnelPortalSpec, TunnelStyle};
 pub use viewer::{
-    CameraPreset, ImageryLayer, ViewerHints, build_viewer_hints, imagery_layers_for_bbox,
+    CameraPreset, ImageryLayer, StreetLine, ViewerHints, build_viewer_hints,
+    imagery_layers_for_bbox,
 };
 pub use water::{WaterClass, WaterPolygon};

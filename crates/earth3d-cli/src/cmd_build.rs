@@ -137,11 +137,13 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
 
     let (mut fused, fusion_report) = fuse_buildings(std::mem::take(&mut dataset.buildings));
     println!(
-        "fused {} -> {} buildings (suppressed {} multi-part parents, merged {} municipal)",
+        "fused {} -> {} buildings (suppressed {} multi-part parents, merged {} municipal, \
+         dropped {} footprints covered by LoD2)",
         fusion_report.input_count,
         fusion_report.output_count,
         fusion_report.suppressed_parents,
-        fusion_report.municipal_merged
+        fusion_report.municipal_merged,
+        fusion_report.lod2_covered
     );
     apply_region_filters(
         &mut fused,
@@ -244,6 +246,7 @@ fn compile_region_artifacts(
                 PresetFeatures {
                     bridges: &overlays.bridge_landmarks(),
                     waters: &overlays.waters,
+                    streets: &overlays.street_lines(),
                 },
             )
         },

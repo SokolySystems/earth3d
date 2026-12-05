@@ -2,6 +2,7 @@
 
 mod clearance;
 mod landmarks;
+mod street;
 
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -11,6 +12,7 @@ use super::{CameraPreset, PresetFeatures};
 use crate::building::{BuildingRecord, GeoBbox, LonLat};
 use clearance::{ensure_clear, open_ground_near};
 use landmarks::{longest_bridge, waterfront};
+use street::street_view;
 
 const M_PER_DEG_LAT: f64 = 110_574.0;
 const M_PER_DEG_LON_EQ: f64 = 111_320.0;
@@ -125,7 +127,8 @@ pub fn auto_camera_presets(
         ground + extent * 0.55,
     )];
     out.extend(tallest_preset(buildings));
-    if let Some(at) = densest_cell(bbox, buildings) {
+    let dense_at = densest_cell(bbox, buildings);
+    if let Some(at) = dense_at {
         let dense = ("dense", "Densest Blocks");
         out.push(look_at(
             dense,
@@ -135,17 +138,22 @@ pub fn auto_camera_presets(
             450.0,
             ground + 220.0,
         ));
-        let street = ("street", "Street Level");
-        let at = open_ground_near(at, buildings).unwrap_or(at);
-        out.push(look_at(
-            street,
-            at,
-            ground + 8.0,
-            VIEW_FROM,
-            140.0,
-            ground + 28.0,
-        ));
     }
+    let focus = dense_at.unwrap_or_else(|| bbox.center());
+    let street = street_view(focus, features.streets, buildings, ground).or_else(|| {
+        dense_at.map(|at| {
+            let at = open_ground_near(at, buildings).unwrap_or(at);
+            look_at(
+                ("street", "Street Level"),
+                at,
+                ground + 8.0,
+                VIEW_FROM,
+                140.0,
+                ground + 28.0,
+            )
+        })
+    });
+    out.extend(street);
     out.extend(longest_bridge(
         bbox,
         features.bridges,

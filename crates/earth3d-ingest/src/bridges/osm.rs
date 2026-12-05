@@ -4,6 +4,7 @@
 //! the same code serves every city.
 
 mod assemble;
+mod width;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, GeoBbox};
 

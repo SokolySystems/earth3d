@@ -25,8 +25,8 @@ pub use error::GeomError;
 pub use fuse::{FusionReport, fuse_buildings};
 pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
 pub use road_mesh::{
-    ONEWAY_CLASS_OFFSET, RoadMesh, RoadTile, clip_roads_to_ring, generate_road_tile_meshes,
-    resolve_road_overlaps,
+    DECK_MATCH_SLACK_M, ONEWAY_CLASS_OFFSET, RoadMesh, RoadTile, clip_roads_to_ring,
+    drop_roads_carried_by_decks, generate_road_tile_meshes, resolve_road_overlaps,
 };
 pub use roofer::run_roofer_tile;
 pub use tunnel_mesh::{TUNNEL_BORE_ALPHA, generate_tunnels_mesh};

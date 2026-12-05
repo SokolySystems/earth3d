@@ -106,6 +106,17 @@ pub struct PresetFeatures<'a> {
     pub bridges: &'a [LandmarkLine],
     /// Water bodies; the largest one inside the region gets a waterfront view.
     pub waters: &'a [WaterPolygon],
+    /// Drivable street centrelines for the street-level view.
+    pub streets: &'a [StreetLine],
+}
+
+/// A street centreline offered to the street-level preset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreetLine {
+    /// Arterial-class street (preferred over local streets).
+    pub major: bool,
+    /// Centreline; segments split at intersections are chained back together by direction.
+    pub points: Vec<LonLat>,
 }
 
 /// Builds [`ViewerHints`] for any region by one data-driven rule set.

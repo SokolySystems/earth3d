@@ -147,6 +147,7 @@ fn bridge_and_waterfront_presets_come_from_features() {
     let features = PresetFeatures {
         bridges: &bridges,
         waters: core::slice::from_ref(&river),
+        ..PresetFeatures::default()
     };
     let presets = auto_camera_presets(paris(), &[], features);
     let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
@@ -222,4 +223,60 @@ fn preset_cameras_never_start_inside_buildings() {
         (street.camera[2] - before.camera[2]).abs() < 1e-9 || street.camera[2] > 35.0 + 120.0,
         "orbited at the same height, or lifted above the roofs"
     );
+}
+
+/// An avenue along lon 2.345 split at every block (as upstream data does), lined both sides by
+/// 30 m blocks, plus a short local cross street.
+fn avenue_scene() -> (Vec<BuildingRecord>, Vec<StreetLine>) {
+    let avenue_lon = 2.345;
+    let mut buildings = Vec::new();
+    let mut streets = Vec::new();
+    for k in 0..10 {
+        let lat0 = 48.8550 + f64::from(k) * 0.0007;
+        streets.push(StreetLine {
+            major: true,
+            points: vec![ll(avenue_lon, lat0), ll(avenue_lon, lat0 + 0.0007)],
+        });
+        for j in 0..3 {
+            let lat = lat0 + f64::from(j) * 0.00023;
+            buildings.push(square(avenue_lon + 0.00025, lat, 30.0));
+            buildings.push(square(avenue_lon - 0.00045, lat, 30.0));
+        }
+    }
+    streets.push(StreetLine {
+        major: false,
+        points: vec![ll(2.3400, 48.8580), ll(2.3445, 48.8580)],
+    });
+    (buildings, streets)
+}
+
+#[test]
+fn street_level_looks_down_a_street_at_a_low_angle() {
+    let (buildings, streets) = avenue_scene();
+    let features = PresetFeatures {
+        streets: &streets,
+        ..PresetFeatures::default()
+    };
+    let presets = auto_camera_presets(paris(), &buildings, features);
+    let street = presets.iter().find(|p| p.id == "street").expect("street");
+    let ground = 35.0;
+    assert!(
+        street.camera[2] - ground <= 25.0,
+        "eye {}",
+        street.camera[2]
+    );
+    let dx = (street.target[0] - street.camera[0]) * 111_320.0 * 48.86_f64.to_radians().cos();
+    let dy = (street.target[1] - street.camera[1]) * 110_574.0;
+    let horizontal = dx.hypot(dy);
+    let pitch = (street.camera[2] - street.target[2])
+        .atan2(horizontal)
+        .to_degrees();
+    assert!(pitch.abs() < 25.0, "pitch {pitch}");
+    assert!((150.0..=300.5).contains(&horizontal), "run {horizontal}");
+    assert!(
+        (street.camera[0] - 2.345).abs() < 2e-5,
+        "eye over the avenue"
+    );
+    assert!((street.target[0] - 2.345).abs() < 2e-5, "looking along it");
+    assert!(!inside_any(&buildings, street));
 }

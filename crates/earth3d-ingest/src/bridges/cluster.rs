@@ -13,6 +13,9 @@ const OUTLINE_SNAP_M: f64 = 5.0;
 /// Differently named decks this close and parallel are carriageway and rail of one structure.
 const REFINE_MAX_DEG: f64 = 30.0;
 const REFINE_LATERAL_M: f64 = 60.0;
+const MERGE_MAX_DEG: f64 = 65.0;
+const MERGE_MAX_LEN_M: f64 = 2500.0;
+const MERGE_MAX_WIDTH_M: f64 = 120.0;
 const CONTINUE_MAX_DEG: f64 = 25.0;
 const PARALLEL_GAP_M: f64 = 25.0;
 const PARALLEL_MAX_DEG: f64 = 15.0;
@@ -98,12 +101,76 @@ pub(super) fn cluster(items: &[Item<'_>]) -> Vec<Vec<usize>> {
         .into_values()
         .flat_map(|g| refine(items, g))
         .collect();
+    out = merge_same_structure(items, out);
     out.sort_by_key(|g| g.first().copied());
     out
 }
 
 /// Ways meeting at a node are one structure only when they continue each other: compatible names
 /// and nearly the same heading. Ramps and cross streets that merely touch stay separate.
+/// Re-joins pieces of one named structure that refinement split at a bend (approach ramps, tram or
+/// cycle ways): same dominant name, close, similar heading, and the union still a straight span.
+fn merge_same_structure(items: &[Item<'_>], mut groups: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    loop {
+        let mut merged = false;
+        'search: for i in 0..groups.len() {
+            for j in (i + 1)..groups.len() {
+                let (Some(a), Some(b)) = (groups.get(i), groups.get(j)) else {
+                    continue;
+                };
+                if should_merge(items, a, b) {
+                    let b = groups.remove(j);
+                    if let Some(a) = groups.get_mut(i) {
+                        a.extend(b);
+                    }
+                    merged = true;
+                    break 'search;
+                }
+            }
+        }
+        if !merged {
+            return groups;
+        }
+    }
+}
+
+fn group_points(items: &[Item<'_>], g: &[usize]) -> Vec<(f64, f64)> {
+    g.iter()
+        .filter_map(|&i| items.get(i))
+        .filter(|it| !it.is_outline)
+        .flat_map(|it| it.xy.iter().copied())
+        .collect()
+}
+
+fn shared_name(items: &[Item<'_>], a: &[usize], b: &[usize]) -> bool {
+    let names = |g: &[usize]| -> Vec<String> {
+        g.iter()
+            .filter_map(|&i| items.get(i))
+            .filter(|it| !it.is_outline)
+            .filter_map(|it| name_of(it).map(str::to_string))
+            .collect()
+    };
+    let nb = names(b);
+    names(a).iter().any(|n| nb.contains(n))
+}
+
+fn should_merge(items: &[Item<'_>], a: &[usize], b: &[usize]) -> bool {
+    if !shared_name(items, a, b) {
+        return false;
+    }
+    let (pa, pb) = (group_points(items, a), group_points(items, b));
+    let (Some(axa), Some(axb)) = (Axis::fit(&pa), Axis::fit(&pb)) else {
+        return false;
+    };
+    let turn = (axa.angle_deg() - axb.angle_deg()).abs();
+    if turn.min(180.0 - turn) > MERGE_MAX_DEG || min_gap_m(&pa, &pb) > SAME_NAME_GAP_M {
+        return false;
+    }
+    let all: Vec<(f64, f64)> = pa.into_iter().chain(pb).collect();
+    Axis::fit(&all)
+        .is_some_and(|ax| ax.length() <= MERGE_MAX_LEN_M && (ax.v1 - ax.v0) <= MERGE_MAX_WIDTH_M)
+}
+
 /// Splits a chain-merged group into straight structures: members must run within
 /// `REFINE_MAX_DEG` of the longest way and within `REFINE_LATERAL_M` of its line; the rest are
 /// refined again on their own.

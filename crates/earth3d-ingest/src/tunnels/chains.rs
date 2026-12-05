@@ -243,7 +243,11 @@ fn spec_for(group: &[&End], frame: &LocalFrame) -> TunnelPortalSpec {
         width_m: ((spread.max(0.0) as f32) + widest).clamp(7.0, 44.0),
         height_m: if long { 9.0 } else { 7.0 },
         bore_count: if group.len() >= 2 { 2 } else { 1 },
-        approach_len_m: if long { 90.0 } else { 55.0 },
+        approach_len_m: if long {
+            super::approach::MAX_APPROACH_M
+        } else {
+            45.0
+        },
         ground_elev_m: DEFAULT_GROUND_M,
         vent_tower_coord: None,
         vent_tower_height_m: 0.0,

@@ -3,7 +3,7 @@
 //!
 //! No tunnel is named in code; portals exist only where ingested tunnel-flagged roads end.
 
-use earth3d_core::{GeoBbox, SourceProvenance, TunnelPortalSpec};
+use earth3d_core::{GeoBbox, RoadSegment, SourceProvenance, TunnelPortalSpec};
 
 use crate::http_cache::HttpCache;
 use crate::osm_infra::{fetch_osm_infra, short};
@@ -11,12 +11,14 @@ use crate::overture::DEFAULT_OVERTURE_STAC_URL;
 use crate::overture_roads::{PortionKind, RoadIngestOptions, fetch_overture_segments};
 use crate::raster::TerrariumDemSampler;
 
+mod approach;
 mod chains;
 mod sources;
 
 #[cfg(test)]
 mod tests;
 
+pub use approach::trim_approaches;
 pub use chains::TunnelWay;
 pub use sources::{tunnel_ways_from_osm, tunnel_ways_from_overture};
 
@@ -48,6 +50,7 @@ pub fn fetch_tunnels_in_bbox(
     dem: Option<&TerrariumDemSampler>,
 ) -> (Vec<TunnelPortalSpec>, SourceProvenance) {
     let mut ways = Vec::new();
+    let mut ground_roads: Vec<RoadSegment> = Vec::new();
     let mut source = String::new();
     match fetch_osm_infra(cache, bbox) {
         Ok(osm) => {
@@ -69,11 +72,13 @@ pub fn fetch_tunnels_in_bbox(
                 .iter()
                 .filter(|f| f.kind == PortionKind::Tunnel);
             ways.extend(tunnel_ways_from_overture(tunnels));
+            ground_roads = segments.roads;
             source.push_str("+overture-segments");
         }
         Err(err) => source.push_str(&format!("+overture-segments(FAILED: {})", short(&err))),
     }
-    let portals = portals_from_ways(&ways, bbox, dem);
+    let mut portals = portals_from_ways(&ways, bbox, dem);
+    trim_approaches(&mut portals, &ground_roads);
     let prov = SourceProvenance {
         source,
         license: "ODbL-1.0".to_string(),

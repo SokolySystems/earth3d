@@ -203,3 +203,42 @@ fn builders_contain_no_coordinate_literals() {
         }
     }
 }
+
+#[test]
+fn same_named_ramp_at_a_bend_joins_the_main_span_into_one_bridge() {
+    let main = way(
+        1,
+        &[("highway", "primary"), ("bridge", "yes"), ("name", "Span")],
+        &[(0.0, 0.0), (400.0, 0.0), (800.0, 0.0)],
+    );
+    let ramp = way(
+        2,
+        &[("highway", "primary"), ("bridge", "yes"), ("name", "Span")],
+        &[(820.0, 10.0), (850.0, 50.0), (880.0, 90.0)],
+    );
+    let bridges = bridges_from_osm(&[main, ramp], bbox(), None);
+    assert_eq!(bridges.len(), 1, "{bridges:?}");
+}
+
+#[test]
+fn deck_width_covers_every_carried_way_not_a_fixed_cap() {
+    let ways: Vec<OsmWay> = [-18.0, -6.0, 6.0, 18.0]
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| deck(10 + i as i64, n, 600.0, &[("highway", "motorway")]))
+        .collect();
+    let b = one(&ways);
+    assert!(b.deck_width_m > 40.0, "{}", b.deck_width_m);
+}
+
+#[test]
+fn link_ramps_do_not_widen_the_deck() {
+    let mut ways = vec![deck(1, 0.0, 600.0, &[]), deck(2, 12.0, 600.0, &[])];
+    ways.push(deck(3, 40.0, 600.0, &[("highway", "motorway_link")]));
+    let b = one(&ways);
+    assert!(
+        (15.0..=35.0).contains(&b.deck_width_m),
+        "{}",
+        b.deck_width_m
+    );
+}

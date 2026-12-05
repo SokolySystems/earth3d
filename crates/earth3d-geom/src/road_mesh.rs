@@ -9,7 +9,7 @@ mod ribbon;
 
 use earth3d_core::{GeoBbox, RoadSegment};
 
-pub use clip::clip_roads_to_ring;
+pub use clip::{DECK_MATCH_SLACK_M, clip_roads_to_ring, drop_roads_carried_by_decks};
 pub use overlap::resolve_road_overlaps;
 pub use ribbon::append_road_ribbon;
 

@@ -14,6 +14,8 @@ const MAX_HALF_M: f64 = 20.0;
 const PARALLEL_COS: f64 = 0.9;
 /// Neighbours closer than this are the same carriageway mapped twice.
 const COINCIDENT_M: f64 = 0.75;
+/// `|cos|` below which two touching centrelines form a junction (~5° or more apart).
+const JUNCTION_MAX_COS: f64 = 0.996;
 /// Caps narrower than this collapse the ribbon at that vertex.
 const MIN_HALF_M: f64 = 0.3;
 
@@ -135,8 +137,83 @@ fn lateral_hit(idx: &EdgeIndex, (road, edge): (usize, usize), p: DVec2, dir: DVe
     Some(d)
 }
 
+fn point_seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    let t = if len2 > 0.0 {
+        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a + ab * t - p).length()
+}
+
+fn cross2(a: DVec2, b: DVec2) -> f64 {
+    a.x * b.y - a.y * b.x
+}
+
+/// Distance between two segments (0 when they cross).
+fn seg_seg_dist((a, b): (DVec2, DVec2), (c, d): (DVec2, DVec2)) -> f64 {
+    let (r, s) = (b - a, d - c);
+    let den = cross2(r, s);
+    if den.abs() > 1e-12 {
+        let t = cross2(c - a, s) / den;
+        let u = cross2(c - a, r) / den;
+        if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            return 0.0;
+        }
+    }
+    point_seg_dist(a, c, d)
+        .min(point_seg_dist(b, c, d))
+        .min(point_seg_dist(c, a, b))
+        .min(point_seg_dist(d, a, b))
+}
+
+/// Whether two centrelines meet at a junction: they touch or cross at a clear angle. Such
+/// streets share an intersection rather than running side by side, so neither narrows the
+/// other (that would taper ribbon ends to a point); near-collinear contact is left to the
+/// duplicate / coincident rules.
+fn meets_at_junction(a: &[DVec2], b: &[DVec2]) -> bool {
+    let edges = |l: &[DVec2]| -> Vec<(DVec2, DVec2)> {
+        l.windows(2)
+            .filter_map(|w| match w {
+                [p, q] => Some((*p, *q)),
+                _ => None,
+            })
+            .collect()
+    };
+    let (ea, eb) = (edges(a), edges(b));
+    ea.iter().any(|&x| {
+        eb.iter().any(|&y| {
+            let (dx, dy) = (x.1 - x.0, y.1 - y.0);
+            let crossing_angle = dx.length() > 1e-9
+                && dy.length() > 1e-9
+                && dx.normalize().dot(dy.normalize()).abs() < JUNCTION_MAX_COS;
+            crossing_angle && seg_seg_dist(x, y) <= COINCIDENT_M
+        })
+    })
+}
+
+/// Lazily evaluated [`meets_at_junction`] per road pair.
+type JunctionCache = HashMap<(usize, usize), bool>;
+
+fn is_junction(idx: &EdgeIndex, cache: &mut JunctionCache, ri: usize, rj: usize) -> bool {
+    let key = (ri.min(rj), ri.max(rj));
+    *cache
+        .entry(key)
+        .or_insert_with(|| match (idx.pts.get(ri), idx.pts.get(rj)) {
+            (Some(a), Some(b)) => meets_at_junction(a, b),
+            _ => false,
+        })
+}
+
 /// Half-width cap at vertex `i` of road `ri` against all lateral neighbours.
-fn vertex_cap(idx: &EdgeIndex, roads: &[RoadSegment], ri: usize, i: usize) -> Option<f64> {
+fn vertex_cap(
+    idx: &EdgeIndex,
+    junctions: &mut JunctionCache,
+    roads: &[RoadSegment],
+    (ri, i): (usize, usize),
+) -> Option<f64> {
     let me = roads.get(ri)?;
     let pts = idx.pts.get(ri)?;
     let (p, dir) = (*pts.get(i)?, dir_at(pts, i)?);
@@ -154,7 +231,7 @@ fn vertex_cap(idx: &EdgeIndex, roads: &[RoadSegment], ri: usize, i: usize) -> Op
             continue;
         };
         let other_half = f64::from(other.width_m) * 0.5;
-        if d >= half + other_half {
+        if d >= half + other_half || is_junction(idx, junctions, ri, rj) {
             continue;
         }
         let limit = if theirs.1 < mine.1 {
@@ -168,6 +245,33 @@ fn vertex_cap(idx: &EdgeIndex, roads: &[RoadSegment], ri: usize, i: usize) -> Op
         cap = Some(cap.map_or(limit, |c: f64| c.min(limit)));
     }
     cap
+}
+
+/// Turns raw per-vertex caps into half-widths; end vertices copy their neighbour so ribbon
+/// ends stay square (butt caps) instead of tapering over the last edge.
+fn finish_caps(raw: &[Option<f64>], full: f32) -> Vec<f32> {
+    if raw.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    let mut out: Vec<f32> = raw
+        .iter()
+        .map(|c| match c {
+            Some(c) if *c < MIN_HALF_M => 0.0,
+            Some(c) => *c as f32,
+            None => full,
+        })
+        .collect();
+    let n = out.len();
+    if n >= 3 {
+        let (second, before_last) = (out.get(1).copied(), out.get(n - 2).copied());
+        if let (Some(v), Some(first)) = (second, out.first_mut()) {
+            *first = v;
+        }
+        if let (Some(v), Some(last)) = (before_last, out.last_mut()) {
+            *last = v;
+        }
+    }
+    out
 }
 
 /// Drops exact-duplicate centrelines and narrows ribbons where they would overlap a parallel
@@ -185,26 +289,14 @@ pub fn resolve_road_overlaps(roads: Vec<RoadSegment>) -> Vec<RoadSegment> {
             .map(|r| r.points.iter().map(|p| local.xy(*p)).collect())
             .collect(),
     );
-    let caps: Vec<Vec<f32>> = (0..roads.len())
-        .map(|ri| {
-            let Some(road) = roads.get(ri) else {
-                return Vec::new();
-            };
-            let full = road.width_m * 0.5;
-            let n = road.points.len();
-            let caps: Vec<Option<f64>> = (0..n).map(|i| vertex_cap(&idx, &roads, ri, i)).collect();
-            if caps.iter().all(Option::is_none) {
-                return Vec::new();
-            }
-            caps.iter()
-                .map(|c| match c {
-                    Some(c) if *c < MIN_HALF_M => 0.0,
-                    Some(c) => *c as f32,
-                    None => full,
-                })
-                .collect()
-        })
-        .collect();
+    let mut junctions = JunctionCache::new();
+    let mut caps: Vec<Vec<f32>> = Vec::with_capacity(roads.len());
+    for (ri, road) in roads.iter().enumerate() {
+        let raw: Vec<Option<f64>> = (0..road.points.len())
+            .map(|i| vertex_cap(&idx, &mut junctions, &roads, (ri, i)))
+            .collect();
+        caps.push(finish_caps(&raw, road.width_m * 0.5));
+    }
     for (road, cap) in roads.iter_mut().zip(caps) {
         road.half_width_m = cap;
     }

@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, LonLat};
 
+use super::width::deck_width;
 use super::{Support, SupportKind, merged_pylons};
 use crate::bridges::axis::Axis;
-use crate::bridges::typology::{class_width_m, parse_metres};
+use crate::bridges::typology::parse_metres;
 use crate::local_frame::LocalFrame;
 use crate::osm_infra::OsmWay;
 
@@ -33,7 +34,7 @@ pub(in crate::bridges) fn assemble(
     material: BridgeMaterial,
 ) -> BridgeSpec {
     let length = axis.length() as f32;
-    let deck_width_m = deck_width(deck_ways, axis);
+    let deck_width_m = deck_width(deck_ways, axis, frame);
     let pylons: Vec<&Support> = own
         .iter()
         .filter(|s| s.kind == SupportKind::Pylon)
@@ -79,19 +80,6 @@ pub(in crate::bridges) fn assemble(
         cable_sag_m: dims.cable_sag,
         ground_profile_m: Vec::new(),
     }
-}
-
-fn deck_width(deck_ways: &[&OsmWay], axis: &Axis) -> f32 {
-    let widest = deck_ways
-        .iter()
-        .map(|w| class_width_m(w))
-        .fold(0.0, f32::max);
-    let spread = if deck_ways.is_empty() {
-        0.0
-    } else {
-        (axis.v1 - axis.v0) as f32
-    };
-    (spread + widest.max(6.0)).clamp(5.0, 46.0)
 }
 
 fn dims_for(style: BridgeStyle, length: f32, ways: &[&OsmWay], pylon_h: Option<f32>) -> Dims {

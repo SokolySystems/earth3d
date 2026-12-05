@@ -16,7 +16,7 @@ fn twin_bore_portal(bores: u8) -> TunnelPortalSpec {
         width_m: 26.0,
         height_m: 9.5,
         bore_count: bores,
-        approach_len_m: 85.0,
+        approach_len_m: 60.0,
         ground_elev_m: 3.0,
         vent_tower_coord: Some(LonLat {
             lon: 20.00091,
@@ -97,4 +97,23 @@ fn nothing_hovers_above_the_headwall_crown() {
         max_portal_y < portal.y + tp.height_m + 5.0,
         "crown at {max_portal_y}"
     );
+}
+
+#[test]
+fn backing_and_wing_walls_stay_compact() {
+    let mut tp = twin_bore_portal(2);
+    tp.approach_len_m = 150.0;
+    tp.vent_tower_coord = None;
+    let mesh = generate_tunnels_mesh(std::slice::from_ref(&tp), ORIGIN);
+    let (portal, fwd, right) = portal_frame(&tp);
+    let (mut behind, mut ahead, mut side) = (0.0_f32, 0.0_f32, 0.0_f32);
+    for p in &mesh.positions {
+        let rel = Vec3::new(p[0], 0.0, p[2]) - Vec3::new(portal.x, 0.0, portal.z);
+        behind = behind.max(rel.dot(fwd));
+        ahead = ahead.max(-rel.dot(fwd));
+        side = side.max(rel.dot(right).abs());
+    }
+    assert!(behind <= 12.0, "backing runs {behind} m behind the face");
+    assert!(ahead <= 60.5, "approach runs {ahead} m");
+    assert!(side <= tp.width_m * 0.5 + 4.0, "spread {side} m");
 }

@@ -4,11 +4,11 @@ use std::path::Path;
 
 use earth3d_core::{
     BridgeSpec, BuildingRecord, GeoBbox, ImageryLayer, RoadClass, RoadSegment, SourceProvenance,
-    TunnelPortalSpec, WaterPolygon, viewer::LandmarkLine,
+    StreetLine, TunnelPortalSpec, WaterPolygon, viewer::LandmarkLine,
 };
 use earth3d_geom::{
-    ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, clip_roads_to_ring, resolve_road_overlaps,
-    runway_exclusions,
+    ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, clip_roads_to_ring,
+    drop_roads_carried_by_decks, resolve_road_overlaps, runway_exclusions,
 };
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, PortionKind, RoadIngestOptions,
@@ -50,6 +50,18 @@ impl RegionOverlays {
         std::fs::write(&path, json).map_err(|source| CliError::Io { path, source })
     }
 
+    /// Arterial and local ground streets for the street-level preset.
+    pub(super) fn street_lines(&self) -> Vec<StreetLine> {
+        self.roads
+            .iter()
+            .filter(|r| !r.is_bridge && matches!(r.class, RoadClass::Arterial | RoadClass::Local))
+            .map(|r| StreetLine {
+                major: r.class == RoadClass::Arterial,
+                points: r.points.clone(),
+            })
+            .collect()
+    }
+
     /// Bridge centrelines named from the transport data, for viewer presets. Rail portions
     /// carry line names (not structure names), so they are used only where no road bridge is.
     pub(super) fn bridge_landmarks(&self) -> Vec<LandmarkLine> {
@@ -86,7 +98,8 @@ pub(super) fn fetch_region_overlays(
     let tunnels = maybe_fetch_tunnels(sources_csv, cache_dir, bbox, sources)?;
     let waters = maybe_fetch_water(sources_csv, cache_dir, bbox, sources)?;
     let trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
-    let (roads, flagged) = maybe_fetch_segments(sources_csv, cache_dir, bbox, clip_ring, sources)?;
+    let (roads, flagged) =
+        maybe_fetch_segments(sources_csv, cache_dir, bbox, clip_ring, &bridges, sources)?;
     let imagery = verified_imagery_layers(cache_dir, bbox)?;
     Ok(RegionOverlays {
         bridges,
@@ -106,6 +119,7 @@ fn maybe_fetch_segments(
     cache_dir: &Path,
     bbox: GeoBbox,
     clip_ring: Option<&[(f64, f64)]>,
+    bridges: &[BridgeSpec],
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<(Vec<RoadSegment>, Vec<FlaggedPortion>), CliError> {
     let want_roads = requested(sources_csv, "roads");
@@ -115,38 +129,23 @@ fn maybe_fetch_segments(
     let cache = HttpCache::new(cache_dir)?;
     let dem = requested(sources_csv, "dem")
         .then(|| TerrariumDemSampler::new(cache.clone(), VIEWER_DEM_ZOOM));
+    // Bridge pieces are kept here and removed only where a modelled deck carries them.
     let opts = RoadIngestOptions {
-        skip_bridges: requested(sources_csv, "bridges"),
+        skip_bridges: false,
     };
     let (segments, mut prov) =
         fetch_overture_segments(&cache, DEFAULT_OVERTURE_STAC_URL, bbox, dem.as_ref(), opts)?;
-    let mut roads = if want_roads {
-        segments.roads
+    let roads = if want_roads {
+        tidy_roads(segments.roads, clip_ring, bridges)
     } else {
         Vec::new()
     };
-    if let Some(ring) = clip_ring {
-        roads = clip_roads_to_ring(roads, ring);
-    }
-    let before = roads.len();
-    roads = resolve_road_overlaps(roads);
-    let narrowed = roads.iter().filter(|r| !r.half_width_m.is_empty()).count();
-    println!(
-        "road overlaps: dropped {} duplicate/covered ribbons, narrowed {narrowed}; {} one-way",
-        before.saturating_sub(roads.len()),
-        roads.iter().filter(|r| r.is_oneway).count()
-    );
     prov.feature_count = roads.len();
     println!(
-        "ingested {} ground road/rail ribbons and {} bridge/tunnel portions from {} (bridge decks {})",
+        "ingested {} ground road/rail ribbons and {} bridge/tunnel portions from {}",
         roads.len(),
         segments.flagged.len(),
         prov.source,
-        if opts.skip_bridges {
-            "left to bridges layer"
-        } else {
-            "kept at ground"
-        }
     );
     sources.push(prov);
     if dem.is_some() {
@@ -159,6 +158,34 @@ fn maybe_fetch_segments(
         });
     }
     Ok((roads, segments.flagged))
+}
+
+/// Clips to the region ring, removes pieces carried by modelled decks and resolves overlaps.
+fn tidy_roads(
+    mut roads: Vec<RoadSegment>,
+    clip_ring: Option<&[(f64, f64)]>,
+    bridges: &[BridgeSpec],
+) -> Vec<RoadSegment> {
+    if let Some(ring) = clip_ring {
+        roads = clip_roads_to_ring(roads, ring);
+    }
+    let flagged = roads.iter().filter(|r| r.is_bridge).count();
+    roads = drop_roads_carried_by_decks(roads, bridges);
+    let kept_flagged = roads.iter().filter(|r| r.is_bridge).count();
+    println!(
+        "bridge-flagged road pieces: {} carried by {} modelled decks, {kept_flagged} kept at ground",
+        flagged.saturating_sub(kept_flagged),
+        bridges.len()
+    );
+    let before = roads.len();
+    roads = resolve_road_overlaps(roads);
+    let narrowed = roads.iter().filter(|r| !r.half_width_m.is_empty()).count();
+    println!(
+        "road overlaps: dropped {} duplicate/covered ribbons, narrowed {narrowed}; {} one-way",
+        before.saturating_sub(roads.len()),
+        roads.iter().filter(|r| r.is_oneway).count()
+    );
+    roads
 }
 
 /// Runway clearance zones from Overture runway centrelines near the region (runways just
