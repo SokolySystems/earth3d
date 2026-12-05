@@ -83,8 +83,10 @@ fn ramps_curving_apart_keep_a_straight_girder_marked_as_their_stand_in() {
         })
         .collect();
     assert_eq!(laid(&through), Lay::Straight);
+    // Carriageways curving apart are a girder each, along their own lines.
     let (specs, stand_ins) = ingest_osm(&through, bbox(), None);
-    assert_eq!((specs.len(), stand_ins.len()), (1, 0));
+    assert_eq!((specs.len(), stand_ins.len()), (2, 0));
+    assert!(specs.iter().all(|s| s.centerline.len() > 3));
 }
 
 #[test]

@@ -16,7 +16,7 @@ const MIN_WIDTH_M: f32 = 5.0;
 const MAX_WIDTH_M: f32 = 80.0;
 
 /// Ways whose edges are further apart than this belong to different structures.
-const MAX_GAP_M: f64 = 6.0;
+pub(super) const MAX_GAP_M: f64 = 6.0;
 /// Ways of another kind than the deck's main one widen it when together they run along at least
 /// this share of the central span: a sidewalk does, a station platform or a road passing a
 /// footbridge for a stretch does not.
