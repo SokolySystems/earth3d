@@ -2,7 +2,7 @@
 
 use super::Plan;
 use super::deck::EMBANKMENT_MAX_M;
-use crate::bridge_mesh::shape::{Frame, push_oriented_box, shade};
+use crate::bridge_mesh::shape::{Frame, push_column, push_oriented_box, shade};
 use crate::mesh::BuildingMesh;
 use glam::Vec3;
 
@@ -68,15 +68,11 @@ pub(super) fn append_pier_at(
         (plan.width * 0.3).clamp(2.4, 4.5)
     };
     for &c in columns {
-        push_oriented_box(
+        push_column(
             mesh,
             fr.at(c * plan.width, cx, 0.0),
-            fr.right,
-            Vec3::Y,
-            fr.fwd,
-            col_w,
-            h,
-            2.8,
+            (fr.right, Vec3::Y, fr.fwd),
+            (col_w, h, 2.8),
             rgba,
             fid,
         );
@@ -93,6 +89,9 @@ pub(super) fn append_pier_at(
         shade(rgba, -8),
         fid,
     );
+    if !plan.is_wet(s) {
+        return;
+    }
     push_oriented_box(
         mesh,
         fr.at(0.0, ground + 0.4, 0.0),

@@ -3,8 +3,9 @@
 mod archive;
 mod overlays;
 
+use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use earth3d_core::{
     BoundingVolume, BridgeSpec, BuildingRecord, GeoBbox, TileContent, TilesetAsset, TilesetJson,
@@ -209,6 +210,33 @@ pub fn build_3dtiles_bundle_layers(
     )
 }
 
+/// Deletes `.glb` files directly inside `exploded_dir/tiles` that this build did not write, so
+/// a rebuild into an existing directory never leaves (or publishes) tiles from an older run.
+/// Nothing outside that one directory, and nothing but regular `.glb` files, is touched.
+fn remove_orphan_tiles(
+    exploded_dir: &Path,
+    glb_payloads: &[(String, Vec<u8>)],
+) -> Result<(), PackError> {
+    let tiles_dir = exploded_dir.join("tiles");
+    let written: HashSet<PathBuf> = glb_payloads
+        .iter()
+        .map(|(rel, _)| exploded_dir.join(rel))
+        .collect();
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| PackError::Io { path, source }
+    };
+    for entry in fs::read_dir(&tiles_dir).map_err(io(&tiles_dir))? {
+        let path = entry.map_err(io(&tiles_dir))?.path();
+        let is_glb = path.extension().is_some_and(|e| e == "glb");
+        let is_file = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
+        if is_glb && is_file && !written.contains(&path) {
+            fs::remove_file(&path).map_err(io(&path))?;
+        }
+    }
+    Ok(())
+}
+
 fn write_tileset_and_3tz(
     root_tile: TilesetTile,
     bounds: GeoBbox,
@@ -221,6 +249,7 @@ fn write_tileset_and_3tz(
         let path = exploded_dir.join(rel);
         fs::write(&path, bytes).map_err(|source| PackError::Io { path, source })?;
     }
+    remove_orphan_tiles(exploded_dir, glb_payloads)?;
 
     let tileset = TilesetJson {
         asset: TilesetAsset {

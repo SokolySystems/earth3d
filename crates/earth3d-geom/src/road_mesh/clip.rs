@@ -1,7 +1,7 @@
 //! Vertex-run clipping of road centrelines to a `--clip-polygon` ring, and removal of
-//! bridge-flagged pieces that a modelled 3D deck already carries.
+//! bridge-flagged pieces that a modelled 3D deck already carries or that would lie on water.
 
-use earth3d_core::{BridgeSpec, LonLat, RoadSegment};
+use earth3d_core::{BridgeSpec, LonLat, RoadSegment, WaterPolygon};
 
 fn point_in_ring(p: LonLat, ring: &[(f64, f64)]) -> bool {
     let mut inside = false;
@@ -103,6 +103,43 @@ pub fn drop_roads_carried_by_decks(
                 })
                 .count();
             carried * 2 < road.points.len()
+        })
+        .collect()
+}
+
+fn ring_contains(ring: &[LonLat], p: LonLat) -> bool {
+    let pts: Vec<(f64, f64)> = ring.iter().map(|q| (q.lon, q.lat)).collect();
+    !pts.is_empty() && point_in_ring(p, &pts)
+}
+
+fn in_water(p: LonLat, water: &WaterPolygon) -> bool {
+    water
+        .polygon
+        .bbox()
+        .is_some_and(|b| b.contains_point(p.lon, p.lat))
+        && ring_contains(&water.polygon.exterior, p)
+        && !water.polygon.interiors.iter().any(|h| ring_contains(h, p))
+}
+
+/// Drops bridge-flagged pieces (left after [`drop_roads_carried_by_decks`]) whose vertices lie
+/// mostly inside a water polygon: with no modelled deck they would be draped onto the water.
+#[must_use]
+pub fn drop_bridge_pieces_over_water(
+    roads: Vec<RoadSegment>,
+    waters: &[WaterPolygon],
+) -> Vec<RoadSegment> {
+    roads
+        .into_iter()
+        .filter(|road| {
+            if !road.is_bridge {
+                return true;
+            }
+            let wet = road
+                .points
+                .iter()
+                .filter(|p| waters.iter().any(|w| in_water(**p, w)))
+                .count();
+            wet * 2 <= road.points.len()
         })
         .collect()
 }

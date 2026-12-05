@@ -5,7 +5,7 @@ use earth3d_core::{
     WaterPolygon, enu_to_ecef_matrix,
 };
 use earth3d_geom::{
-    generate_bridges_mesh, generate_road_tile_meshes, generate_tunnels_mesh,
+    generate_bridge_tile_meshes, generate_road_tile_meshes, generate_tunnels_mesh,
     generate_water_tile_meshes,
 };
 
@@ -20,7 +20,7 @@ pub const DEFAULT_ROAD_CELL_M: f64 = 1_500.0;
 /// Non-building layers compiled into always-loaded (pinned) leaves of the tileset root.
 #[derive(Clone, Copy, Debug)]
 pub struct OverlayLayers<'a> {
-    /// Structural 3D bridges (`tiles/bridges.glb`).
+    /// Structural 3D bridges (`tiles/bridges_<n>.glb`).
     pub bridges: &'a [BridgeSpec],
     /// Tunnel portals (`tiles/tunnels.glb`).
     pub tunnels: &'a [TunnelPortalSpec],
@@ -66,10 +66,13 @@ pub(super) fn append_overlay_leaves(
     glb_payloads: &mut Vec<(String, Vec<u8>)>,
     root_tile: &mut TilesetTile,
 ) -> Result<(), PackError> {
-    if let Some((rel, glb, tile)) = compile_bridges_leaf(layers.bridges, bounds)? {
-        glb_payloads.push((rel, glb));
-        root_tile.children.push(tile);
-    }
+    append_bridge_leaves(
+        layers.bridges,
+        layers.road_cell_m,
+        bounds,
+        glb_payloads,
+        root_tile,
+    )?;
     if let Some((rel, glb, tile)) = compile_tunnels_leaf(layers.tunnels, bounds)? {
         glb_payloads.push((rel, glb));
         root_tile.children.push(tile);
@@ -151,35 +154,28 @@ fn append_water_leaves(
     }
 }
 
-fn compile_bridges_leaf(
+/// Bridges are binned like roads: each structure goes whole into the `bridges_<n>.glb` of its
+/// midpoint, and the leaf volume is taken from the emitted vertices so it covers the full span.
+fn append_bridge_leaves(
     bridges: &[BridgeSpec],
+    cell_m: f64,
     bounds: GeoBbox,
-) -> Result<Option<(String, Vec<u8>, TilesetTile)>, PackError> {
-    if bridges.is_empty() {
-        return Ok(None);
+    glb_payloads: &mut Vec<(String, Vec<u8>)>,
+    root_tile: &mut TilesetTile,
+) -> Result<(), PackError> {
+    for (idx, tile) in generate_bridge_tile_meshes(bridges, bounds, cell_m)
+        .into_iter()
+        .enumerate()
+    {
+        let (glb, _) = encode_glb_quantized(&tile.mesh)?;
+        let rel = format!("tiles/bridges_{idx}.glb");
+        let region = bbox_to_region(tile.bounds, tile.height_range.0, tile.height_range.1);
+        root_tile
+            .children
+            .push(pinned_tile(&rel, region, tile.origin));
+        glb_payloads.push((rel, glb));
     }
-    let center = bounds.center();
-    let mesh = generate_bridges_mesh(bridges, (center.lon, center.lat, 0.0));
-    if mesh.positions.is_empty() {
-        return Ok(None);
-    }
-    let (glb, _) = encode_glb_quantized(&mesh)?;
-    let max_h = bridges
-        .iter()
-        .map(|b| f64::from(b.tower_height_m.max(b.deck_clearance_m)))
-        .fold(50.0_f64, f64::max);
-    let rel = "tiles/bridges.glb".to_string();
-    let tile = TilesetTile {
-        bounding_volume: BoundingVolume {
-            region: bbox_to_region(bounds, -5.0, max_h),
-        },
-        geometric_error: 0.0,
-        refine: Some("ADD".to_string()),
-        transform: Some(enu_to_ecef_matrix(center.lon, center.lat, 0.0)),
-        content: Some(TileContent { uri: rel.clone() }),
-        children: Vec::new(),
-    };
-    Ok(Some((rel, glb, tile)))
+    Ok(())
 }
 
 fn compile_tunnels_leaf(

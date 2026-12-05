@@ -22,21 +22,69 @@ pub(super) struct ManifestInputs<'a> {
     pub viewer: ViewerHints,
 }
 
-/// Attribution naming only providers whose data (or imagery shown by the viewer) is used.
+const OVERTURE: &str = "Overture Maps Foundation";
+const OSM: &str = "OpenStreetMap contributors";
+const NYC_OPEN_DATA: &str = "City of New York, Office of Technology and Innovation (NYC Open Data)";
+
+/// Credits each provider requires, keyed by the exact provenance component id a reader emits
+/// (combined sources such as `osm-overpass+overture-infrastructure` list every component).
+/// Local `--cityjson` / `--citygml` files carry their own terms and add nothing here.
+const PROVIDER_CREDITS: &[(&str, &[&str])] = &[
+    (
+        "overture-maps-buildings",
+        &[
+            OVERTURE,
+            OSM,
+            "Microsoft Building Footprints",
+            "Google Open Buildings",
+            "Esri Community Maps",
+        ],
+    ),
+    ("overture-maps-transportation", &[OVERTURE, OSM]),
+    ("overture-maps-water", &[OVERTURE, OSM]),
+    ("overture-maps-landcover-trees", &[OVERTURE, OSM]),
+    ("overture-maps-runways", &[OVERTURE, OSM]),
+    ("overture-infrastructure", &[OVERTURE, OSM]),
+    ("overture-segments", &[OVERTURE, OSM]),
+    ("osm-overpass", &[OSM]),
+    ("osm-pbf", &[OSM]),
+    ("nyc-opendata-footprints", &[NYC_OPEN_DATA]),
+    ("nyc-citygml-3d", &[NYC_OPEN_DATA]),
+    ("3dbag", &["\u{a9} 3DBAG by tudelft3d and 3DGI (CC BY 4.0)"]),
+];
+
+const TERRARIUM_PREFIX: &str = "aws-terrarium-dem-z";
+const TERRARIUM_CREDIT: &str = "Terrarium DEM (Mapzen / AWS Open Data)";
+
+/// Credits for one provenance id.
+fn credits_for(source_id: &str) -> Vec<&'static str> {
+    source_id
+        .split('+')
+        .flat_map(|component| {
+            if component.starts_with(TERRARIUM_PREFIX) {
+                return vec![TERRARIUM_CREDIT];
+            }
+            PROVIDER_CREDITS
+                .iter()
+                .find(|(id, _)| *id == component)
+                .map(|(_, c)| c.to_vec())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Attribution line naming exactly the providers whose data was used (in order of first use)
+/// plus the imagery the viewer shows, without duplicates.
 pub(super) fn attribution_for(sources: &[SourceProvenance], viewer: &ViewerHints) -> String {
-    let mut parts: Vec<String> = vec![
-        "Overture Maps Foundation".to_string(),
-        "OpenStreetMap contributors".to_string(),
-    ];
-    if sources.iter().any(|s| s.source.starts_with("nyc-")) {
-        parts.push("NYC Open Data".to_string());
-    }
-    if sources.iter().any(|s| s.source.contains("terrarium")) {
-        parts.push("Terrarium DEM (Mapzen / AWS Open Data)".to_string());
-    }
-    for layer in &viewer.imagery {
-        if !parts.contains(&layer.attribution) {
-            parts.push(layer.attribution.clone());
+    let mut parts: Vec<String> = Vec::new();
+    let credits = sources
+        .iter()
+        .flat_map(|s| credits_for(&s.source))
+        .map(str::to_string)
+        .chain(viewer.imagery.iter().map(|l| l.attribution.clone()));
+    for credit in credits {
+        if !credit.is_empty() && !parts.contains(&credit) {
+            parts.push(credit);
         }
     }
     parts.join(", ")
@@ -103,3 +151,6 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
         viewer: Some(inp.viewer),
     }
 }
+
+#[cfg(test)]
+mod tests;

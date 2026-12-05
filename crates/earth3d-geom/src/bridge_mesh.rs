@@ -3,6 +3,7 @@
 mod cables;
 mod generic;
 pub(crate) mod shape;
+mod tiles;
 pub(crate) mod towers;
 mod truss;
 
@@ -17,6 +18,8 @@ use earth3d_core::{
 use glam::Vec3;
 
 use crate::mesh::BuildingMesh;
+pub use tiles::{BridgeTile, generate_bridge_tile_meshes};
+
 use cables::append_suspension_cables;
 use shape::{push_oriented_box, push_prism, push_quad};
 use towers::{append_anchorages, append_bridge_towers};

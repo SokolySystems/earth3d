@@ -1,8 +1,10 @@
-//! Procedural 3D rooftop superstructures: mechanical penthouses, HVAC chillers, and NYC water tanks.
+//! Procedural 3D rooftop superstructures: mechanical penthouses and HVAC chillers everywhere,
+//! plus timber water tanks where that building tradition exists (North American cities).
 
 use earth3d_core::{
     BuildingRecord, FACADE_STYLE_COMMERCIAL_GLASS, FACADE_STYLE_LANDMARK_STONE,
     FACADE_STYLE_RESIDENTIAL_BRICK, MeshSurfaceKind, RoofShape, geodetic_to_enu,
+    style::RegionArchetype,
 };
 use glam::Vec3;
 
@@ -64,11 +66,7 @@ pub fn append_rooftop_superstructures(
     );
 
     if min_span >= 18.0 {
-        let is_water_tank = (rec.facade_style_id == FACADE_STYLE_RESIDENTIAL_BRICK
-            || rec.facade_style_id == FACADE_STYLE_LANDMARK_STONE)
-            && rec.height_m <= 105.0
-            && seed.is_multiple_of(3);
-        if is_water_tank {
+        if water_tank_allowed(rec, seed) {
             append_water_tank(cx - ox * 1.4, flat_top_y, cz - oz * 1.4, feature_id, mesh);
         } else if rec.height_m >= 32.0 {
             push_oriented_box(
@@ -85,6 +83,19 @@ pub fn append_rooftop_superstructures(
             );
         }
     }
+}
+
+/// Rooftop timber water tanks are a North American urban tradition (gravity-fed supply on
+/// masonry mid-rises); elsewhere the same roofs get HVAC equipment instead.
+fn water_tank_allowed(rec: &BuildingRecord, seed: u32) -> bool {
+    let in_tank_region = rec.footprint.centroid().is_some_and(|c| {
+        RegionArchetype::from_lon_lat(c.lon, c.lat) == RegionArchetype::NorthAmericaUrban
+    });
+    in_tank_region
+        && (rec.facade_style_id == FACADE_STYLE_RESIDENTIAL_BRICK
+            || rec.facade_style_id == FACADE_STYLE_LANDMARK_STONE)
+        && rec.height_m <= 105.0
+        && seed.is_multiple_of(3)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -210,62 +221,4 @@ fn hash_id(id: &str, seed: u32) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use earth3d_core::{BuildingClass, FootprintPolygon, LonLat, SourceTier};
-
-    #[test]
-    fn emits_penthouse_and_tank_above_flat_roof() {
-        let rec = BuildingRecord {
-            id: "prewar-flat".to_string(),
-            parent_id: None,
-            is_part: false,
-            has_parts: false,
-            tier: SourceTier::Tier1MunicipalLod2,
-            source: "test".to_string(),
-            footprint: FootprintPolygon {
-                exterior: vec![
-                    LonLat {
-                        lon: -73.9900,
-                        lat: 40.7400,
-                    },
-                    LonLat {
-                        lon: -73.9896,
-                        lat: 40.7400,
-                    },
-                    LonLat {
-                        lon: -73.9896,
-                        lat: 40.7404,
-                    },
-                    LonLat {
-                        lon: -73.9900,
-                        lat: 40.7404,
-                    },
-                ],
-                interiors: Vec::new(),
-            },
-            height_m: 48.0,
-            min_height_m: 0.0,
-            ground_elev_m: 10.0,
-            skirt_depth_m: 2.0,
-            num_floors: Some(14),
-            floor_height_m: 3.4,
-            roof_shape: RoofShape::Flat,
-            roof_height_m: 0.0,
-            roof_direction_deg: None,
-            roof_rgb: [130, 125, 120],
-            facade_rgb: None,
-            facade_style_id: FACADE_STYLE_RESIDENTIAL_BRICK,
-            class: BuildingClass::Residential,
-            explicit_lod2: None,
-        };
-        let mut mesh = BuildingMesh::default();
-        append_rooftop_superstructures(&rec, (-73.9898, 40.7402, 0.0), 58.0, None, 1, &mut mesh);
-        assert!(!mesh.positions.is_empty());
-        let max_y = mesh.positions.iter().map(|p| p[1]).fold(0.0_f32, f32::max);
-        assert!(
-            max_y > 61.0,
-            "expected penthouse above 58m roof, got {max_y}"
-        );
-    }
-}
+mod tests;

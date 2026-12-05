@@ -8,7 +8,8 @@ use earth3d_core::{
 };
 use earth3d_geom::{
     ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, clip_roads_to_ring,
-    drop_roads_carried_by_decks, resolve_road_overlaps, runway_exclusions,
+    drop_bridge_pieces_over_water, drop_roads_carried_by_decks, resolve_road_overlaps,
+    runway_exclusions,
 };
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, PortionKind, RoadIngestOptions,
@@ -98,8 +99,14 @@ pub(super) fn fetch_region_overlays(
     let tunnels = maybe_fetch_tunnels(sources_csv, cache_dir, bbox, sources)?;
     let waters = maybe_fetch_water(sources_csv, cache_dir, bbox, sources)?;
     let trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
-    let (roads, flagged) =
-        maybe_fetch_segments(sources_csv, cache_dir, bbox, clip_ring, &bridges, sources)?;
+    let (roads, flagged) = maybe_fetch_segments(
+        sources_csv,
+        cache_dir,
+        bbox,
+        clip_ring,
+        (&bridges, &waters),
+        sources,
+    )?;
     let imagery = verified_imagery_layers(cache_dir, bbox)?;
     Ok(RegionOverlays {
         bridges,
@@ -119,7 +126,7 @@ fn maybe_fetch_segments(
     cache_dir: &Path,
     bbox: GeoBbox,
     clip_ring: Option<&[(f64, f64)]>,
-    bridges: &[BridgeSpec],
+    (bridges, waters): (&[BridgeSpec], &[WaterPolygon]),
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<(Vec<RoadSegment>, Vec<FlaggedPortion>), CliError> {
     let want_roads = requested(sources_csv, "roads");
@@ -136,7 +143,7 @@ fn maybe_fetch_segments(
     let (segments, mut prov) =
         fetch_overture_segments(&cache, DEFAULT_OVERTURE_STAC_URL, bbox, dem.as_ref(), opts)?;
     let roads = if want_roads {
-        tidy_roads(segments.roads, clip_ring, bridges)
+        tidy_roads(segments.roads, clip_ring, bridges, waters)
     } else {
         Vec::new()
     };
@@ -165,17 +172,23 @@ fn tidy_roads(
     mut roads: Vec<RoadSegment>,
     clip_ring: Option<&[(f64, f64)]>,
     bridges: &[BridgeSpec],
+    waters: &[WaterPolygon],
 ) -> Vec<RoadSegment> {
     if let Some(ring) = clip_ring {
         roads = clip_roads_to_ring(roads, ring);
     }
-    let flagged = roads.iter().filter(|r| r.is_bridge).count();
+    let flagged_count = |r: &[RoadSegment]| r.iter().filter(|r| r.is_bridge).count();
+    let flagged = flagged_count(&roads);
     roads = drop_roads_carried_by_decks(roads, bridges);
-    let kept_flagged = roads.iter().filter(|r| r.is_bridge).count();
+    let unmodelled = flagged_count(&roads);
+    roads = drop_bridge_pieces_over_water(roads, waters);
+    let kept = flagged_count(&roads);
     println!(
-        "bridge-flagged road pieces: {} carried by {} modelled decks, {kept_flagged} kept at ground",
-        flagged.saturating_sub(kept_flagged),
-        bridges.len()
+        "bridge-flagged road pieces: {} carried by {} modelled decks, {} over water without a \
+         deck dropped, {kept} kept at ground",
+        flagged.saturating_sub(unmodelled),
+        bridges.len(),
+        unmodelled.saturating_sub(kept)
     );
     let before = roads.len();
     roads = resolve_road_overlaps(roads);

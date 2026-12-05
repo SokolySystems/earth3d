@@ -209,6 +209,41 @@ pub(crate) fn push_oriented_box(
     rgba: [u8; 4],
     fid: u32,
 ) {
+    push_box(
+        mesh,
+        center,
+        (right, up, fwd),
+        (size_r, size_u, size_f),
+        rgba,
+        fid,
+        true,
+    );
+}
+
+/// Box standing on `up` without its top and bottom faces, for columns whose ends are buried
+/// in the footing above and the pier cap below.
+pub(crate) fn push_column(
+    mesh: &mut BuildingMesh,
+    center: Vec3,
+    frame: (Vec3, Vec3, Vec3),
+    size: (f32, f32, f32),
+    rgba: [u8; 4],
+    fid: u32,
+) {
+    push_box(mesh, center, frame, size, rgba, fid, false);
+}
+
+/// Box whose two `up`-axis end caps are optional; slender members skip them because the ends
+/// are hidden by joints or too small to see.
+fn push_box(
+    mesh: &mut BuildingMesh,
+    center: Vec3,
+    (right, up, fwd): (Vec3, Vec3, Vec3),
+    (size_r, size_u, size_f): (f32, f32, f32),
+    rgba: [u8; 4],
+    fid: u32,
+    caps: bool,
+) {
     let hr = right.normalize_or_zero() * (size_r * 0.5);
     let hu = up.normalize_or_zero() * (size_u * 0.5);
     let hf = fwd.normalize_or_zero() * (size_f * 0.5);
@@ -232,6 +267,9 @@ pub(crate) fn push_oriented_box(
         {
             push_quad(mesh, [a0, a1, b1, b0], uv, rgba, MeshSurfaceKind::Wall, fid);
         }
+    }
+    if !caps {
+        return;
     }
     push_quad(mesh, top, uv, rgba, MeshSurfaceKind::Roof, fid);
     push_quad(
@@ -263,7 +301,54 @@ pub(crate) fn push_prism(
     let ref_up = if dir.y.abs() > 0.92 { Vec3::X } else { Vec3::Y };
     let r_ax = dir.cross(ref_up).normalize_or_zero();
     let f_ax = r_ax.cross(dir).normalize_or_zero();
-    push_oriented_box(mesh, (a + b) * 0.5, r_ax, dir, f_ax, wx, len, wz, rgba, fid);
+    let caps = wx.max(wz) > SLENDER_MAX_M;
+    push_box(
+        mesh,
+        (a + b) * 0.5,
+        (r_ax, dir, f_ax),
+        (wx, len, wz),
+        rgba,
+        fid,
+        caps,
+    );
+}
+
+/// Members up to this thickness are drawn without end caps.
+const SLENDER_MAX_M: f32 = 0.9;
+
+/// Long-run railing between `a` and `b`: the top and the face away from `outer_sgn` (the side
+/// whose sign matches the outer edge is left to the fascia), without end caps or an underside.
+pub(crate) fn push_rail(
+    mesh: &mut BuildingMesh,
+    (a, b): (Vec3, Vec3),
+    (wx, wz): (f32, f32),
+    outer_sgn: f32,
+    rgba: [u8; 4],
+    fid: u32,
+) {
+    let axis = b - a;
+    if axis.length() < 0.05 {
+        return;
+    }
+    let dir = axis.normalize_or_zero();
+    let r_ax = dir.cross(Vec3::Y).normalize_or_zero();
+    let f_ax = r_ax.cross(dir).normalize_or_zero();
+    let (hr, hf) = (r_ax * (wx * 0.5), f_ax * (wz * 0.5));
+    let corners = [(-1.0_f32, 1.0_f32), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    let at = |p: Vec3, c: (f32, f32)| p + hr * c.0 + hf * c.1;
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    for (i, c0) in corners.iter().enumerate() {
+        let Some(c1) = corners.get((i + 1) % 4) else {
+            continue;
+        };
+        // Faces: top (c0->c1 at +f), +r side, bottom (skipped), -r side.
+        let outer = (i == 1 && outer_sgn > 0.0) || (i == 3 && outer_sgn < 0.0);
+        if i == 2 || outer {
+            continue;
+        }
+        let q = [at(a, *c0), at(b, *c0), at(b, *c1), at(a, *c1)];
+        push_quad(mesh, q, uv, rgba, MeshSurfaceKind::Wall, fid);
+    }
 }
 
 /// Appends one flat-shaded quad (two triangles).

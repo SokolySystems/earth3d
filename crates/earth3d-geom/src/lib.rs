@@ -14,8 +14,8 @@ pub mod tunnel_mesh;
 pub mod water_mesh;
 
 pub use bridge_mesh::{
-    BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, generate_bridges_mesh,
-    suppress_buildings_overlapping_bridges,
+    BRIDGE_DECK_ALPHA, BRIDGE_STRUCT_ALPHA, BridgeTile, generate_bridge_tile_meshes,
+    generate_bridges_mesh, suppress_buildings_overlapping_bridges,
 };
 pub use clearance::{
     ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, apply_airport_clearance, runway_exclusions,
@@ -26,7 +26,8 @@ pub use fuse::{FusionReport, fuse_buildings};
 pub use mesh::{BuildingMesh, SPIRE_ACCENT_ALPHA, generate_tile_mesh};
 pub use road_mesh::{
     DECK_MATCH_SLACK_M, ONEWAY_CLASS_OFFSET, RoadMesh, RoadTile, clip_roads_to_ring,
-    drop_roads_carried_by_decks, generate_road_tile_meshes, resolve_road_overlaps,
+    drop_bridge_pieces_over_water, drop_roads_carried_by_decks, generate_road_tile_meshes,
+    resolve_road_overlaps,
 };
 pub use roofer::run_roofer_tile;
 pub use tunnel_mesh::{TUNNEL_BORE_ALPHA, generate_tunnels_mesh};

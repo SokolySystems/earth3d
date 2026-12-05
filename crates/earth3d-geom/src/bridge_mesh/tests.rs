@@ -1,7 +1,7 @@
 use super::*;
 use earth3d_core::BridgeMaterial;
 
-fn stone_suspension() -> BridgeSpec {
+pub(super) fn stone_suspension() -> BridgeSpec {
     BridgeSpec {
         id: "test-bk".to_string(),
         name: "Stone suspension fixture".to_string(),

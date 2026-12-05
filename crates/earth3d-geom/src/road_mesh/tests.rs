@@ -357,3 +357,43 @@ fn only_bridge_pieces_on_a_modelled_deck_are_dropped() {
     let ids: Vec<&str> = kept.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids, ["unmodelled", "beside", "under"]);
 }
+
+#[test]
+fn unmodelled_bridge_pieces_over_water_are_dropped() {
+    let river = earth3d_core::WaterPolygon {
+        id: "river".to_string(),
+        class: earth3d_core::WaterClass::River,
+        is_salt: false,
+        elev_m: 0.0,
+        polygon: earth3d_core::FootprintPolygon {
+            exterior: vec![
+                at(0.0, -50.0),
+                at(200.0, -50.0),
+                at(200.0, 50.0),
+                at(0.0, 50.0),
+            ],
+            interiors: Vec::new(),
+        },
+    };
+    let bridge = |id: &str, north_m: f64| {
+        let mut r = named(
+            id,
+            road(east_line(north_m, 20.0, 180.0), 6.0, RoadClass::Local),
+        );
+        r.is_bridge = true;
+        r
+    };
+    let roads = vec![
+        bridge("over-river", 0.0),
+        // Overpass on land, north of the river.
+        bridge("overpass", 300.0),
+        // Ordinary quay road along the water's edge stays whatever it touches.
+        named(
+            "quay",
+            road(east_line(0.0, 20.0, 180.0), 6.0, RoadClass::Local),
+        ),
+    ];
+    let kept = drop_bridge_pieces_over_water(roads, core::slice::from_ref(&river));
+    let ids: Vec<&str> = kept.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["overpass", "quay"]);
+}
