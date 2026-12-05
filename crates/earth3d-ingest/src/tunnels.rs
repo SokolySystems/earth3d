@@ -3,7 +3,7 @@
 //!
 //! No tunnel is named in code; portals exist only where ingested tunnel-flagged roads end.
 
-use earth3d_core::{GeoBbox, RoadSegment, SourceProvenance, TunnelPortalSpec};
+use earth3d_core::{GeoBbox, LonLat, RoadSegment, SourceProvenance, TunnelPortalSpec};
 
 use crate::http_cache::HttpCache;
 use crate::osm_infra::{fetch_osm_infra, short};
@@ -13,6 +13,7 @@ use crate::raster::TerrariumDemSampler;
 
 mod approach;
 mod chains;
+mod ground;
 mod sources;
 
 #[cfg(test)]
@@ -32,7 +33,8 @@ pub fn portals_from_ways(
     let mut portals = chains::portals(ways, bbox);
     if let Some(dem) = dem {
         for p in &mut portals {
-            if let Some(h) = dem.sample_elevation_m(p.portal_coord.lon, p.portal_coord.lat) {
+            let sample = |c: LonLat| dem.sample_elevation_m(c.lon, c.lat);
+            if let Some(h) = ground::robust_ground_m(&sample, p.portal_coord) {
                 p.ground_elev_m = h.max(1.2);
             }
         }

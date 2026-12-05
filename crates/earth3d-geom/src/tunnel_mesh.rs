@@ -1,10 +1,12 @@
 //! 3D tunnel portals: arched headwalls over dark bores, tapered wing walls, an earth berm, and vent towers.
 
+mod clearance;
 mod portal;
 
 #[cfg(test)]
 mod tests;
 
+pub use clearance::suppress_buildings_overlapping_tunnel_approaches;
 use earth3d_core::{TunnelPortalSpec, TunnelStyle, geodetic_to_enu};
 use glam::Vec3;
 

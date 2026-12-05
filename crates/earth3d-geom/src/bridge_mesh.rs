@@ -6,6 +6,7 @@ pub(crate) mod shape;
 mod tiles;
 pub(crate) mod towers;
 mod truss;
+mod water_cutouts;
 
 #[cfg(test)]
 pub(crate) mod raycast;
@@ -19,6 +20,7 @@ use glam::Vec3;
 
 use crate::mesh::BuildingMesh;
 pub use tiles::{BridgeTile, generate_bridge_tile_meshes};
+pub use water_cutouts::drop_water_cutouts_under_bridges;
 
 use cables::append_suspension_cables;
 use shape::{push_oriented_box, push_prism, push_quad};

@@ -8,8 +8,8 @@ use earth3d_core::{
 };
 use earth3d_geom::{
     ExclusionPolygon, RUNWAY_CLEARANCE_HALF_WIDTH_M, clip_roads_to_ring,
-    drop_bridge_pieces_over_water, drop_roads_carried_by_decks, resolve_road_overlaps,
-    runway_exclusions,
+    drop_bridge_pieces_over_water, drop_roads_carried_by_decks, drop_water_cutouts_under_bridges,
+    resolve_road_overlaps, runway_exclusions, suppress_buildings_overlapping_tunnel_approaches,
 };
 use earth3d_ingest::{
     DEFAULT_OVERTURE_STAC_URL, FlaggedPortion, HttpCache, PortionKind, RoadIngestOptions,
@@ -97,7 +97,15 @@ pub(super) fn fetch_region_overlays(
 ) -> Result<RegionOverlays, CliError> {
     let bridges = maybe_fetch_bridges(sources_csv, cache_dir, bbox, fused, sources)?;
     let tunnels = maybe_fetch_tunnels(sources_csv, cache_dir, bbox, sources)?;
-    let waters = maybe_fetch_water(sources_csv, cache_dir, bbox, sources)?;
+    let cleared = suppress_buildings_overlapping_tunnel_approaches(fused, &tunnels);
+    if cleared > 0 {
+        println!("cleared {cleared} building footprints from tunnel portal approaches");
+    }
+    let mut waters = maybe_fetch_water(sources_csv, cache_dir, bbox, sources)?;
+    let flooded = drop_water_cutouts_under_bridges(&mut waters, &bridges);
+    if flooded > 0 {
+        println!("flooded {flooded} water cutouts beneath modelled bridge decks");
+    }
     let trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
     let (roads, flagged) = maybe_fetch_segments(
         sources_csv,

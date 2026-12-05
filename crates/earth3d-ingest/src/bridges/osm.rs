@@ -4,15 +4,18 @@
 //! the same code serves every city.
 
 mod assemble;
+mod pylon;
 mod width;
 
 use earth3d_core::{BridgeMaterial, BridgeSpec, BridgeStyle, GeoBbox};
 
 use self::assemble::assemble;
+use self::pylon::infer_pylon;
 use super::axis::Axis;
 use super::cluster::{Item, cluster};
 use super::typology::{
-    Resolved, declared, default_material, parse_material, parse_metres, resolve, suspension_for,
+    Declared, Resolved, declared, default_material, parse_material, parse_metres, resolve,
+    suspension_for,
 };
 use crate::local_frame::LocalFrame;
 use crate::osm_infra::OsmWay;
@@ -166,8 +169,18 @@ fn build_one(
     if axis.length() < MIN_SPAN_M {
         return None;
     }
-    own.sort_by(|a, b| axis.to_uv(a.xy).0.total_cmp(&axis.to_uv(b.xy).0));
     let ways: Vec<&OsmWay> = members.iter().map(|m| m.way).collect();
+    let cable_declared = matches!(
+        declared(&ways),
+        Some(Declared::Suspension | Declared::CableStayed)
+    );
+    if cable_declared
+        && !own.iter().any(|s| s.kind == SupportKind::Pylon)
+        && let Some(p) = infer_pylon(&own, axis)
+    {
+        own.push(p);
+    }
+    own.sort_by(|a, b| axis.to_uv(a.xy).0.total_cmp(&axis.to_uv(b.xy).0));
     let pylons: Vec<&Support> = own
         .iter()
         .filter(|s| s.kind == SupportKind::Pylon)

@@ -242,3 +242,95 @@ fn link_ramps_do_not_widen_the_deck() {
         b.deck_width_m
     );
 }
+
+fn pier(id: i64, east_m: f64) -> OsmWay {
+    let c = (east_m, 3.0);
+    way(
+        id,
+        &[("bridge:support", "pier"), ("building", "yes")],
+        &[
+            (c.0 - 6.0, c.1 - 6.0),
+            (c.0 + 6.0, c.1 - 6.0),
+            (c.0 + 6.0, c.1 + 6.0),
+            (c.0 - 6.0, c.1 + 6.0),
+            (c.0 - 6.0, c.1 - 6.0),
+        ],
+    )
+}
+
+#[test]
+fn unmapped_pylon_is_placed_where_the_long_span_meets_the_short_ones() {
+    let ways = [
+        deck(1, 0.0, 700.0, &[("bridge:structure", "cable-stayed")]),
+        pier(2, 450.0),
+        pier(3, 542.0),
+        pier(4, 616.0),
+    ];
+    let b = one(&ways);
+    assert_eq!(b.style, BridgeStyle::CableStayed);
+    assert_eq!(b.tower_coords.len(), 1, "{:?}", b.tower_coords);
+    let f = b.tower_fractions.first().copied().unwrap_or(0.0);
+    assert!((f - 450.0 / 700.0).abs() < 0.03, "{f}");
+}
+
+#[test]
+fn evenly_spaced_piers_do_not_invent_a_pylon() {
+    let ways = [
+        deck(1, 0.0, 700.0, &[("bridge:structure", "cable-stayed")]),
+        pier(2, 175.0),
+        pier(3, 350.0),
+        pier(4, 525.0),
+    ];
+    let b = one(&ways);
+    assert!(b.tower_coords.is_empty(), "{:?}", b.tower_coords);
+}
+
+#[test]
+fn a_long_span_between_two_piers_is_symmetric_and_gets_no_single_pylon() {
+    let ways = [
+        deck(1, 0.0, 700.0, &[("bridge:structure", "cable-stayed")]),
+        pier(2, 100.0),
+        pier(3, 600.0),
+    ];
+    let b = one(&ways);
+    assert!(b.tower_coords.is_empty(), "{:?}", b.tower_coords);
+}
+
+#[test]
+fn pylon_goes_at_the_short_span_end_of_an_interior_long_span() {
+    let ways = [
+        deck(1, 0.0, 714.0, &[("bridge:structure", "suspension")]),
+        pier(2, 175.0),
+        pier(3, 455.0),
+        pier(4, 560.0),
+        pier(5, 625.0),
+    ];
+    let b = one(&ways);
+    assert_eq!(b.style, BridgeStyle::CableStayed);
+    let f = b.tower_fractions.first().copied().unwrap_or(0.0);
+    assert!((f - 455.0 / 714.0).abs() < 0.03, "{f}");
+}
+
+#[test]
+fn stacked_decks_named_by_level_are_one_bridge_on_shared_towers() {
+    let ways = [
+        deck(
+            1,
+            0.0,
+            1000.0,
+            &[("name", "Test Bridge Upper Level"), ("layer", "2")],
+        ),
+        deck(
+            2,
+            1.0,
+            1000.0,
+            &[("name", "Test Bridge Lower Level"), ("layer", "1")],
+        ),
+        outline(3, "suspension", 1000.0),
+        pylon(4, 250.0, &[("material", "steel")]),
+        pylon(5, 750.0, &[("material", "steel")]),
+    ];
+    let b = one(&ways);
+    assert_eq!(b.style, BridgeStyle::SteelSuspension);
+    assert_eq!(b.tower_coords.len(), 2);
+}

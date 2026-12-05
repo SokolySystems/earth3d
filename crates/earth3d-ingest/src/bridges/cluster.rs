@@ -147,11 +147,37 @@ fn shared_name(items: &[Item<'_>], a: &[usize], b: &[usize]) -> bool {
         g.iter()
             .filter_map(|&i| items.get(i))
             .filter(|it| !it.is_outline)
-            .filter_map(|it| name_of(it).map(str::to_string))
+            .filter_map(|it| name_of(it).map(base_name))
             .collect()
     };
     let nb = names(b);
     names(a).iter().any(|n| nb.contains(n))
+}
+
+/// Level and direction qualifiers that distinguish decks of one structure, not different bridges.
+const DECK_QUALIFIERS: [&str; 12] = [
+    "upper",
+    "lower",
+    "level",
+    "deck",
+    "eastbound",
+    "westbound",
+    "northbound",
+    "southbound",
+    "inbound",
+    "outbound",
+    "1",
+    "2",
+];
+
+/// Lower-cased name without trailing deck qualifiers ("X Bridge Upper Level" -> "x bridge").
+fn base_name(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let mut words: Vec<&str> = lower.split_whitespace().collect();
+    while words.len() > 1 && words.last().is_some_and(|w| DECK_QUALIFIERS.contains(w)) {
+        words.pop();
+    }
+    words.join(" ")
 }
 
 fn should_merge(items: &[Item<'_>], a: &[usize], b: &[usize]) -> bool {
