@@ -6,24 +6,24 @@ To scale `earth3d` reliably from New York City to every urban corridor on Earth 
 
 1. Run `earth3d coverage` to inspect existing catalog slugs and bounding boxes.
 2. Verify upstream open data availability and copyleft/public-domain compatibility (`ODbL-1.0`, `CC-BY-4.0`, `CC0`, or municipal open terms):
-   - **Buildings (`Tier 0`..`Tier 3`)**: Always start from **Overture Maps** (`overture` source via STAC GeoParquet Range requests) for global baseline footprints and `building_part`s, then add municipal LoD2 CityGML (`--citygml`) or CityJSON (`--cityjson`) if the city is `L3`.
-   - **Aerial Orthophoto**: Identify the city's `{z}/{y}/{x}` or WMTS endpoint with CORS enabled (e.g. `USGSImageryOnly` for US, `PDOK Luchtfoto` for Netherlands, `GSI Ortho` for Japan, `IGN BD ORTHO` for France).
-   - **Water, Bridges & Tunnels**: Enable `water,bridges,tunnels,trees` in `--sources` to fuse Overture `base/water` vector polygons (`water_*.glb`), Overture `base/land_cover` canopy scatter (`trees.json`), curated & 2D PCA-oriented `base/infrastructure` 3D bridges (`bridges.glb`), and OSM/curated 3D tunnel portals & approaches (`tunnels.glb`) while automatically suppressing overlapping municipal bridge towers (`suppress_buildings_overlapping_bridges`). See [**EPS-1 Photorealism Standard**](./photorealism-standard.md) for the full fidelity spec.
+   - **Buildings (`Tier 0`..`Tier 3`)**: Always start from **Overture Maps** (`overture` source via STAC GeoParquet Range requests) for global baseline footprints and `building_part`s, then add municipal LoD2 if the city is `L3`: `3dbag` in `--sources` anywhere in the Netherlands, or local CityGML (`--citygml`) / CityJSON (`--cityjson`) files, whose declared coordinate reference system is honoured.
+   - **Aerial Orthophoto**: The build picks verified open imagery for the region from the per-country registry in `crates/earth3d-core/src/coverage/imagery.rs` (`USGSImageryOnly` for the US, `PDOK Luchtfoto` for the Netherlands) and records it in the manifest's `viewer` hints. To cover a new country, add its CORS-enabled `{z}/{x}/{y}` endpoint there; regions without one render on a procedural ground.
+   - **Roads, Water, Bridges, Tunnels & Trees**: Enable `roads,water,bridges,tunnels,trees` in `--sources` to add Overture `transportation/segment` road ribbons (`roads_*.glb`), Overture `base/water` vector polygons (`water_*.glb`), Overture `base/land_cover` canopy scatter (`trees.json`), and bridges and tunnel portals derived from OpenStreetMap and Overture tags (`bridges.glb`, `tunnels.glb`). Nothing is entered by hand per city. See [**EPS-1 Photorealism Standard**](./photorealism-standard.md) for the full fidelity spec.
 
-## Stage 2 — Register Preset in `earth3d-core`
+## Stage 2 — Register Preset in `earth3d-core` (optional)
 
-Add any new recurring corridor to `GLOBAL_COVERAGE_CATALOG` in `crates/earth3d-core/src/coverage.rs` (`#![no_std]` + `alloc`) and optional clipping hull in `crates/earth3d-core/src/manifest.rs`. Both `earth3d coverage` and `earth3d build-region --region <slug>` read from the same canonical Rust registry.
+Any place builds directly from `--bbox W,S,E,N --slug <slug>`. Add a recurring corridor to `GLOBAL_COVERAGE_CATALOG` in `crates/earth3d-core/src/coverage.rs` (`#![no_std]` + `alloc`) and optional clipping hull in `crates/earth3d-core/src/manifest.rs`. Both `earth3d coverage` and `earth3d build-region --region <slug>` read from the same canonical Rust registry.
 
 ## Stage 3 — Mechanically Build Corridor (`--clip-polygon`) or Concentric Rings
 
 Either clip a whole island/metro cleanly with `--clip-polygon` (with `water,trees,bridges`) or split ultra-dense metros into hero + outer rings so deployed artifacts fit cleanly in GitHub Pages and GPU budgets:
 
 ```bash
-# Single-command Whole Corridor build (e.g. Whole Manhattan + 7 Bridges + Tunnels + Vector Water + Trees)
+# Single-command whole corridor build (Manhattan)
 ./target/release/earth3d build-region \
   --region nyc-manhattan \
   --clip-polygon manhattan-corridor \
-  --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,tunnels,dem,imagery \
+  --sources overture,nyc-opendata,nyc-citygml,water,trees,bridges,tunnels,roads,dem,imagery \
   --cache-dir cache \
   --out-dir dist/nyc-manhattan
 
@@ -37,13 +37,18 @@ Either clip a whole island/metro cleanly with `--clip-polygon` (with `water,tree
   --out-dir dist/nyc-context
 ```
 
-For CityJSON / PLATEAU CityGML cities (`L3`), run `ingest` first and pass local LoD2 files:
+The same command builds an LoD2 city elsewhere, with no preset and no manual downloads:
 
 ```bash
-earth3d ingest --region nl-amsterdam --cityjson cache/amsterdam.city.jsonl --out dist/nl-amsterdam-in
-earth3d build-3dtiles --in dist/nl-amsterdam-in --out dist/nl-amsterdam/buildings.3tz --tileset-dir dist/nl-amsterdam/3dtiles
-earth3d build-pmtiles --in dist/nl-amsterdam-in --out dist/nl-amsterdam/buildings.pmtiles
+# Central Rotterdam: 3DBAG LoD2 + Overture + PDOK orthophoto
+./target/release/earth3d build-region \
+  --bbox 4.465,51.903,4.500,51.925 --slug rotterdam-centre \
+  --sources overture,3dbag,water,trees,bridges,tunnels,roads,dem,imagery \
+  --cache-dir cache \
+  --out-dir dist/rotterdam-centre
 ```
+
+For other LoD2 cities, pass downloaded files with `--cityjson <file>` or `--citygml <file>` (repeatable) to the same command.
 
 ## Stage 4 — Automated Quality & Determinism Gates
 
@@ -66,5 +71,5 @@ earth3d inspect --tz dist/<slug>/buildings.3tz
    earth3d export-catalog --dist dist --out-dir site_out --base-url https://cdn.example.com/earth3d --pack-prefix data
    earth3d download-pack --catalog https://cdn.example.com/earth3d/data/catalog.json --region <slug> --out-dir ./offline_packs/<slug>
    ```
-2. Open `photoreal-viewer.html?region=<slug>` and check console errors, shadows, rooftop superstructures, bridge alignments, tunnel portals, and water shorelines.
+2. Open `photoreal-viewer.html?region=<slug>`; it reads bounds, imagery and camera presets from the region's `manifest.json`. Step through the generated presets and check console errors, roads, bridges, tunnel portals, and water shorelines.
 3. Promote the region's `ReadinessLevel` in `GLOBAL_COVERAGE_CATALOG` (e.g. `L2 -> L3` or `L3 -> L4`) and rebuild the mdBook coverage atlas.

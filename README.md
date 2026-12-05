@@ -44,6 +44,14 @@ cargo run --release -p earth3d-cli -- build-region \
   --out-dir dist/nyc-corridor \
   --sources overture,nyc-opendata,dem,imagery
 
+# Build any place on Earth from a bounding box (here central Rotterdam with 3DBAG LoD2,
+# roads, water, trees, bridges and tunnels; drop `3dbag` outside the Netherlands)
+cargo run --release -p earth3d-cli -- build-region \
+  --bbox 4.465,51.903,4.500,51.925 --slug rotterdam-centre \
+  --cache-dir cache \
+  --out-dir dist/rotterdam-centre \
+  --sources overture,3dbag,water,trees,bridges,tunnels,roads,dem,imagery
+
 # Inspect generated artifacts and verify SHA-256 digests
 cargo run --release -p earth3d-cli -- inspect \
   --pmtiles dist/nyc-midtown/buildings.pmtiles \
