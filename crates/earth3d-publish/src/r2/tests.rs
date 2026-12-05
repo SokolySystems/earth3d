@@ -58,3 +58,18 @@ fn put_signature_matches_an_independent_sigv4_implementation() {
         "ffd5865499e7eb539fd465d62b879df6acdc074573cdf83adefbbd4bb1d35890"
     );
 }
+
+#[test]
+fn r2_credentials_of_the_wrong_shape_are_named_before_any_upload() {
+    let host = "acct.r2.cloudflarestorage.com";
+    let id = "0123456789abcdef0123456789abcdef";
+    let secret = id.repeat(2);
+    assert!(check_r2_credential_shape(host, host, id, &secret).is_ok());
+    let token_as_secret =
+        check_r2_credential_shape(host, host, id, "AbCdEf-token_value_40_chars_long_xxxxxxxx");
+    assert!(format!("{token_as_secret:?}").contains("R2_SECRET_ACCESS_KEY"));
+    let bad_id = check_r2_credential_shape(host, host, "short", &secret);
+    assert!(format!("{bad_id:?}").contains("R2_ACCESS_KEY_ID"));
+    // Other S3-compatible stores use other key formats.
+    assert!(check_r2_credential_shape("s3.example.com", "x", "AKIAEXAMPLE", "any").is_ok());
+}

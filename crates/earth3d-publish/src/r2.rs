@@ -185,6 +185,7 @@ pub fn upload_to_r2(
 ) -> Result<usize, PublishError> {
     let target = resolve_target(&cfg.endpoint, &cfg.bucket);
     let (access_key, secret_key) = (access_key.trim(), secret_key.trim());
+    check_r2_credential_shape(&target.host, &cfg.endpoint, access_key, secret_key)?;
     let mut uploaded = 0_usize;
 
     for item in items {
@@ -228,6 +229,32 @@ pub fn upload_to_r2(
         }
     }
     Ok(uploaded)
+}
+
+/// Cloudflare issues a 32-hex access key id and a 64-hex secret; the API token value pasted in
+/// their place is accepted by nothing and only surfaces as a signature mismatch on the first PUT.
+fn check_r2_credential_shape(
+    host: &str,
+    endpoint: &str,
+    access_key: &str,
+    secret_key: &str,
+) -> Result<(), PublishError> {
+    if !host.ends_with(".r2.cloudflarestorage.com") {
+        return Ok(());
+    }
+    let is_hex = |v: &str, len: usize| v.len() == len && v.bytes().all(|b| b.is_ascii_hexdigit());
+    let problem = if !is_hex(access_key, 32) {
+        "R2_ACCESS_KEY_ID is not a 32-character hex Access Key ID"
+    } else if !is_hex(secret_key, 64) {
+        "R2_SECRET_ACCESS_KEY is not a 64-character hex Secret Access Key \
+         (the API token value is a different string)"
+    } else {
+        return Ok(());
+    };
+    Err(PublishError::R2 {
+        url: endpoint.trim().to_string(),
+        reason: problem.to_string(),
+    })
 }
 
 /// Where path-style requests for one bucket go.
