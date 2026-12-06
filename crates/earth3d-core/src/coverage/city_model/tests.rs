@@ -60,6 +60,22 @@ fn lyon_resolves_to_the_metropolitan_photomesh_served_upstream() {
 }
 
 #[test]
+fn helsinki_resolves_to_the_city_mesh_served_upstream_at_sea_level_heights() {
+    assert_eq!(
+        ids(24.925, 60.158, 24.965, 60.180),
+        ["helsinki-3d-mesh-2024"]
+    );
+    let mesh = HELSINKI_3D_MESH_2024.layer(CityModelRole::Mesh);
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Upstream));
+    assert_eq!(
+        HELSINKI_3D_MESH_2024.height_reference,
+        HeightReference::SeaLevelOnEllipsoid
+    );
+    assert!(HELSINKI_3D_MESH_2024.attribution.contains("CC BY 4.0"));
+    assert!(ids(24.60, 60.15, 24.70, 60.20).is_empty(), "Espoo");
+}
+
+#[test]
 fn every_registered_layer_fits_the_scene_without_a_vertical_correction() {
     // A layer drawn beside generated terrain must share its sea-level convention; only a
     // whole-scene mesh may carry true ellipsoidal heights.

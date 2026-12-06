@@ -15,10 +15,13 @@ mod legacy_gltf;
 mod merge;
 mod modernize;
 mod plan;
+mod survey;
 #[cfg(test)]
 mod tests;
 mod untextured;
 mod upstream;
+mod vertices;
+mod volume;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -149,7 +152,7 @@ pub fn mirror_city_model_layer(
             ),
         ));
     }
-    let Some(plan) = plan_tileset(cache, layer.tileset_url, bbox, Nested::Inline)? else {
+    let Some(plan) = plan_mirror(cache, layer.tileset_url, bbox)? else {
         return Ok(None);
     };
     reset_dir(layer_dir)?;
@@ -350,6 +353,7 @@ fn write_tileset(
         asset: TilesetAsset {
             version: "1.1".to_string(),
             tileset_version: Some(source.id.to_string()),
+            gltf_up_axis: None,
         },
         geometric_error: plan.geometric_error,
         root,

@@ -8,11 +8,9 @@ use earth3d_core::{
     TilesetAsset, TilesetJson, TilesetTile,
 };
 
-use super::container::unwrap_tile;
 use super::error::{CityModelError, io_error, reset_dir};
-use super::frame::{add3, ecef_to_geodetic, y_up_to_z_up};
-use super::legacy_gltf::LegacyGltf;
-use super::plan::{Nested, PlannedTile, is_tileset_reference, plan_tileset};
+use super::plan::{Nested, PlannedTile, plan_tileset};
+use super::survey::{ground_height_at, height_range, is_model};
 use crate::http_cache::HttpCache;
 
 /// What indexing one upstream layer produced.
@@ -25,13 +23,17 @@ pub struct IndexedLayer {
     /// Bytes of the index written.
     pub size_bytes: u64,
     /// Ellipsoidal height of the ground at the region's centre, measured on the layer's
-    /// finest tile there; `None` when that tile could not be read.
+    /// finest tile there; `None` when no tile there has a model whose vertices can be read.
     pub ground_height_m: Option<f64>,
     /// Lowest and highest ellipsoidal height of the layer over the region, with the margin
-    /// of the level it was measured on; `None` when no model could be read.
+    /// of the level it was measured on; `None` when no model's vertices can be read over the
+    /// region.
     pub height_range_m: Option<[f64; 2]>,
 }
 
+/// The index tile of a planned tile. Its volume is a region whatever the publisher wrote,
+/// which a tile transform does not move; the transform is kept because it still places the
+/// tile's content and everything in the publisher's documents below it.
 fn to_index_tile(tile: &PlannedTile) -> TilesetTile {
     TilesetTile {
         bounding_volume: BoundingVolume {
@@ -39,121 +41,14 @@ fn to_index_tile(tile: &PlannedTile) -> TilesetTile {
         },
         geometric_error: tile.geometric_error,
         refine: tile.refine.clone(),
-        transform: None,
+        transform: tile.transform,
         content: tile.content_url.clone().map(|uri| TileContent { uri }),
         children: tile.children.iter().map(to_index_tile).collect(),
     }
 }
 
-fn is_model(tile: &PlannedTile) -> bool {
-    tile.content_url
-        .as_deref()
-        .is_some_and(|url| !is_tileset_reference(url))
-}
-
-/// The finest tile with a model whose region contains `(lon, lat)`.
-fn finest_model_at(root: &PlannedTile, lon: f64, lat: f64) -> Option<&PlannedTile> {
-    let mut found = None;
-    let mut tile = root;
-    loop {
-        if is_model(tile) {
-            found = Some(tile);
-        }
-        let Some(child) = tile
-            .children
-            .iter()
-            .find(|c| c.extent().contains_point(lon, lat))
-        else {
-            return found;
-        };
-        tile = child;
-    }
-}
-
-/// Share of a tile's vertices taken to lie at or below the ground: low enough to ignore
-/// roofs and trees, high enough to ignore the odd vertex below a quay or in a light well.
-const GROUND_PERCENTILE: f64 = 0.10;
-
-/// Geodetic `(lon°, lat°, height)` of every vertex of the tile at `url` (binary glTF 1.0 in
-/// a `b3dm`).
-fn tile_vertices(cache: &HttpCache, url: &str) -> Result<Vec<(f64, f64, f64)>, CityModelError> {
-    let bytes = cache.get_bytes(url)?;
-    let payloads = unwrap_tile(&bytes, url)?;
-    let mut out = Vec::new();
-    for model in payloads
-        .batched
-        .iter()
-        .filter(|m| LegacyGltf::is_legacy(m.glb))
-    {
-        let gltf = LegacyGltf::parse(model.glb, url)?;
-        let Some(center) = gltf.rtc_center() else {
-            continue;
-        };
-        out.extend(
-            gltf.positions()
-                .into_iter()
-                .map(|p| ecef_to_geodetic(add3(center, y_up_to_z_up(p)))),
-        );
-    }
-    Ok(out)
-}
-
-/// Ground height from the vertices of the tile at `url`.
-fn ground_height(cache: &HttpCache, url: &str) -> Result<Option<f64>, CityModelError> {
-    let mut heights: Vec<f64> = tile_vertices(cache, url)?.iter().map(|v| v.2).collect();
-    if heights.is_empty() {
-        return Ok(None);
-    }
-    heights.sort_by(f64::total_cmp);
-    let rank = (heights.len() as f64 * GROUND_PERCENTILE) as usize;
-    Ok(heights.get(rank.min(heights.len() - 1)).copied())
-}
-
-/// Most models read to survey the layer's heights, so a build asks the publisher for a
-/// handful of tiles whatever the region's size.
-const MAX_SURVEY_TILES: usize = 4;
-
-/// Model tiles of the deepest level that covers the region with at most
-/// [`MAX_SURVEY_TILES`] models.
-fn survey_level(root: &PlannedTile) -> Vec<&PlannedTile> {
-    let mut best = Vec::new();
-    let mut level = vec![root];
-    while !level.is_empty() {
-        let models: Vec<&PlannedTile> = level.iter().copied().filter(|t| is_model(t)).collect();
-        if models.len() > MAX_SURVEY_TILES {
-            break;
-        }
-        if !models.is_empty() {
-            best = models;
-        }
-        level = level.iter().flat_map(|t| &t.children).collect();
-    }
-    best
-}
-
-/// Lowest and highest ellipsoidal height of the layer over `bbox`, measured on a coarse level
-/// and widened by that level's geometric error, which bounds how far finer levels depart
-/// from it. Publishers' own region volumes can carry heights kilometres off, and a renderer
-/// that trusts those refines every tile under the camera to the finest level.
-fn height_range(
-    cache: &HttpCache,
-    root: &PlannedTile,
-    bbox: GeoBbox,
-) -> Result<Option<[f64; 2]>, CityModelError> {
-    let mut range: Option<[f64; 2]> = None;
-    for tile in survey_level(root) {
-        let Some(url) = tile.content_url.as_deref() else {
-            continue;
-        };
-        for (lon, lat, h) in tile_vertices(cache, url)? {
-            if !bbox.contains_point(lon, lat) {
-                continue;
-            }
-            let (low, high) = (h - tile.geometric_error, h + tile.geometric_error);
-            range = Some(range.map_or([low, high], |[a, b]| [a.min(low), b.max(high)]));
-        }
-    }
-    Ok(range)
+fn count_models(tile: &PlannedTile) -> usize {
+    usize::from(is_model(tile)) + tile.children.iter().map(count_models).sum::<usize>()
 }
 
 fn clamp_heights(tile: &mut TilesetTile, [low, high]: [f64; 2]) {
@@ -173,7 +68,8 @@ fn clamp_heights(tile: &mut TilesetTile, [low, high]: [f64; 2]) {
 /// # Errors
 ///
 /// [`CityModelError`] when the tileset cannot be fetched or read, uses a bounding volume
-/// other than a region, or the index cannot be written.
+/// other than a region, sphere or box, a surveyed tile is malformed, or the index cannot be
+/// written.
 pub fn index_upstream_layer(
     cache: &HttpCache,
     source: &CityModelSource,
@@ -188,7 +84,7 @@ pub fn index_upstream_layer(
         return Ok(None);
     };
     reset_dir(layer_dir)?;
-    let height_range_m = height_range(cache, &plan.root, bbox)?;
+    let height_range_m = height_range(cache, &plan, bbox)?;
     let mut root = to_index_tile(&plan.root);
     root.refine.get_or_insert_with(|| "REPLACE".to_string());
     if let Some(range) = height_range_m {
@@ -199,6 +95,7 @@ pub fn index_upstream_layer(
             // The indexed content is the publisher's 1.0 payloads, unchanged.
             version: "1.0".to_string(),
             tileset_version: Some(source.id.to_string()),
+            gltf_up_axis: plan.up_axis.declared().map(str::to_string),
         },
         geometric_error: plan.geometric_error.max(plan.root.geometric_error),
         root,
@@ -211,22 +108,11 @@ pub fn index_upstream_layer(
     std::fs::write(&path, &bytes).map_err(io_error(&path))?;
 
     let centre = bbox.center();
-    let ground_height_m = match finest_model_at(&plan.root, centre.lon, centre.lat)
-        .and_then(|tile| tile.content_url.as_deref())
-    {
-        Some(url) => ground_height(cache, url)?,
-        None => None,
-    };
     Ok(Some(IndexedLayer {
         role: layer.role,
-        tile_count: plan
-            .root
-            .contents()
-            .iter()
-            .filter(|(url, ..)| !is_tileset_reference(url))
-            .count(),
+        tile_count: count_models(&plan.root),
         size_bytes: bytes.len() as u64,
-        ground_height_m,
+        ground_height_m: ground_height_at(cache, &plan, (centre.lon, centre.lat))?,
         height_range_m,
     }))
 }

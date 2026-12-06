@@ -255,6 +255,7 @@ fn write_tileset_and_3tz(
         asset: TilesetAsset {
             version: "1.1".to_string(),
             tileset_version: Some(tileset_version.to_string()),
+            gltf_up_axis: None,
         },
         geometric_error: (bounds.width_m().max(bounds.height_m()) * 0.5).max(50.0),
         root: root_tile,

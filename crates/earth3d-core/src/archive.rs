@@ -25,6 +25,10 @@ pub struct TilesetAsset {
     /// Producer string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tileset_version: Option<String>,
+    /// Axis the glTF models of 3D Tiles 1.0 content point up along (`"X"`, `"Y"` or `"Z"`);
+    /// absent means glTF's own `"Y"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gltf_up_axis: Option<String>,
 }
 
 /// 3D Tiles bounding volume (`region: [west, south, east, north, min_h, max_h]` in radians/meters).

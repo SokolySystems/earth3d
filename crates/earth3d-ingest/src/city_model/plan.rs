@@ -5,18 +5,68 @@ use earth3d_core::GeoBbox;
 use serde::Deserialize;
 
 use super::error::CityModelError;
+use super::frame::{IDENTITY, mul};
+use super::volume::SourceVolume;
 use crate::http_cache::HttpCache;
 
 #[derive(Deserialize)]
 struct SourceTileset {
+    #[serde(default)]
+    asset: SourceAsset,
     #[serde(rename = "geometricError", default)]
     geometric_error: f64,
     root: SourceTile,
 }
 
-#[derive(Deserialize)]
-struct SourceVolume {
-    region: Option<[f64; 6]>,
+#[derive(Default, Deserialize)]
+struct SourceAsset {
+    #[serde(rename = "gltfUpAxis")]
+    gltf_up_axis: Option<String>,
+}
+
+/// The axis a tileset's glTF models point up along. Tiles are placed in a Z-up frame, so
+/// every other axis is turned onto Z before the tile transform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UpAxis {
+    X,
+    /// What glTF itself specifies, and what a tileset that says nothing means.
+    Y,
+    Z,
+}
+
+impl UpAxis {
+    fn of(asset: &SourceAsset, url: &str) -> Result<Self, CityModelError> {
+        match asset.gltf_up_axis.as_deref().map(str::to_ascii_uppercase) {
+            None => Ok(Self::Y),
+            Some(axis) => match axis.as_str() {
+                "X" => Ok(Self::X),
+                "Y" => Ok(Self::Y),
+                "Z" => Ok(Self::Z),
+                other => Err(CityModelError::Tileset {
+                    url: url.to_string(),
+                    reason: format!("gltfUpAxis {other:?} is not an axis"),
+                }),
+            },
+        }
+    }
+
+    /// The `asset.gltfUpAxis` value that states this axis; `None` for the default.
+    pub(super) const fn declared(self) -> Option<&'static str> {
+        match self {
+            Self::X => Some("X"),
+            Self::Y => None,
+            Self::Z => Some("Z"),
+        }
+    }
+
+    /// A model-space point in the Z-up frame its tile is placed in.
+    pub(super) const fn to_z_up(self, p: [f64; 3]) -> [f64; 3] {
+        match self {
+            Self::X => [-p[2], p[1], p[0]],
+            Self::Y => [p[0], -p[2], p[1]],
+            Self::Z => p,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -33,7 +83,7 @@ struct SourceTile {
     #[serde(rename = "geometricError", default)]
     geometric_error: f64,
     refine: Option<String>,
-    transform: Option<Vec<f64>>,
+    transform: Option<[f64; 16]>,
     content: Option<SourceContent>,
     #[serde(default)]
     children: Vec<SourceTile>,
@@ -42,10 +92,15 @@ struct SourceTile {
 /// One kept tile of the source tree.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PlannedTile {
-    /// `[west, south, east, north]` in radians, then minimum and maximum height in metres.
+    /// `[west, south, east, north]` in radians, then minimum and maximum height in metres:
+    /// the published region, or one containing the published sphere or box.
     pub region: [f64; 6],
     pub geometric_error: f64,
     pub refine: Option<String>,
+    /// The tile's own transform as published, when it moves anything.
+    pub transform: Option<[f64; 16]>,
+    /// Product of the transforms from the root down to this tile: what places its content.
+    pub world: [f64; 16],
     /// Absolute URL of the tile's renderable content.
     pub content_url: Option<String>,
     pub children: Vec<PlannedTile>,
@@ -78,11 +133,26 @@ impl PlannedTile {
     }
 }
 
-/// The kept tree of a tileset and the geometric error of its document.
+/// The kept tree of a tileset, with the geometric error and model up-axis of its document.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct TilesetPlan {
     pub geometric_error: f64,
+    pub up_axis: UpAxis,
     pub root: PlannedTile,
+}
+
+impl TilesetPlan {
+    /// Whether any kept tile is moved by a transform.
+    pub(super) fn is_transformed(&self) -> bool {
+        let mut stack = vec![&self.root];
+        while let Some(tile) = stack.pop() {
+            if tile.transform.is_some() {
+                return true;
+            }
+            stack.extend(&tile.children);
+        }
+        false
+    }
 }
 
 /// Resolves `reference` against the document at `base`.
@@ -150,8 +220,9 @@ pub(super) enum Nested {
 ///
 /// # Errors
 ///
-/// [`CityModelError`] when a document cannot be fetched or read, or when a kept tile uses a
-/// bounding volume other than a region or a transform (neither is translated).
+/// [`CityModelError`] when a document cannot be fetched or read, a tile's bounding volume is
+/// not a region, sphere or box, or a grafted document's models point up along another axis
+/// than the root document's.
 pub(super) fn plan_tileset(
     cache: &HttpCache,
     url: &str,
@@ -159,16 +230,49 @@ pub(super) fn plan_tileset(
     nested: Nested,
 ) -> Result<Option<TilesetPlan>, CityModelError> {
     let doc = fetch_document(cache, url)?;
+    let up_axis = UpAxis::of(&doc.asset, url)?;
     let walk = Walk {
         cache,
         bbox,
         nested,
+        up_axis,
     };
-    let root = plan_tile(&walk, &doc.root, url, (0, false))?;
+    let above = Above {
+        depth: 0,
+        model: false,
+        world: IDENTITY,
+    };
+    let root = plan_tile(&walk, &doc.root, url, above)?;
     Ok(root.map(|root| TilesetPlan {
         geometric_error: doc.geometric_error,
+        up_axis,
         root,
     }))
+}
+
+/// Plans the whole tree of the tileset at `url` over `bbox` for a mirror, which rewrites
+/// every tile as a Y-up glTF placed by a translation of its own.
+///
+/// # Errors
+///
+/// As [`plan_tileset`], and when a kept tile is moved by a tile transform or the models
+/// point up along another axis than Y: a mirror translates neither.
+pub(super) fn plan_mirror(
+    cache: &HttpCache,
+    url: &str,
+    bbox: GeoBbox,
+) -> Result<Option<TilesetPlan>, CityModelError> {
+    let plan = plan_tileset(cache, url, bbox, Nested::Inline)?;
+    match &plan {
+        Some(plan) if plan.is_transformed() => {
+            Err(CityModelError::unsupported(url, "a tile transform"))
+        }
+        Some(plan) if plan.up_axis != UpAxis::Y => Err(CityModelError::unsupported(
+            url,
+            "glTF models that are not Y-up",
+        )),
+        _ => Ok(plan),
+    }
 }
 
 fn fetch_document(cache: &HttpCache, url: &str) -> Result<SourceTileset, CityModelError> {
@@ -183,36 +287,47 @@ struct Walk<'a> {
     cache: &'a HttpCache,
     bbox: GeoBbox,
     nested: Nested,
+    up_axis: UpAxis,
+}
+
+/// What a tile inherits from the tiles above it.
+#[derive(Clone, Copy)]
+struct Above {
+    /// Documents grafted so far.
+    depth: u8,
+    /// Whether a tile above has a model.
+    model: bool,
+    /// Accumulated transform of the parent.
+    world: [f64; 16],
 }
 
 fn plan_tile(
     walk: &Walk<'_>,
     tile: &SourceTile,
     document_url: &str,
-    (depth, model_above): (u8, bool),
+    above: Above,
 ) -> Result<Option<PlannedTile>, CityModelError> {
-    let Some(region) = tile.bounding_volume.region else {
+    let transform = tile.transform.filter(|m| !is_identity(m));
+    let world = transform.map_or(above.world, |m| mul(&above.world, &m));
+    let Some(region) = tile.bounding_volume.region(&world) else {
         return Err(CityModelError::unsupported(
             document_url,
-            "a bounding volume other than `region`",
+            "a bounding volume other than `region`, `sphere` or `box`",
         ));
     };
     let mut planned = PlannedTile {
         region,
         geometric_error: tile.geometric_error,
         refine: tile.refine.clone(),
+        transform,
+        world,
         content_url: None,
         children: Vec::new(),
     };
     if !planned.extent().intersects(&walk.bbox) {
         return Ok(None);
     }
-    if tile.transform.as_ref().is_some_and(|m| !is_identity(m)) {
-        return Err(CityModelError::unsupported(
-            document_url,
-            "a tile transform",
-        ));
-    }
+    let (depth, model_above) = (above.depth, above.model);
     if let Some(content) = &tile.content {
         let url = resolve_url(document_url, &content.uri);
         if is_tileset_reference(&content.uri) && (walk.nested == Nested::Inline || !model_above) {
@@ -225,30 +340,41 @@ fn plan_tile(
             // A tile that points at another document cannot have children of its own, so the
             // nested root takes that place and the tree stays one document.
             let nested = fetch_document(walk.cache, &url)?;
-            let child = plan_tile(
-                walk,
-                &nested.root,
-                &url,
-                (depth.wrapping_add(1), model_above),
-            )?;
-            planned.children.extend(child);
+            if UpAxis::of(&nested.asset, &url)? != walk.up_axis {
+                // The grafted tiles would be read with the root document's axis.
+                return Err(CityModelError::unsupported(
+                    &url,
+                    "a nested tileset whose gltfUpAxis differs from its parent's",
+                ));
+            }
+            let below = Above {
+                depth: depth.wrapping_add(1),
+                model: model_above,
+                world,
+            };
+            planned
+                .children
+                .extend(plan_tile(walk, &nested.root, &url, below)?);
         } else {
             planned.content_url = Some(url);
         }
     }
-    let model_below = model_above || planned.content_url.is_some();
+    let below = Above {
+        depth,
+        model: model_above || planned.content_url.is_some(),
+        world,
+    };
     for child in &tile.children {
         planned
             .children
-            .extend(plan_tile(walk, child, document_url, (depth, model_below))?);
+            .extend(plan_tile(walk, child, document_url, below)?);
     }
     Ok(Some(planned))
 }
 
-fn is_identity(matrix: &[f64]) -> bool {
-    matrix.len() == 16
-        && matrix
-            .iter()
-            .enumerate()
-            .all(|(i, v)| (v - if i % 5 == 0 { 1.0 } else { 0.0 }).abs() < 1e-12)
+fn is_identity(matrix: &[f64; 16]) -> bool {
+    matrix
+        .iter()
+        .zip(&IDENTITY)
+        .all(|(v, identity)| (v - identity).abs() < 1e-12)
 }
