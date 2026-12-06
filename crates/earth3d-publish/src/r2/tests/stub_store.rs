@@ -25,6 +25,8 @@ struct Shared {
     stored_headers: BTreeMap<String, (String, String)>,
     /// `METHOD key-or-query` of every accepted request, in arrival order.
     log: Vec<String>,
+    /// Requests still to be answered with a server error instead of being served.
+    server_errors_left: usize,
 }
 
 pub(crate) struct StubStore {
@@ -174,25 +176,45 @@ fn handle(mut stream: TcpStream, shared: &Mutex<Shared>) {
         "{method} {}",
         if key.is_empty() { query } else { &key }
     ));
-    match method.as_str() {
+    if shared.server_errors_left > 0 {
+        shared.server_errors_left -= 1;
+        let body = b"<Error><Code>InternalError</Code></Error>";
+        return respond(&mut stream, "500 Internal Server Error", body);
+    }
+    let sent = (field("content-type"), field("cache-control"));
+    serve(
+        &mut stream,
+        &mut shared,
+        (&method, key, query),
+        (sent, body),
+    );
+}
+
+/// Answers one authenticated request against the stored objects.
+fn serve(
+    stream: &mut TcpStream,
+    shared: &mut Shared,
+    (method, key, query): (&str, String, &str),
+    (sent, body): ((String, String), Vec<u8>),
+) {
+    match method {
         "PUT" => {
-            let sent = (field("content-type"), field("cache-control"));
             shared.stored_headers.insert(key.clone(), sent);
             shared.objects.insert(key, body);
-            respond(&mut stream, "200 OK", b"");
+            respond(stream, "200 OK", b"");
         }
         "DELETE" => {
             shared.objects.remove(&key);
-            respond(&mut stream, "204 No Content", b"");
+            respond(stream, "204 No Content", b"");
         }
         "GET" if key.is_empty() => {
-            let xml = list_response(&shared, query);
-            respond(&mut stream, "200 OK", xml.as_bytes());
+            let xml = list_response(shared, query);
+            respond(stream, "200 OK", xml.as_bytes());
         }
         _ => match shared.objects.get(&key) {
-            Some(found) => respond(&mut stream, "200 OK", found),
+            Some(found) => respond(stream, "200 OK", found),
             None => respond(
-                &mut stream,
+                stream,
                 "404 Not Found",
                 b"<Error><Code>NoSuchKey</Code></Error>",
             ),
@@ -243,6 +265,10 @@ impl StubStore {
             .expect("lock")
             .objects
             .insert(key.to_string(), body.to_vec());
+    }
+
+    pub(crate) fn fail_next(&self, requests: usize) {
+        self.shared.lock().expect("lock").server_errors_left = requests;
     }
 
     pub(crate) fn keys(&self) -> Vec<String> {
@@ -428,4 +454,28 @@ fn directories_under_a_prefix_are_listed_by_name() {
             .len(),
         2
     );
+}
+
+#[test]
+fn an_upload_outlasts_passing_server_errors_and_reports_lasting_ones() {
+    let store = StubStore::start();
+    let client = store.client(SECRET);
+
+    store.fail_next(2);
+    client
+        .put_bytes_blocking("a.glb", ("model/gltf-binary", "no-cache"), b"body")
+        .expect("the third try is served");
+    assert_eq!(store.keys(), ["a.glb"]);
+    assert_eq!(store.log(), ["PUT a.glb", "PUT a.glb", "PUT a.glb"]);
+
+    store.fail_next(usize::MAX);
+    let err = client
+        .put_bytes_blocking("b.glb", ("model/gltf-binary", "no-cache"), b"body")
+        .expect_err("a store that keeps failing is reported");
+    assert!(
+        err.to_string().contains("HTTP 500 (InternalError)"),
+        "{err}"
+    );
+    assert_eq!(store.log().len(), 7, "four tries and no more");
+    assert_eq!(store.keys(), ["a.glb"]);
 }

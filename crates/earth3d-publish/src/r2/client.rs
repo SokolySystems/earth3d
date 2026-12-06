@@ -101,7 +101,15 @@ pub(super) fn s3_error_code(body: &str) -> String {
         .map_or_else(String::new, |(code, _)| format!("({code})"))
 }
 
+/// Tries one request gets before its failure is reported. The store answers a small share of
+/// requests with a 5xx that the same request, sent again, does not meet.
+const SEND_ATTEMPTS: u32 = 4;
+
+/// Wait before the second try; each later one waits twice as long.
+const SEND_BACKOFF: Duration = Duration::from_millis(250);
+
 /// The body of one upload with the headers stored beside it.
+#[derive(Clone, Copy)]
 struct Upload<'a> {
     content_type: &'a str,
     cache_control: &'a str,
@@ -149,7 +157,8 @@ impl StoreClient {
     }
 
     /// Sends one signed request and returns the response, mapping every failure to the URL
-    /// and the store's error code.
+    /// and the store's error code. Server errors and broken connections are tried again:
+    /// every request this client makes can be repeated without changing its outcome.
     fn send(
         &self,
         method: &str,
@@ -157,6 +166,41 @@ impl StoreClient {
         query: &str,
         upload: Option<Upload<'_>>,
     ) -> Result<ureq::Response, PublishError> {
+        let mut attempt = 0_u32;
+        loop {
+            let (url, sent) = self.send_once(method, key, query, upload)?;
+            let err = match sent {
+                Ok(response) => return Ok(response),
+                Err(err) => err,
+            };
+            let transient = match err.as_ref() {
+                ureq::Error::Status(code, _) => *code >= 500,
+                ureq::Error::Transport(_) => true,
+            };
+            attempt = attempt.wrapping_add(1);
+            if transient && attempt < SEND_ATTEMPTS {
+                std::thread::sleep(SEND_BACKOFF.saturating_mul(1_u32 << attempt.saturating_sub(1)));
+                continue;
+            }
+            let reason = match *err {
+                ureq::Error::Status(code, resp) => {
+                    let detail = s3_error_code(&resp.into_string().unwrap_or_default());
+                    format!("{method} failed: HTTP {code} {detail}")
+                }
+                other => format!("{method} failed: {other}"),
+            };
+            return Err(PublishError::R2 { url, reason });
+        }
+    }
+
+    /// Signs and sends one request, returning its URL beside the transport's own outcome.
+    fn send_once(
+        &self,
+        method: &str,
+        key: &str,
+        query: &str,
+        upload: Option<Upload<'_>>,
+    ) -> Result<(String, Result<ureq::Response, Box<ureq::Error>>), PublishError> {
         let uri_path = if key.is_empty() {
             self.target.bucket_path.clone()
         } else {
@@ -196,16 +240,7 @@ impl StoreClient {
                 .send_bytes(upload.body),
             None => request.call(),
         };
-        sent.map_err(|err| {
-            let reason = match err {
-                ureq::Error::Status(code, resp) => {
-                    let detail = s3_error_code(&resp.into_string().unwrap_or_default());
-                    format!("{method} failed: HTTP {code} {detail}")
-                }
-                other => format!("{method} failed: {other}"),
-            };
-            PublishError::R2 { url, reason }
-        })
+        Ok((url, sent.map_err(Box::new)))
     }
 
     /// Uploads the file of `item` under its key with its content type and cache policy.
