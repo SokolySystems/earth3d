@@ -16,6 +16,7 @@ Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML g
 | **Métropole de Lyon (Photomaillage 3D 2023)** | Licence Ouverte / Open Licence 2.0 | Whole-scene photomesh, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **City of Helsinki (3D mesh 2024)** | CC BY 4.0 | Whole-scene photomesh, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **Freie und Hansestadt Hamburg (3D-Mesh 2022)** | Datenlizenz Deutschland Namensnennung 2.0 | Whole-scene photomesh at reduced resolution, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
+| **Lands Department, Hong Kong SAR Government (3D Visualisation Map)** | DATA.GOV.HK Terms and Conditions (reuse and redistribution with attribution and an ownership notice) | Whole-scene photomesh, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, FlightGear Scenery Models |
 
 For complete credits covering upstream datasets, rendering engines (`maplibre-rs-experimental`, MapLibre GL JS), open specifications (`PMTiles`, MVT 2.1, OGC 3D Tiles 1.1), and Rust crates, see [Credits & Attribution](./credits.md).

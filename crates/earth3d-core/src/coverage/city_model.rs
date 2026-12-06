@@ -268,12 +268,38 @@ pub const HAMBURG_3D_MESH_2022: CityModelSource = CityModelSource {
     }],
 };
 
+/// The Lands Department's territory-wide photogrammetric mesh of Hong Kong, published under the
+/// DATA.GOV.HK terms, which allow redistribution with attribution. Heights are Hong Kong
+/// Principal Datum values written as ellipsoidal ones: the harbour surface lies near 1 m. The
+/// coverage box is the territory, since one stray tile inflates the service's root volume far
+/// beyond it.
+pub const HONG_KONG_3D_MESH: CityModelSource = CityModelSource {
+    id: "hongkong-3d-visualisation-map",
+    coverage: &[GeoBbox {
+        min_lon: 113.82,
+        min_lat: 22.14,
+        max_lon: 114.45,
+        max_lat: 22.57,
+    }],
+    license: "DATA.GOV.HK Terms and Conditions",
+    attribution: "Lands Department, The Government of the Hong Kong SAR, 3D Visualisation Map, via DATA.GOV.HK; the Government owns the intellectual property rights in the data",
+    reference: "https://data.gov.hk/en-data/dataset/hk-landsd-openmap-3d-visualisation-map-tile-based-models",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Rehost,
+        tileset_url: "https://data.map.gov.hk/api/3d-data/3dtiles/f2/tileset.json",
+        error_scale: 4.0,
+    }],
+};
+
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
     GRAND_LYON_PHOTOMESH_2023,
     HELSINKI_3D_MESH_2024,
     HAMBURG_3D_MESH_2022,
+    HONG_KONG_3D_MESH,
 ];
 
 /// City models published for an area intersecting `bbox`.
