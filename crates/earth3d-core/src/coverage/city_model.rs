@@ -138,7 +138,8 @@ impl CityModelSource {
 /// Rotterdam 3D, the municipality's own city model: buildings with aerial-photo textures,
 /// bridges and the tree inventory, each a 3D Tiles 1.0 service. The municipality makes the
 /// model "vrij ter beschikking aan iedereen" on the reference page, and the national open
-/// data register lists the dataset as public domain. The coverage box is the extent of the
+/// data register lists the buildings and their textures as public domain; no separate
+/// licence text is published for the bridge and tree services listed on the same page. The coverage box is the extent of the
 /// building service's root tile; the ground layer is the municipal large-scale topography
 /// (BGT) as untextured surfaces.
 pub const ROTTERDAM_3D: CityModelSource = CityModelSource {
@@ -149,7 +150,7 @@ pub const ROTTERDAM_3D: CityModelSource = CityModelSource {
         max_lon: 4.604,
         max_lat: 51.999,
     }],
-    license: "Public domain (Publiek domein, Public Domain Mark 1.0)",
+    license: "Made freely available to everyone by Gemeente Rotterdam; buildings registered as Public Domain Mark 1.0",
     attribution: "Rotterdam 3D, Gemeente Rotterdam",
     reference: "https://www.rotterdam.nl/rotterdam-in-3d",
     height_reference: HeightReference::SeaLevelOnEllipsoid,
