@@ -43,13 +43,19 @@ pub fn fetch_landcover_trees(
     }
 
     let trees = scatter_trees_in_polygons(&land_polys, bbox, dem, buildings, waters);
-    let prov = SourceProvenance {
-        source: "overture-maps-landcover-trees".to_string(),
-        license: "ODbL-1.0".to_string(),
-        reference: col_url,
-        feature_count: trees.len(),
-    };
+    let prov = landcover_provenance(col_url, trees.len());
     Ok((trees, prov))
+}
+
+/// Provenance of trees scattered in `base/land_cover`, which Overture derives from ESA
+/// WorldCover rather than from OpenStreetMap, so it carries that product's licence.
+pub(crate) fn landcover_provenance(reference: String, feature_count: usize) -> SourceProvenance {
+    SourceProvenance {
+        source: "overture-maps-landcover-trees".to_string(),
+        license: "CC-BY-4.0".to_string(),
+        reference,
+        feature_count,
+    }
 }
 
 fn read_landcover_parquet(
