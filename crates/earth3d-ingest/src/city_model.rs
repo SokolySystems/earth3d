@@ -40,7 +40,7 @@ pub use self::footprint::{
     FootprintRaster, drop_replaced_bridges, drop_replaced_buildings, drop_replaced_trees,
 };
 use self::frame::translation_matrix;
-use self::plan::{Nested, PlannedTile, TilesetPlan, plan_tileset};
+use self::plan::{PlannedTile, TilesetPlan, plan_mirror};
 pub use self::untextured::UntexturedFeatures;
 use self::untextured::{FeatureChoice, choose_for_layer};
 pub use self::upstream::{IndexedLayer, index_upstream_layer};
