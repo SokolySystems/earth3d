@@ -103,6 +103,7 @@ fn hint(
         tileset: format!("{DIR}/{}/tileset.json", layer.role.as_tag()),
         upstream: layer.tileset_url.to_string(),
         bounds: [bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat],
+        error_scale: layer.error_scale,
         attribution: source.attribution.to_string(),
         license: source.license.to_string(),
         tile_count,

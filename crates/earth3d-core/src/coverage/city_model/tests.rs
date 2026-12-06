@@ -131,3 +131,20 @@ fn object_layers_are_mirrored_because_only_a_mirror_can_replace_generated_featur
         }
     }
 }
+
+#[test]
+fn error_scales_only_ever_tighten_the_viewers_budget() {
+    // A scale below one would draw a layer coarser than its publisher intends, and a
+    // non-finite one would stop refinement altogether.
+    for source in CITY_MODEL_SOURCES {
+        for layer in source.layers {
+            assert!(
+                layer.error_scale.is_finite() && layer.error_scale >= 1.0,
+                "{}: {:?} error scale {}",
+                source.id,
+                layer.role,
+                layer.error_scale
+            );
+        }
+    }
+}

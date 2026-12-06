@@ -30,6 +30,10 @@ pub struct ImageryLayer {
     pub attribution: String,
 }
 
+fn unit_error_scale() -> f64 {
+    1.0
+}
+
 /// One mirrored city-model layer the viewer draws in place of generated geometry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CityModelLayerHint {
@@ -46,6 +50,10 @@ pub struct CityModelLayerHint {
     pub upstream: String,
     /// Region the layer is limited to, `[w, s, e, n]`.
     pub bounds: [f64; 4],
+    /// Divisor of the viewer's screen-error budget for this layer; above 1 where the
+    /// publisher's stated geometric errors understate how coarse its tiles look.
+    #[serde(default = "unit_error_scale")]
+    pub error_scale: f64,
     /// Required attribution text.
     pub attribution: String,
     /// Terms the owner publishes the model under.
