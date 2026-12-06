@@ -141,9 +141,57 @@ pub(super) fn z_up_to_y_up(p: [f64; 3]) -> [f64; 3] {
     [p[0], p[2], -p[1]]
 }
 
-/// Triangles of every mesh in the default scene as `(lon°, lat°)` corners, for content whose
-/// tile origin is the earth-centred point `origin`. Empty when the asset cannot be placed.
-pub(super) fn triangles_lon_lat(gltf: &Gltf, origin: [f64; 3]) -> Vec<[(f64, f64); 3]> {
+/// One triangle primitive of the default scene, placed.
+pub(super) struct PlacedPrimitive {
+    pub mesh: usize,
+    pub primitive: usize,
+    /// Vertex positions in the tile's Z-up frame, metres from the tile origin.
+    pub vertices: Vec<[f64; 3]>,
+    /// Vertex indices of each triangle.
+    pub triangles: Vec<[usize; 3]>,
+}
+
+impl PlacedPrimitive {
+    /// The vertices as `(lon°, lat°)` for a tile whose origin is the earth-centred `origin`.
+    pub(super) fn lon_lat(&self, origin: [f64; 3]) -> Vec<(f64, f64)> {
+        self.vertices
+            .iter()
+            .map(|v| {
+                let (lon, lat, _) = ecef_to_geodetic(add3(origin, *v));
+                (lon, lat)
+            })
+            .collect()
+    }
+}
+
+/// Vertex triples of a primitive: its index accessor, or consecutive vertices without one.
+pub(super) fn primitive_triangles(gltf: &Gltf, prim: &Value, vertices: usize) -> Vec<[usize; 3]> {
+    let indices: Vec<usize> = match prim.get("indices").and_then(as_index) {
+        Some(acc) => gltf
+            .read_accessor(acc)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r.first().map(|v| *v as usize))
+            .collect(),
+        None => (0..vertices).collect(),
+    };
+    indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .copied()
+        .filter(|tri| tri.iter().all(|v| *v < vertices))
+        .collect()
+}
+
+/// Whether a primitive draws triangles: mode 4, the default and the only one with an area.
+pub(super) fn is_triangles(prim: &Value) -> bool {
+    prim.get("mode").and_then(Value::as_u64).unwrap_or(4) == 4
+}
+
+/// Triangle primitives of every mesh in the default scene. Empty when the asset cannot be
+/// placed.
+pub(super) fn placed_primitives(gltf: &Gltf) -> Vec<PlacedPrimitive> {
     let mut out = Vec::new();
     for placed in placed_meshes(gltf).unwrap_or_default() {
         let prims = gltf
@@ -151,9 +199,8 @@ pub(super) fn triangles_lon_lat(gltf: &Gltf, origin: [f64; 3]) -> Vec<[(f64, f64
             .get(placed.mesh)
             .and_then(|m| m.get("primitives"))
             .and_then(Value::as_array);
-        for prim in prims.into_iter().flatten() {
-            // Mode 4 (triangles) is the default and the only one with an area to cover.
-            if prim.get("mode").and_then(Value::as_u64).unwrap_or(4) != 4 {
+        for (primitive, prim) in prims.into_iter().flatten().enumerate() {
+            if !is_triangles(prim) {
                 continue;
             }
             let Some(positions) = prim
@@ -164,30 +211,34 @@ pub(super) fn triangles_lon_lat(gltf: &Gltf, origin: [f64; 3]) -> Vec<[(f64, f64
             else {
                 continue;
             };
-            let corners: Vec<(f64, f64)> = positions
+            let vertices: Vec<[f64; 3]> = positions
                 .iter()
                 .map(|row| {
                     let local = [0, 1, 2].map(|i| f64::from(row.get(i).copied().unwrap_or(0.0)));
-                    let tile = y_up_to_z_up(transform(&placed.matrix, local));
-                    let (lon, lat, _) = ecef_to_geodetic(add3(origin, tile));
-                    (lon, lat)
+                    y_up_to_z_up(transform(&placed.matrix, local))
                 })
                 .collect();
-            let indices: Vec<usize> = match prim.get("indices").and_then(as_index) {
-                Some(acc) => gltf
-                    .read_accessor(acc)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|r| r.first().map(|v| *v as usize))
-                    .collect(),
-                None => (0..corners.len()).collect(),
-            };
-            for tri in indices.as_chunks::<3>().0 {
-                if let [Some(a), Some(b), Some(c)] =
-                    [0, 1, 2].map(|i| tri.get(i).and_then(|v| corners.get(*v)).copied())
-                {
-                    out.push([a, b, c]);
-                }
+            let triangles = primitive_triangles(gltf, prim, vertices.len());
+            out.push(PlacedPrimitive {
+                mesh: placed.mesh,
+                primitive,
+                vertices,
+                triangles,
+            });
+        }
+    }
+    out
+}
+
+/// Triangles of every mesh in the default scene as `(lon°, lat°)` corners, for content whose
+/// tile origin is the earth-centred point `origin`. Empty when the asset cannot be placed.
+pub(super) fn triangles_lon_lat(gltf: &Gltf, origin: [f64; 3]) -> Vec<[(f64, f64); 3]> {
+    let mut out = Vec::new();
+    for placed in placed_primitives(gltf) {
+        let corners = placed.lon_lat(origin);
+        for tri in &placed.triangles {
+            if let [Some(a), Some(b), Some(c)] = tri.map(|v| corners.get(v).copied()) {
+                out.push([a, b, c]);
             }
         }
     }

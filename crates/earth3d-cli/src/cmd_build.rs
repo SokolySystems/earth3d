@@ -176,6 +176,7 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
         args.cache_dir,
         resolved_bbox,
         args.out_dir,
+        &fused,
     )?;
     city_model.drop_trees(&mut overlays.trees);
     dataset

@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 
 use super::container::{BatchedModel, InstancedGltf, InstancedModel, unwrap_tile};
 use super::error::CityModelError;
+use super::features::{FeatureSurvey, feature_ids, remove_triangles, survey_features};
+use super::footprint::FootprintRaster;
 use super::frame::triangles_lon_lat;
 use super::frame::vec3;
 use super::glb::Gltf;
@@ -16,6 +18,7 @@ use super::instances::{
 use super::merge::append_gltf;
 use super::modernize::{batch_ids_to_features, modernize, take_gltf_rtc_center};
 use super::plan::resolve_url;
+use super::untextured::FeatureChoice;
 use crate::http_cache::HttpCache;
 
 /// What converting needs to know about the layer.
@@ -25,6 +28,8 @@ pub(super) struct ConvertContext<'a> {
     pub layer_dir: &'a Path,
     /// Credit recorded in every tile.
     pub copyright: &'a str,
+    /// The features left out of every tile, whole or in part.
+    pub choice: &'a FeatureChoice,
 }
 
 /// A tile ready to write.
@@ -45,7 +50,8 @@ pub(super) struct ConvertedTile {
 /// Converts the payload at `url`. `tile_rel` is the tile's output path inside the layer
 /// directory; `want_triangles` asks for the plan-view triangles of batched content.
 ///
-/// Returns `None` when the payload holds nothing with a glTF form.
+/// Returns `None` when the payload holds nothing with a glTF form, or nothing but features
+/// that are left out.
 pub(super) fn convert_tile(
     ctx: &ConvertContext<'_>,
     url: &str,
@@ -57,7 +63,10 @@ pub(super) fn convert_tile(
     let skipped = payloads.skipped;
     let mut tile = match (payloads.batched.as_slice(), payloads.instanced.as_slice()) {
         ([], []) => return Ok(None),
-        ([model], []) => convert_batched(ctx, model, url, want_triangles)?,
+        ([model], []) => match convert_batched(ctx, model, url, want_triangles)? {
+            Some(tile) => tile,
+            None => return Ok(None),
+        },
         ([], models) => convert_instanced(ctx, models, url, tile_rel)?,
         ([_, _, ..], _) => {
             return Err(CityModelError::unsupported(
@@ -76,12 +85,13 @@ pub(super) fn convert_tile(
     Ok(Some(tile))
 }
 
-fn convert_batched(
-    ctx: &ConvertContext<'_>,
+/// Opens a batched model as plain glTF 2.0, with the earth-centred point its coordinates are
+/// relative to. Batch ids are still the published vertex attribute.
+fn open_batched(
     model: &BatchedModel<'_>,
     url: &str,
-    want_triangles: bool,
-) -> Result<ConvertedTile, CityModelError> {
+    copyright: &str,
+) -> Result<(Gltf, [f64; 3]), CityModelError> {
     let mut gltf = Gltf::parse(model.glb, url)?;
     // The extension is always taken out; the feature table's centre wins when both exist.
     let gltf_center = take_gltf_rtc_center(&mut gltf);
@@ -91,7 +101,59 @@ fn convert_batched(
         .and_then(vec3)
         .or(gltf_center)
         .unwrap_or([0.0; 3]);
-    modernize(&mut gltf, ctx.copyright);
+    modernize(&mut gltf, copyright);
+    Ok((gltf, origin))
+}
+
+/// Surveys the features of the batched payload at `url`; with a `raster`, the ground under
+/// each is recorded too. Empty for a payload that is not one batched model, or whose batch
+/// table does not name its features: those are mirrored whole.
+pub(super) fn survey_tile(
+    ctx: &ConvertContext<'_>,
+    url: &str,
+    raster: Option<&FootprintRaster>,
+) -> Result<Vec<FeatureSurvey>, CityModelError> {
+    let bytes = ctx.cache.get_bytes(url)?;
+    let payloads = unwrap_tile(&bytes, url)?;
+    let ([model], []) = (payloads.batched.as_slice(), payloads.instanced.as_slice()) else {
+        return Ok(Vec::new());
+    };
+    let Some(ids) = feature_ids(&model.batch_table) else {
+        return Ok(Vec::new());
+    };
+    let (gltf, origin) = open_batched(model, url, ctx.copyright)?;
+    Ok(survey_features(&gltf, &ids, origin, raster))
+}
+
+/// Takes what [`ConvertContext::choice`] leaves out of `gltf`. Returns how many of the tile's
+/// features are left out whole, or `None` when nothing is left to draw.
+fn remove_chosen(
+    ctx: &ConvertContext<'_>,
+    gltf: &mut Gltf,
+    batch_table: &Value,
+    origin: [f64; 3],
+) -> Option<usize> {
+    let Some(ids) = feature_ids(batch_table) else {
+        return Some(0);
+    };
+    let selection = ctx.choice.selection(gltf, &ids, origin);
+    if selection.is_empty() {
+        return Some(0);
+    }
+    remove_triangles(gltf, &selection).then(|| ctx.choice.removed_among(&ids))
+}
+
+fn convert_batched(
+    ctx: &ConvertContext<'_>,
+    model: &BatchedModel<'_>,
+    url: &str,
+    want_triangles: bool,
+) -> Result<Option<ConvertedTile>, CityModelError> {
+    let (mut gltf, origin) = open_batched(model, url, ctx.copyright)?;
+    let Some(removed) = remove_chosen(ctx, &mut gltf, &model.batch_table, origin) else {
+        return Ok(None);
+    };
+    // Measured after the removal, so the layer's footprint is the ground of what is drawn.
     let triangles = if want_triangles {
         triangles_lon_lat(&gltf, origin)
     } else {
@@ -103,14 +165,16 @@ fn convert_batched(
         .get("BATCH_LENGTH")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    Ok(ConvertedTile {
+    Ok(Some(ConvertedTile {
         glb: gltf.to_glb()?,
         origin,
-        features: usize::try_from(features).unwrap_or(0),
+        features: usize::try_from(features)
+            .unwrap_or(0)
+            .saturating_sub(removed),
         triangles,
         instance_extent: None,
         skipped: 0,
-    })
+    }))
 }
 
 fn extension_for(mime: &str) -> &'static str {
