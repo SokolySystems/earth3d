@@ -78,6 +78,11 @@ pub enum CityModelDelivery {
     /// Tiles stay on the publisher's server, which must allow cross-origin reads; the region
     /// publishes only an index of the tiles over it.
     Upstream,
+    /// Tiles and nested tileset documents over the region are copied byte for byte into the
+    /// store, once per model and shared by every region inside it, and the region's index
+    /// names that copy. A region that is not published to a store is indexed as
+    /// [`CityModelDelivery::Upstream`].
+    Rehost,
 }
 
 impl CityModelDelivery {
@@ -87,6 +92,7 @@ impl CityModelDelivery {
         match self {
             Self::Mirror => "mirror",
             Self::Upstream => "upstream",
+            Self::Rehost => "rehost",
         }
     }
 }
@@ -189,8 +195,9 @@ pub const ROTTERDAM_3D: CityModelSource = CityModelSource {
 /// The Métropole de Lyon photomesh: one textured mesh of the whole metropolitan area from
 /// the summer 2023 aerial survey (5.5 cm pixels), a 3D Tiles 1.0 service with open
 /// cross-origin access. The Métropole publishes it under Licence Ouverte 2.0, which asks for
-/// the source and the date of the data. A region of it is gigabytes, so it is shown from the
-/// publisher's server. The coverage box is the extent of the service's root tile.
+/// the source and the date of the data and allows redistribution. A region of it is gigabytes
+/// of tiles the viewer reads as published, so they are rehosted unchanged. The coverage box is
+/// the extent of the service's root tile.
 pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
     id: "grandlyon-photomesh-2023",
     coverage: &[GeoBbox {
@@ -205,7 +212,7 @@ pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
     height_reference: HeightReference::Ellipsoidal,
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
-        delivery: CityModelDelivery::Upstream,
+        delivery: CityModelDelivery::Rehost,
         tileset_url: "https://data.grandlyon.com/files/grandlyon/2023/mesh/tileset.json",
         error_scale: 1.0,
     }],
@@ -214,7 +221,8 @@ pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
 /// The City of Helsinki 3D mesh: one textured mesh of the whole city from the 2024 aerial
 /// survey, a 3D Tiles 1.0 service with open cross-origin access whose tiles are binary
 /// glTF 2.0 with Draco-compressed geometry. The city licenses it under CC BY 4.0 on the
-/// reference page and asks for no particular credit wording. Its heights are N2000 sea-level
+/// reference page and asks for no particular credit wording; the viewer reads its tiles as
+/// published, so they are rehosted unchanged. Its heights are N2000 sea-level
 /// heights written as ellipsoidal ones: the sea surface of the South Harbour lies near 0 m,
 /// where the ellipsoid is some 18 m below it. The coverage box is the extent of the service's
 /// root tile.
@@ -232,7 +240,7 @@ pub const HELSINKI_3D_MESH_2024: CityModelSource = CityModelSource {
     height_reference: HeightReference::SeaLevelOnEllipsoid,
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
-        delivery: CityModelDelivery::Upstream,
+        delivery: CityModelDelivery::Rehost,
         tileset_url: "https://kartta.hel.fi/3d/mesh/Helsinki_2024/tileset.json",
         error_scale: 4.0,
     }],

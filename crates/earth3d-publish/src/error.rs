@@ -38,6 +38,18 @@ pub enum PublishError {
         /// Failure reason.
         reason: String,
     },
+    /// A publisher's file could not be copied into the store.
+    #[error("copying {url} to {key} failed after {attempts} attempt(s): {reason}")]
+    Rehost {
+        /// Where the publisher serves the file.
+        url: String,
+        /// Key it was to be stored under.
+        key: String,
+        /// Attempts made.
+        attempts: u32,
+        /// Why the last attempt failed.
+        reason: String,
+    },
     /// A region list document that cannot be used.
     #[error("invalid region list {path}: {reason}")]
     RegionList {

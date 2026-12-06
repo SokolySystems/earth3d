@@ -8,6 +8,7 @@ mod cmd_ingest;
 mod cmd_inspect;
 mod cmd_publish;
 mod cmd_regions;
+mod cmd_rehost;
 mod cmd_serve;
 mod error;
 mod viewer;
@@ -46,6 +47,7 @@ fn build_cli() -> Command {
         .subcommand(cmd_build_ml_def())
         .subcommand(cmd_build_region_def())
         .subcommand(cmd_inspect_def())
+        .subcommand(cmd_rehost::cmd_rehost_def())
         .subcommand(cmd_publish::cmd_publish_def())
         .subcommand(cmd_cost::cmd_estimate_cost_def())
         .subcommand(cmd_serve_def())
@@ -210,6 +212,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             opt_path(m, "manifest").as_deref(),
             opt_path(m, "ml").as_deref(),
         ),
+        Some(("rehost-city-models", m)) => cmd_rehost::run_rehost(&req_path(m, "dist")?, m),
         Some(("publish", m)) => cmd_publish::run_publish(&req_path(m, "dist")?, m),
         Some(("estimate-cost", m)) => cmd_cost::run_estimate_cost(&req_path(m, "dist")?, m),
         Some(("serve", m)) => cmd_serve::run_serve(&req_path(m, "dist")?, parse_u16(m, "port")?),

@@ -15,13 +15,15 @@ Adding a place is adding an entry. `earth3d regions-plan` validates the list and
 ## Workflows
 
 - **CI Gate ([`ci.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/ci.yml))**: runs `./scripts/ci.sh` on every push to `main` and every pull request (the `scripts/check-*.sh` guards, `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc -D missing_docs`, and `#![no_std]` cross-compiles for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`).
-- **One region ([`region.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/region.yml))**: builds one region (an entry of the list, or an ad-hoc `bbox` + `slug` + `sources`), verifies it (`earth3d inspect`), estimates its storage cost and publishes it under `<prefix>/<slug>/`. Inputs: `slug`, `bbox`, `sources`, `clip_polygon`, `serve`, `prefix`, `dry_run`. It runs on `workflow_dispatch` and as a reusable workflow (`workflow_call`).
+- **One region ([`region.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/region.yml))**: builds one region (an entry of the list, or an ad-hoc `bbox` + `slug` + `sources`), verifies it (`earth3d inspect`), estimates its storage cost, copies the tiles of its rehosted city-model layers into the store (`earth3d rehost-city-models`) and publishes it under `<prefix>/<slug>/`. Inputs: `slug`, `bbox`, `sources`, `clip_polygon`, `serve`, `prefix`, `dry_run`. It runs on `workflow_dispatch` and as a reusable workflow (`workflow_call`).
 - **All regions ([`build-publish.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/build-publish.yml))**: reads the matrix from the region list, runs `region.yml` per region, then one serialised job runs `earth3d publish-catalog`. It runs on pushes to `main` that change `crates/**`, `regions.json`, `Cargo.toml` or these two workflows, and on dispatch with `slugs` (a subset; empty for all), `prefix` and `dry_run`.
 - **Site ([`pages.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/pages.yml))**: `scripts/build-site-data.sh` copies the published catalog (URLs made absolute) into the site and writes the coverage tables; then the workflow fetches the pinned `maplibre-rs-experimental` bundle into `engine/`, compiles the Rust API docs, builds this book and deploys. It runs on pushes to `main`, on dispatch, and after every run of the all-regions workflow on `main`.
 
 ## What a publish does
 
 `earth3d publish` uploads a region's data objects first, `3dtiles/tileset.json` after its tiles and `manifest.json` last, so a reader never finds a document that names missing objects. It then lists `<prefix>/<slug>/` and deletes the objects the publish no longer contains (`--keep-orphans` skips this). Objects live at stable keys that a rebuild overwrites, so tiles and archives are served with `Cache-Control: public, max-age=300` and the documents that point at them (`manifest.json`, `tileset.json`, the catalog, styles) with `max-age=60`.
+
+`earth3d rehost-city-models` runs before the publish for a region with a `Rehost` city-model layer. It walks the publisher's tileset over the region, lists `<prefix>/mirrors/<model id>/<role>/` once and copies only the files that are not there, each one streamed from the publisher into the store without touching the disk, a few at a time. The files keep the publisher's bytes and relative paths, so regions over the same model share them, and are served with `Cache-Control: public, max-age=31536000, immutable`. Only when every file over the region is stored does the region's index name the copy; a copy that fails or reaches `--budget-minutes` leaves the region naming the publisher, and the next run copies the rest. `--copy-to <dir>` writes the same layout into a directory, `--dry-run` only counts. Nothing removes files from `mirrors/`.
 
 `earth3d publish-catalog` lists the store, reads the `manifest.json` of every region directory it finds and compiles the catalog from them; it never edits an earlier catalog, so publishes of different regions cannot drop each other's entries. It uploads `catalog.json` last and removes styles and TileJSON of regions that are gone.
 
@@ -40,6 +42,8 @@ Everything a client needs is under `<prefix>/` and described by standard formats
 | `<slug>/3dtiles/tileset.json` | OGC 3D Tiles 1.1 with glTF 2.0 binary content (`KHR_mesh_quantization`) |
 | `<slug>/buildings.3tz` | The same tileset as one archive |
 | `<slug>/trees.json` | Canopy instances |
+| `<slug>/citymodel/<role>/tileset.json` | OGC 3D Tiles index of a published city-model layer over the region |
+| `mirrors/<model id>/<role>/` | A rehosted layer's 3D Tiles files as their publisher serves them, shared by the regions over it |
 
 Catalog URLs are absolute when `EARTH3D_PUBLIC_BASE_URL` is set and otherwise relative to the prefix root. `earth3d export-catalog --remote-base <public prefix URL> --regions regions.json` compiles the same bundle over plain HTTP, without store credentials.
 

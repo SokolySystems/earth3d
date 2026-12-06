@@ -50,23 +50,23 @@ fn a_source_hands_out_its_layer_by_role() {
 }
 
 #[test]
-fn lyon_resolves_to_the_metropolitan_photomesh_served_upstream() {
+fn lyon_resolves_to_the_metropolitan_photomesh_rehosted_in_the_store() {
     assert_eq!(
         ids(4.818, 45.748, 4.846, 45.772),
         ["grandlyon-photomesh-2023"]
     );
     let mesh = GRAND_LYON_PHOTOMESH_2023.layer(CityModelRole::Mesh);
-    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Upstream));
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
 }
 
 #[test]
-fn helsinki_resolves_to_the_city_mesh_served_upstream_at_sea_level_heights() {
+fn helsinki_resolves_to_the_city_mesh_rehosted_at_sea_level_heights() {
     assert_eq!(
         ids(24.925, 60.158, 24.965, 60.180),
         ["helsinki-3d-mesh-2024"]
     );
     let mesh = HELSINKI_3D_MESH_2024.layer(CityModelRole::Mesh);
-    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Upstream));
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
     assert_eq!(
         HELSINKI_3D_MESH_2024.height_reference,
         HeightReference::SeaLevelOnEllipsoid
@@ -114,22 +114,32 @@ fn registry_ids_are_unique_and_coverage_boxes_are_well_formed() {
 }
 
 #[test]
-fn object_layers_are_mirrored_because_only_a_mirror_can_replace_generated_features() {
+fn object_layers_are_mirrored_and_whole_scene_meshes_are_not() {
     // Dropping the generated buildings, bridges and trees a layer covers needs the layer's
-    // triangles, which only a mirrored layer has; an upstream object layer would be drawn on
-    // top of the generated one.
+    // triangles, which only a converted layer has; an object layer delivered any other way
+    // would be drawn on top of the generated one. A mesh is published as the viewer reads
+    // it, and the converter places nothing on true ellipsoidal heights.
     for source in CITY_MODEL_SOURCES {
         for layer in source.layers {
             let whole_scene = layer.role == CityModelRole::Mesh;
-            let upstream = layer.delivery == CityModelDelivery::Upstream;
-            assert!(
-                whole_scene || !upstream,
-                "{}: {:?} layer must be mirrored",
-                source.id,
-                layer.role
+            let converted = layer.delivery == CityModelDelivery::Mirror;
+            assert_eq!(
+                converted, !whole_scene,
+                "{}: {:?} layer delivered as {:?}",
+                source.id, layer.role, layer.delivery
             );
         }
     }
+}
+
+#[test]
+fn delivery_tags_are_distinct() {
+    let tags = [
+        CityModelDelivery::Mirror.as_tag(),
+        CityModelDelivery::Upstream.as_tag(),
+        CityModelDelivery::Rehost.as_tag(),
+    ];
+    assert_eq!(tags, ["mirror", "upstream", "rehost"]);
 }
 
 #[test]

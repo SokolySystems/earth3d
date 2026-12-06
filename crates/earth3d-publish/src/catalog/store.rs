@@ -8,6 +8,7 @@ use earth3d_core::pack_catalog::GlobalPackCatalog;
 use super::{BuiltPack, CatalogTarget, PackFiles, parse_manifest, write_bundle};
 use crate::error::PublishError;
 use crate::r2::{StoreClient, StoredObject};
+use crate::region_list::RESERVED_SLUGS;
 
 /// Files of the region directory `dir_prefix` (ending in `/`) among `objects`.
 pub(super) fn pack_files(objects: &[StoredObject], dir_prefix: &str) -> PackFiles {
@@ -35,7 +36,12 @@ fn packs_from_store(client: &StoreClient, root: &str) -> Result<Vec<BuiltPack>, 
     let mut names = client.list_directories(&root)?;
     names.sort();
     let mut packs = Vec::new();
-    for name in names {
+    // No region is named like a directory of the prefix itself, and the rehosted city models
+    // among them hold tens of thousands of objects that a listing would page through.
+    let regions = names
+        .into_iter()
+        .filter(|name| !RESERVED_SLUGS.contains(&name.as_str()));
+    for name in regions {
         let dir_prefix = format!("{root}{name}/");
         let files = pack_files(&client.list_objects(&dir_prefix)?, &dir_prefix);
         // A directory without a manifest is not a region: the catalog's own `data/` and

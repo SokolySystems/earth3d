@@ -1,5 +1,6 @@
 mod check;
 mod fixtures;
+mod rehost;
 mod untextured;
 mod volumes;
 

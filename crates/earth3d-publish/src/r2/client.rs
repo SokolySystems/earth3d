@@ -1,6 +1,7 @@
 //! Signed path-style requests against one bucket of an S3-compatible store.
 
 use std::io::Read;
+use std::time::Duration;
 
 use super::listing::{ListPage, StoredObject, parse_list_page};
 use super::sigv4::{
@@ -100,11 +101,24 @@ pub(super) fn s3_error_code(body: &str) -> String {
         .map_or_else(String::new, |(code, _)| format!("({code})"))
 }
 
+/// The body of one upload with the headers stored beside it.
+struct Upload<'a> {
+    content_type: &'a str,
+    cache_control: &'a str,
+    sha256_hex: &'a str,
+    body: &'a [u8],
+}
+
+/// Connections kept open to the store between requests, so uploads from several threads do
+/// not each open a TLS connection.
+const IDLE_CONNECTIONS: usize = 8;
+
 /// Signed client for one bucket.
 pub struct StoreClient {
     target: UploadTarget,
     region: String,
     credentials: StoreCredentials,
+    agent: ureq::Agent,
 }
 
 impl StoreClient {
@@ -122,10 +136,15 @@ impl StoreClient {
             &credentials.access_key,
             &credentials.secret_key,
         )?;
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .max_idle_connections_per_host(IDLE_CONNECTIONS)
+            .build();
         Ok(Self {
             target,
             region: cfg.region.clone(),
             credentials,
+            agent,
         })
     }
 
@@ -136,14 +155,16 @@ impl StoreClient {
         method: &str,
         key: &str,
         query: &str,
-        upload: Option<(&R2UploadItem, &[u8])>,
+        upload: Option<Upload<'_>>,
     ) -> Result<ureq::Response, PublishError> {
         let uri_path = if key.is_empty() {
             self.target.bucket_path.clone()
         } else {
             format!("{}/{}", self.target.bucket_path, encode_path(key))
         };
-        let payload_sha256 = upload.map_or(EMPTY_PAYLOAD_SHA256, |(item, _)| &item.sha256_hex);
+        let payload_sha256 = upload
+            .as_ref()
+            .map_or(EMPTY_PAYLOAD_SHA256, |upload| upload.sha256_hex);
         let auth = sign_now(
             &RequestToSign {
                 method,
@@ -161,16 +182,18 @@ impl StoreClient {
         } else {
             format!("{}{uri_path}?{query}", self.target.origin)
         };
-        let request = ureq::request(method, &url)
+        let request = self
+            .agent
+            .request(method, &url)
             .set("Host", &self.target.host)
             .set("x-amz-date", &auth.amz_date)
             .set("x-amz-content-sha256", payload_sha256)
             .set("Authorization", &auth.authorization);
         let sent = match upload {
-            Some((item, body)) => request
-                .set("Content-Type", &item.content_type)
-                .set("Cache-Control", &item.cache_control)
-                .send_bytes(body),
+            Some(upload) => request
+                .set("Content-Type", upload.content_type)
+                .set("Cache-Control", upload.cache_control)
+                .send_bytes(upload.body),
             None => request.call(),
         };
         sent.map_err(|err| {
@@ -204,8 +227,33 @@ impl StoreClient {
                 reason: "file changed after the upload was planned".to_string(),
             });
         }
-        self.send("PUT", &item.key, "", Some((item, &body)))
-            .map(|_| ())
+        let upload = Upload {
+            content_type: &item.content_type,
+            cache_control: &item.cache_control,
+            sha256_hex: &item.sha256_hex,
+            body: &body,
+        };
+        self.send("PUT", &item.key, "", Some(upload)).map(|_| ())
+    }
+
+    /// Uploads `body` under `key` with the given content type and cache policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PublishError::R2`] if the store refuses it.
+    pub fn put_bytes_blocking(
+        &self,
+        key: &str,
+        (content_type, cache_control): (&str, &str),
+        body: &[u8],
+    ) -> Result<(), PublishError> {
+        let upload = Upload {
+            content_type,
+            cache_control,
+            sha256_hex: &hex_sha256(body),
+            body,
+        };
+        self.send("PUT", key, "", Some(upload)).map(|_| ())
     }
 
     /// Downloads the object at `key`.

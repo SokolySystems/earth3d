@@ -129,7 +129,10 @@ pub(super) fn check_layer(
 ) -> LayerCheck {
     let mut out = LayerCheck::default();
     let url = layer.tileset_url;
+    // Only an upstream layer has browsers read the publisher's server; a rehosted one is
+    // read there by the build alone.
     let upstream = layer.delivery == CityModelDelivery::Upstream;
+    let converted = layer.delivery == CityModelDelivery::Mirror;
     let mesh = layer.role == CityModelRole::Mesh;
     let root = match root_summary(probes.cache, url) {
         Ok(root) => root,
@@ -149,7 +152,7 @@ pub(super) fn check_layer(
         }
     };
     let centre = root.extent.center();
-    let plan = plan_descent(probes.cache, url, (centre.lon, centre.lat), !upstream);
+    let plan = plan_descent(probes.cache, url, (centre.lon, centre.lat), converted);
     let leaf = plan.as_ref().ok().and_then(|plan| leaf_of(&plan.root));
     let (status, detail) = tileset_verdict(root.version.as_deref(), &plan, leaf);
     out.push("tileset", status, detail);
@@ -230,7 +233,8 @@ fn cors_line(probes: &Probes<'_>, name: &'static str, what: &str, url: &str) -> 
             format!(
                 "{what} {url} answers Origin {CHECK_ORIGIN} with {}; a browser on another site \
                  cannot read it, so the layer cannot be `Upstream`: ask the publisher to allow \
-                 any origin, or register the layer as `Mirror` if its tiles convert",
+                 any origin, or register the layer as `Rehost` if its licence allows \
+                 redistribution, or as `Mirror` if its tiles convert",
                 header.map_or(
                     "no Access-Control-Allow-Origin".to_string(),
                     |value| format!("Access-Control-Allow-Origin: {value}")
@@ -292,7 +296,7 @@ fn content_line(
                 CityModelDelivery::Mirror => {
                     mirror_converts(cache, source, url).map_err(|err| err.to_string())
                 }
-                CityModelDelivery::Upstream => {
+                CityModelDelivery::Upstream | CityModelDelivery::Rehost => {
                     viewer_reads(&format).map(|()| "the viewer reads it".to_string())
                 }
             };

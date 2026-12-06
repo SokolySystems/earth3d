@@ -42,7 +42,8 @@ pub struct CityModelLayerHint {
     /// What the layer shows (`buildings`, `bridges`, `trees`, `ground`, `mesh`).
     pub role: String,
     /// `mirror` when the tiles are published with the region, `upstream` when the tileset
-    /// only indexes tiles on the publisher's server.
+    /// only indexes tiles on the publisher's server, `rehost` when it indexes the store's own
+    /// copy of the publisher's tiles over `bounds`.
     pub delivery: String,
     /// Path of the layer's `tileset.json`, relative to the manifest.
     pub tileset: String,

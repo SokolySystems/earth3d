@@ -16,6 +16,7 @@ mod legacy_gltf;
 mod merge;
 mod modernize;
 mod plan;
+mod rehost;
 mod survey;
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,7 @@ pub use self::footprint::{
 };
 use self::frame::translation_matrix;
 use self::plan::{PlannedTile, TilesetPlan, plan_mirror};
+pub use self::rehost::{RehostObject, RehostPlan, plan_rehost, point_index_at_copy, rehost_index};
 pub use self::untextured::UntexturedFeatures;
 use self::untextured::{FeatureChoice, choose_for_layer};
 pub use self::upstream::{IndexedLayer, index_upstream_layer};

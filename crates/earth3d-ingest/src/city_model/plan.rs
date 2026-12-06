@@ -108,6 +108,9 @@ pub(super) struct PlannedTile {
     pub world: [f64; 16],
     /// Absolute URL of the tile's renderable content.
     pub content_url: Option<String>,
+    /// Absolute URL of the nested tileset document that was this tile's content and whose
+    /// tree was grafted below it, whether or not any of that tree was kept.
+    pub grafted_url: Option<String>,
     pub children: Vec<PlannedTile>,
 }
 
@@ -339,6 +342,7 @@ fn plan_tile(
         transform,
         world,
         content_url: None,
+        grafted_url: None,
         children: Vec::new(),
     };
     if let Keep::Over(bbox) = walk.keep
@@ -374,6 +378,7 @@ fn plan_tile(
             planned
                 .children
                 .extend(plan_tile(walk, &nested.root, &url, below)?);
+            planned.grafted_url = Some(url);
         } else {
             planned.content_url = Some(url);
         }

@@ -258,7 +258,7 @@ fn run(
     allow: &dyn Fn(&str) -> Option<String>,
 ) -> LayerCheck {
     let role = match delivery {
-        CityModelDelivery::Upstream => CityModelRole::Mesh,
+        CityModelDelivery::Upstream | CityModelDelivery::Rehost => CityModelRole::Mesh,
         CityModelDelivery::Mirror => CityModelRole::Buildings,
     };
     check_layer(
@@ -337,6 +337,22 @@ fn an_upstream_mesh_passes_when_served_openly_and_placed_as_declared() {
         "{}",
         content.detail
     );
+}
+
+#[test]
+fn a_rehosted_mesh_is_not_asked_for_cross_origin_access() {
+    let offline = Offline::new("check_rehost");
+    seed_tree(&offline, &mesh_at(200.0));
+    let declared = CityModelSource {
+        coverage: &COVERAGE,
+        ..source(HeightReference::Ellipsoidal)
+    };
+    // Browsers read the store's copy, so a publisher that admits no other origin passes.
+    let closed = |_: &str| None;
+    let check = run(&offline, &declared, CityModelDelivery::Rehost, &closed);
+    assert_eq!(check.failures(), 0, "{check:#?}");
+    let names: Vec<&str> = check.lines.iter().map(|line| line.name).collect();
+    assert_eq!(names, ["tileset", "coverage", "content", "height"]);
 }
 
 #[test]
