@@ -89,6 +89,28 @@ fn hamburg_resolves_to_the_state_survey_mesh_under_its_attribution_licence() {
 }
 
 #[test]
+fn hong_kong_resolves_to_the_lands_department_mesh_with_its_ownership_notice() {
+    assert_eq!(
+        ids(114.150, 22.275, 114.180, 22.300),
+        ["hongkong-3d-visualisation-map"]
+    );
+    let mesh = HONG_KONG_3D_MESH.layer(CityModelRole::Mesh);
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
+    // The terms require the source, DATA.GOV.HK and the Government's ownership to be named.
+    for required in [
+        "Lands Department",
+        "DATA.GOV.HK",
+        "owns the intellectual property",
+    ] {
+        assert!(
+            HONG_KONG_3D_MESH.attribution.contains(required),
+            "{required}"
+        );
+    }
+    assert!(ids(113.52, 22.18, 113.58, 22.22).is_empty(), "Macau");
+}
+
+#[test]
 fn every_registered_layer_fits_the_scene_without_a_vertical_correction() {
     // A layer drawn beside generated terrain must share its sea-level convention; only a
     // whole-scene mesh may carry true ellipsoidal heights.

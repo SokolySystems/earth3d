@@ -34,7 +34,7 @@ fn bbox(w: f64, s: f64, e: f64, n: f64) -> GeoBbox {
 }
 
 #[test]
-fn coverage_must_hold_the_root_centre_and_lie_mostly_on_the_root() {
+fn coverage_must_lie_mostly_on_the_root_and_hold_its_centre_where_it_leaves_it() {
     let root = bbox(4.0, 51.0, 5.0, 52.0);
     let status = |coverage: &[GeoBbox]| judge_coverage(coverage, &root).0;
 
@@ -54,6 +54,12 @@ fn coverage_must_hold_the_root_centre_and_lie_mostly_on_the_root() {
     assert_eq!(status(&[bbox(4.6, 51.0, 5.6, 52.0)]), CheckStatus::Fail);
     assert_eq!(status(&[bbox(51.0, 4.0, 52.0, 5.0)]), CheckStatus::Fail);
     assert_eq!(status(&[]), CheckStatus::Fail);
+    // A stray tile stretches the root far past the place served: coverage wholly inside it
+    // stands although the root's centre is elsewhere.
+    let stretched = bbox(-8.0, 40.0, 6.0, 53.0);
+    let (served, detail) = judge_coverage(&[bbox(4.0, 51.0, 5.0, 52.0)], &stretched);
+    assert_eq!(served, CheckStatus::Pass);
+    assert!(detail.contains("far beyond the coverage"), "{detail}");
     // Boxes are judged together: the far one is two thirds of the coverage.
     let near = bbox(4.25, 51.25, 4.75, 51.75);
     assert_eq!(

@@ -3589,7 +3589,23 @@
       return new PublishedTileLoader(manager)
         .setDRACOLoader(tileDecoders.draco)
         .setKTX2Loader(tileDecoders.ktx2)
-        .setMeshoptDecoder(MeshoptDecoder);
+        .setMeshoptDecoder(MeshoptDecoder)
+        .register(bareKtx2Textures);
+    }
+
+    // Some publishers point a texture straight at a KTX2 image without the KHR_texture_basisu
+    // extension that glTF asks for; the stock loader hands such an image to the browser's
+    // decoder, which cannot read it, and the mesh is drawn white.
+    function bareKtx2Textures(parser) {
+      return {
+        name: "EARTH3D_bare_ktx2_texture",
+        loadTexture(index) {
+          const texture = parser.json.textures[index];
+          const image = parser.json.images?.[texture.source];
+          if (texture.extensions?.KHR_texture_basisu || image?.mimeType !== "image/ktx2") return null;
+          return parser.loadTextureImage(index, texture.source, tileDecoders.ktx2);
+        },
+      };
     }
 
     // A photomesh's texture is a photograph, light and shadow included, so it is drawn as

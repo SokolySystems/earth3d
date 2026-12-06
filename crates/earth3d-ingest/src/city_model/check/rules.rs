@@ -49,25 +49,18 @@ fn boxed(b: &GeoBbox) -> String {
     )
 }
 
-/// Compares the declared coverage boxes with the extent of a layer's root tile: the root's
-/// centre must lie inside a coverage box, and at most [`MAX_COVERAGE_OUTSIDE_ROOT`] of the
-/// coverage (by area in degrees, the boxes taken as disjoint) may lie outside the root.
+/// Share of the coverage that may lie outside the root tile before the root's centre has to
+/// lie inside the coverage: room for boxes rounded outward.
+const COVERAGE_WITHIN_ROOT_SLACK: f64 = 0.01;
+
+/// Compares the declared coverage boxes with the extent of a layer's root tile. At most
+/// [`MAX_COVERAGE_OUTSIDE_ROOT`] of the coverage (by area in degrees, the boxes taken as
+/// disjoint) may lie outside the root, and coverage that leaves the root at all must hold the
+/// root's centre. Coverage wholly inside the root is in the tileset wherever the centre falls:
+/// a publisher's stray tile can stretch a root volume far past the place it serves.
 pub(in crate::city_model) fn judge_coverage(coverage: &[GeoBbox], root: &GeoBbox) -> Verdict {
     let centre = root.center();
     let root_text = boxed(root);
-    if !coverage
-        .iter()
-        .any(|c| c.contains_point(centre.lon, centre.lat))
-    {
-        return (
-            CheckStatus::Fail,
-            format!(
-                "the root tile {root_text} is centred at ({:.3}, {:.3}), outside every \
-                 coverage box; set coverage to the root tile's extent as [W, S, E, N] degrees",
-                centre.lon, centre.lat
-            ),
-        );
-    }
     let declared: f64 = coverage.iter().map(area).sum();
     let inside: f64 = coverage.iter().map(|c| overlap(c, root)).sum();
     let outside = if declared > 0.0 {
@@ -75,6 +68,22 @@ pub(in crate::city_model) fn judge_coverage(coverage: &[GeoBbox], root: &GeoBbox
     } else {
         1.0
     };
+    let holds_centre = coverage
+        .iter()
+        .any(|c| c.contains_point(centre.lon, centre.lat));
+    if !holds_centre && outside > COVERAGE_WITHIN_ROOT_SLACK {
+        return (
+            CheckStatus::Fail,
+            format!(
+                "the root tile {root_text} is centred at ({:.3}, {:.3}), outside every \
+                 coverage box, and {:.0}% of the coverage lies outside it; set coverage to the \
+                 root tile's extent as [W, S, E, N] degrees",
+                centre.lon,
+                centre.lat,
+                outside * 100.0
+            ),
+        );
+    }
     let summary = format!(
         "{:.0}% of the coverage lies outside the root tile {root_text}",
         outside * 100.0
@@ -89,7 +98,14 @@ pub(in crate::city_model) fn judge_coverage(coverage: &[GeoBbox], root: &GeoBbox
             ),
         );
     }
-    (CheckStatus::Pass, summary)
+    if holds_centre {
+        (CheckStatus::Pass, summary)
+    } else {
+        (
+            CheckStatus::Pass,
+            format!("{summary}, which reaches far beyond the coverage"),
+        )
+    }
 }
 
 /// Extensions a glTF 2.0 tile may require and still be drawn by the viewer: the three
