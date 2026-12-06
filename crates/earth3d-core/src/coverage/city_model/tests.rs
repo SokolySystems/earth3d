@@ -96,3 +96,22 @@ fn registry_ids_are_unique_and_coverage_boxes_are_well_formed() {
         }
     }
 }
+
+#[test]
+fn object_layers_are_mirrored_because_only_a_mirror_can_replace_generated_features() {
+    // Dropping the generated buildings, bridges and trees a layer covers needs the layer's
+    // triangles, which only a mirrored layer has; an upstream object layer would be drawn on
+    // top of the generated one.
+    for source in CITY_MODEL_SOURCES {
+        for layer in source.layers {
+            let whole_scene = layer.role == CityModelRole::Mesh;
+            let upstream = layer.delivery == CityModelDelivery::Upstream;
+            assert!(
+                whole_scene || !upstream,
+                "{}: {:?} layer must be mirrored",
+                source.id,
+                layer.role
+            );
+        }
+    }
+}
