@@ -246,11 +246,34 @@ pub const HELSINKI_3D_MESH_2024: CityModelSource = CityModelSource {
     }],
 };
 
+/// Hamburg's photogrammetric city mesh, published as open data by the state survey office (LGV)
+/// at a reduced resolution. The coverage box is the extent of the service's root tile.
+pub const HAMBURG_3D_MESH_2022: CityModelSource = CityModelSource {
+    id: "hamburg-3d-mesh-2022",
+    coverage: &[GeoBbox {
+        min_lon: 9.724,
+        min_lat: 53.391,
+        max_lon: 10.333,
+        max_lat: 53.743,
+    }],
+    license: "Datenlizenz Deutschland Namensnennung 2.0",
+    attribution: "Freie und Hansestadt Hamburg, zuständige Behörde, 3D-Mesh Hamburg 2022 (dl-de/by-2-0)",
+    reference: "https://metaver.de/trefferanzeige?docuuid=F9B0D43A-4E69-4005-81C8-A3BC621AEC18",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Rehost,
+        tileset_url: "https://www.daten-hamburg.de/gdi3d/datasource-data/3D_Mesh_Cesium_2022/3Dtiles_reduziert-aufgeloest/tileset.json",
+        error_scale: 1.0,
+    }],
+};
+
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
     GRAND_LYON_PHOTOMESH_2023,
     HELSINKI_3D_MESH_2024,
+    HAMBURG_3D_MESH_2022,
 ];
 
 /// City models published for an area intersecting `bbox`.

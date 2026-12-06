@@ -75,10 +75,29 @@ impl UpAxis {
 }
 
 #[derive(Deserialize)]
+#[serde(try_from = "ContentAddress")]
 struct SourceContent {
-    /// `url` is the spelling of tilesets written before 3D Tiles 1.0 was final.
-    #[serde(alias = "url")]
     uri: String,
+}
+
+/// A content entry as publishers write it: `url` is the spelling of tilesets written before
+/// 3D Tiles 1.0 was final, and some exporters write both spellings side by side.
+#[derive(Deserialize)]
+struct ContentAddress {
+    uri: Option<String>,
+    url: Option<String>,
+}
+
+impl TryFrom<ContentAddress> for SourceContent {
+    type Error = &'static str;
+
+    fn try_from(address: ContentAddress) -> Result<Self, Self::Error> {
+        address
+            .uri
+            .or(address.url)
+            .map(|uri| Self { uri })
+            .ok_or("tile content names neither `uri` nor `url`")
+    }
 }
 
 #[derive(Deserialize)]
