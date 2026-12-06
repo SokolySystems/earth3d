@@ -95,6 +95,16 @@ impl CityModelLayers {
     }
 }
 
+/// How a layer of `registered` delivery reaches viewers of the region as built. A rehosted
+/// layer is indexed at its publisher: the copy belongs to a store, and
+/// `rehost-city-models` turns the index and this tag to it when that store holds it.
+const fn built_delivery(registered: CityModelDelivery) -> CityModelDelivery {
+    match registered {
+        CityModelDelivery::Mirror => CityModelDelivery::Mirror,
+        CityModelDelivery::Upstream | CityModelDelivery::Rehost => CityModelDelivery::Upstream,
+    }
+}
+
 fn hint(
     source: &CityModelSource,
     layer: &CityModelLayer,
@@ -104,7 +114,7 @@ fn hint(
     CityModelLayerHint {
         source: source.id.to_string(),
         role: layer.role.as_tag().to_string(),
-        delivery: layer.delivery.as_tag().to_string(),
+        delivery: built_delivery(layer.delivery).as_tag().to_string(),
         tileset: format!("{DIR}/{}/tileset.json", layer.role.as_tag()),
         upstream: layer.tileset_url.to_string(),
         bounds: [bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat],
@@ -164,9 +174,11 @@ pub(super) fn fetch_city_model_layers(
                 layer_dir: &layer_dir,
                 generated,
             };
-            match layer.delivery {
+            match built_delivery(layer.delivery) {
                 CityModelDelivery::Mirror => take_mirrored(&request, &mut out)?,
-                CityModelDelivery::Upstream => take_indexed(&request, &mut out)?,
+                CityModelDelivery::Upstream | CityModelDelivery::Rehost => {
+                    take_indexed(&request, &mut out)?;
+                }
             }
         }
     }
@@ -203,12 +215,16 @@ fn take_indexed(req: &LayerRequest<'_>, out: &mut CityModelLayers) -> Result<(),
         return Ok(());
     };
     println!(
-        "city model {} {}: indexed {} upstream tiles ({} bytes of index; content stays at the \
-         publisher), ground at {} m",
+        "city model {} {}: indexed {} upstream tiles ({} bytes of index; content {}), ground \
+         at {} m",
         source.id,
         layer.role.as_tag(),
         indexed.tile_count,
         indexed.size_bytes,
+        match layer.delivery {
+            CityModelDelivery::Rehost => "is copied to a store by rehost-city-models",
+            _ => "stays at the publisher",
+        },
         indexed
             .ground_height_m
             .map_or("unknown".to_string(), |h| format!("{h:.1}")),

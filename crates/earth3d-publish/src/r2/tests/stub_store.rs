@@ -21,6 +21,8 @@ const PAGE: usize = 2;
 #[derive(Default)]
 struct Shared {
     objects: BTreeMap<String, Vec<u8>>,
+    /// `Content-Type` and `Cache-Control` each object was uploaded with.
+    stored_headers: BTreeMap<String, (String, String)>,
     /// `METHOD key-or-query` of every accepted request, in arrival order.
     log: Vec<String>,
 }
@@ -174,6 +176,8 @@ fn handle(mut stream: TcpStream, shared: &Mutex<Shared>) {
     ));
     match method.as_str() {
         "PUT" => {
+            let sent = (field("content-type"), field("cache-control"));
+            shared.stored_headers.insert(key.clone(), sent);
             shared.objects.insert(key, body);
             respond(&mut stream, "200 OK", b"");
         }
@@ -249,6 +253,11 @@ impl StubStore {
             .keys()
             .cloned()
             .collect()
+    }
+
+    pub(crate) fn stored_headers(&self, key: &str) -> Option<(String, String)> {
+        let shared = self.shared.lock().expect("lock");
+        shared.stored_headers.get(key).cloned()
     }
 
     pub(crate) fn log(&self) -> Vec<String> {

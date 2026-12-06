@@ -212,6 +212,34 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # A rehosted city-model layer is copied publisher -> store one file at a time, never through
+      # the runner's disk, and only the files the store lacks. The budget ends the copy inside the
+      # job's time limit; the region is then published naming the publisher and the next run
+      # copies the rest.
+      - name: Rehost city-model tiles in the store (or dry-run)
+        timeout-minutes: 300
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          rehost=(./target/release/earth3d rehost-city-models --dist "dist/$SLUG" --cache-dir cache --r2-prefix "$PREFIX")
+          if [ "$DRY_RUN" != "true" ] \
+            && [ -n "$R2_ENDPOINT" ] && [ -n "$R2_BUCKET" ] \
+            && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            if ! "${rehost[@]}" --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --budget-minutes 270 | tee rehost.log; then
+              echo "::warning::$SLUG: the city-model copy stopped on an error; the region is published naming the publisher. Run this region again to go on."
+            elif grep -q '^rehost incomplete' rehost.log; then
+              echo "::warning::$SLUG: the city-model copy is not whole yet; run this region again to go on."
+            fi
+            { grep '^rehost ' rehost.log || true; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            "${rehost[@]}" --dry-run
+          fi
+
       - name: Publish to the store (or dry-run)
         env:
           DRY_RUN: ${{ inputs.dry_run }}

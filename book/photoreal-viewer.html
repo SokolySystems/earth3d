@@ -3685,9 +3685,33 @@
         tiles.manager.addHandler(/\.gltf$/i, publishedTileLoader(tiles.manager));
         const [low, high] = Array.isArray(hint.height_range_m) ? hint.height_range_m : [];
         const boundHeights = Number.isFinite(low) && Number.isFinite(high);
+        // A rehosted layer is a copy of the publisher's tiles over the hint's bounds only, while
+        // the publisher's own tileset documents, copied unchanged, go on naming tiles beyond
+        // them; those are the tiles this rule leaves out
+        const [west, south, east, north] = Array.isArray(hint.bounds) ? hint.bounds.map(THREE.MathUtils.degToRad) : [];
+        const copiedOnly = hint.delivery === "rehost" && [west, south, east, north].every(Number.isFinite);
+        const beyondCopy = (tile) => {
+          const volume = tile?.boundingVolume?.region;
+          return copiedOnly && Array.isArray(volume) &&
+            (volume[2] < west || volume[0] > east || volume[3] < south || volume[1] > north);
+        };
         tiles.registerPlugin({
           processTileModel: shareTileTextures,
           preprocessNode(tile) {
+            // Beyond the bounds the copy holds nothing, so the tile is emptied before it is asked
+            // for. The renderer has classified its content by now and keeps that in
+            // tile.internal; without that record the tile is left to fail its one request.
+            // The error goes to zero with the content: the renderer keeps refining a tile whose
+            // error is no smaller than its parent's, and an empty one with no children would
+            // then never be ready, holding the parent's coarse model over its siblings
+            if (beyondCopy(tile) && tile.internal) {
+              delete tile.content;
+              tile.children = [];
+              tile.geometricError = 0;
+              tile.internal.hasContent = false;
+              tile.internal.hasRenderableContent = false;
+              tile.internal.hasUnrenderableContent = false;
+            }
             // A tile with children and no content of its own draws nothing, so stopping at it
             // would leave a hole where the generated counterpart was dropped; it always refines
             if (!tile.content && Array.isArray(tile.children) && tile.children.length > 0) {
@@ -3720,6 +3744,8 @@
         tiles.addEventListener("tiles-load-start", () => { layer.settled = false; });
         tiles.addEventListener("tiles-load-end", () => { layer.settled = true; updateStatusLine(); });
         tiles.addEventListener("load-error", (ev) => {
+          // A tile the copy was never meant to hold is not a failure of the layer
+          if (beyondCopy(ev.tile)) return;
           layer.failed = layer.failed + 1;
           if (!tiles.root) layer.settled = true;
           console.warn("City-model tile load error:", ev.url, ev.error);

@@ -10,6 +10,7 @@ pub mod ipfs;
 pub mod manifest;
 pub mod r2;
 pub mod region_list;
+pub mod rehost;
 pub mod style;
 
 pub use catalog::{
@@ -30,4 +31,8 @@ pub use r2::{
     plan_r2_uploads, sync_to_store,
 };
 pub use region_list::{RegionList, RegionSpec, ServeScope, github_matrix, load_region_list};
+pub use rehost::{
+    CACHE_REHOSTED, CopyItem, CopyOptions, CopyReport, DirectorySink, ObjectSink, REHOST_DIR,
+    copy_missing_blocking, rehost_headers, rehost_prefix,
+};
 pub use style::{coverage_globe_style, region_style};

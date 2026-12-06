@@ -18,7 +18,7 @@ mod tests;
 pub const REGION_LIST_SCHEMA_VERSION: u8 = 1;
 
 /// Directory names the published prefix uses beside the region directories.
-pub const RESERVED_SLUGS: &[&str] = &["data", "styles", "tilejson"];
+pub const RESERVED_SLUGS: &[&str] = &["data", "styles", "tilejson", crate::rehost::REHOST_DIR];
 
 /// Which files of a built region are published.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

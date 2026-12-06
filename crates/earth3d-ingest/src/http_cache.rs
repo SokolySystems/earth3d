@@ -17,8 +17,13 @@ use sha2::{Digest, Sha256};
 
 use crate::error::IngestError;
 
+mod direct;
+
 const RANGE_BLOCK_SIZE: u64 = 262_144;
 const FETCH_ATTEMPTS: u32 = 3;
+/// Connections kept open to one host between requests. A crawl of one publisher from
+/// several threads would otherwise open a new TLS connection for most of its requests.
+const IDLE_CONNECTIONS_PER_HOST: usize = 8;
 
 /// Disk-backed HTTP GET cache for STAC catalogs, GeoJSON pages, DEM tiles, and aerial imagery.
 #[derive(Clone, Debug)]
@@ -41,6 +46,7 @@ impl HttpCache {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(60))
+            .max_idle_connections_per_host(IDLE_CONNECTIONS_PER_HOST)
             .user_agent("earth3d/0.1 (+https://github.com/luofang34/earth3d)")
             .build();
         Ok(Self {
