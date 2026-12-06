@@ -50,6 +50,7 @@ fn manifest(layers: &[&str], imagery: Option<Vec<ImageryLayer>>) -> RegionManife
                 target: [4.4825, 51.914, 0.0],
                 camera: [4.4825, 51.900, 900.0],
             }],
+            city_model: Vec::new(),
         }),
     }
 }

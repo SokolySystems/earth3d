@@ -94,6 +94,7 @@ pub(super) fn attribution_for(sources: &[SourceProvenance], viewer: &ViewerHints
         .iter()
         .flat_map(|s| credits_for(&s.source))
         .map(str::to_string)
+        .chain(viewer.city_model.iter().map(|l| l.attribution.clone()))
         .chain(viewer.imagery.iter().map(|l| l.attribution.clone()));
     for credit in credits {
         if !credit.is_empty() && !parts.contains(&credit) {

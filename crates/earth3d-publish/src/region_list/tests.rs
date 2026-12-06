@@ -26,7 +26,7 @@ fn the_repository_region_list_is_valid_and_keeps_the_showcase_builds() {
     );
     assert_eq!(
         rotterdam.sources_csv(),
-        "overture,3dbag,water,trees,bridges,tunnels,roads,dem,imagery"
+        "overture,3dbag,city-model,water,trees,bridges,tunnels,roads,dem,imagery"
     );
     let harbor = list.find("nyc-harbor").expect("nyc-harbor");
     assert_eq!(harbor.serve, ServeScope::Vector);

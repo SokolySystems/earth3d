@@ -2,6 +2,7 @@
 
 pub mod bag3d;
 pub mod bridges;
+pub mod city_model;
 pub mod citygml;
 pub mod cityjson;
 pub mod error;
@@ -28,6 +29,10 @@ pub use bag3d::{
     BAG3D_TILE_INDEX_URL, Bag3dError, fetch_3dbag_buildings, fetch_3dbag_buildings_from_index,
 };
 pub use bridges::{bridges_from_osm, fetch_bridges_in_bbox};
+pub use city_model::{
+    CityModelError, FootprintRaster, IndexedLayer, MirroredLayer, drop_replaced_bridges,
+    drop_replaced_buildings, drop_replaced_trees, index_upstream_layer, mirror_city_model_layer,
+};
 pub use citygml::{fetch_nyc_citygml_3d, read_citygml_file, read_citygml_zip};
 pub use cityjson::{read_cityjson_file, read_cityjson_str};
 pub use error::IngestError;

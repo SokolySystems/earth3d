@@ -360,3 +360,72 @@ fn objects_at_stable_keys_are_never_marked_immutable() {
         "application/geo+json"
     );
 }
+
+#[test]
+fn city_model_layers_are_part_of_a_region_upload() {
+    use earth3d_core::{NetworkStats, RegionManifest, RegionStats};
+
+    let dir = std::env::temp_dir().join(format!("earth3d_r2_citymodel_{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    for rel in [
+        "manifest.json",
+        "citymodel/trees/tileset.json",
+        "citymodel/trees/tiles/15/1/2.glb",
+        "citymodel/trees/textures/ab.png",
+    ] {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        std::fs::write(path, b"x").expect("file");
+    }
+    let manifest = RegionManifest {
+        schema_version: 2,
+        region_id: "x".to_string(),
+        created_utc: "2026-12-04T00:00:00Z".to_string(),
+        license: "ODbL-1.0".to_string(),
+        attribution: "test".to_string(),
+        bounds: [4.465, 51.903, 4.500, 51.925],
+        footprint: Vec::new(),
+        sources: Vec::new(),
+        artifacts: Vec::new(),
+        stats: RegionStats {
+            building_count: 0,
+            building_part_count: 0,
+            airport_clipped_count: 0,
+            max_height_m: 0.0,
+            pmtiles_tile_count: 0,
+            tiles3d_glb_count: 0,
+            network: NetworkStats::default(),
+        },
+        vector_layers: Vec::new(),
+        build: None,
+        viewer: None,
+    };
+    let cfg = R2Config {
+        endpoint: "https://store.example.test".to_string(),
+        bucket: "b".to_string(),
+        prefix: "earth3d/x".to_string(),
+        region: "auto".to_string(),
+    };
+    let keys = |scope| -> Vec<String> {
+        plan_r2_uploads(&dir, &manifest, &cfg, scope)
+            .into_iter()
+            .map(|item| item.key)
+            .collect()
+    };
+    assert_eq!(
+        keys(ServeScope::Full),
+        [
+            "earth3d/x/citymodel/trees/textures/ab.png",
+            "earth3d/x/citymodel/trees/tiles/15/1/2.glb",
+            "earth3d/x/citymodel/trees/tileset.json",
+            "earth3d/x/manifest.json",
+        ]
+    );
+    assert_eq!(keys(ServeScope::Streaming), keys(ServeScope::Full));
+    assert_eq!(keys(ServeScope::Vector), ["earth3d/x/manifest.json"]);
+    assert_eq!(
+        object_headers("citymodel/trees/textures/ab.png"),
+        ("image/png", CACHE_DATA)
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

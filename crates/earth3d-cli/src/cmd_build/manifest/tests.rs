@@ -27,6 +27,7 @@ fn viewer(imagery_credit: Option<&str>) -> ViewerHints {
             .into_iter()
             .collect(),
         presets: Vec::new(),
+        city_model: Vec::new(),
     }
 }
 

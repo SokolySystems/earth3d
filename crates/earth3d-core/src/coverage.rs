@@ -1,5 +1,6 @@
 //! Global open 3D data readiness taxonomy and regional rollout catalog (`no_std` + `alloc`).
 
+pub mod city_model;
 pub mod imagery;
 
 use serde::{Deserialize, Serialize};

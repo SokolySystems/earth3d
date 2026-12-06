@@ -78,6 +78,8 @@ pub fn object_headers(rel: &str) -> (&'static str, &'static str) {
         "pmtiles" => ("application/vnd.pmtiles", CACHE_DATA),
         "3tz" => ("application/zip", CACHE_DATA),
         "glb" => ("model/gltf-binary", CACHE_DATA),
+        "png" => ("image/png", CACHE_DATA),
+        "jpg" | "jpeg" => ("image/jpeg", CACHE_DATA),
         "jsonl" => ("application/x-ndjson", CACHE_DATA),
         "geojson" => ("application/geo+json", CACHE_POINTER),
         "html" => ("text/html; charset=utf-8", CACHE_DATA),
@@ -88,8 +90,8 @@ pub fn object_headers(rel: &str) -> (&'static str, &'static str) {
 }
 
 /// Plans the upload of the region in `dist_dir`: the manifest's artifacts,
-/// `3dtiles/tiles/*.glb`, `trees.json`, `viewer.html` and `manifest.json`, as far as `scope`
-/// serves them.
+/// `3dtiles/tiles/*.glb`, the city-model layers under `citymodel/`, `trees.json`,
+/// `viewer.html` and `manifest.json`, as far as `scope` serves them.
 #[must_use]
 pub fn plan_r2_uploads(
     dist_dir: &Path,
@@ -113,6 +115,7 @@ pub fn plan_r2_uploads(
         });
     }
     let mut others = tiles3d_glbs(dist_dir);
+    others.extend(city_model_files(dist_dir));
     others.extend(["trees.json", "viewer.html", "manifest.json"].map(String::from));
     for rel in others.iter().filter(|rel| scope.serves(rel)) {
         append_file_if_present(dist_dir, rel, cfg, &mut items);
@@ -134,6 +137,22 @@ pub fn plan_directory_uploads(
         append_file_if_present(dir, rel, cfg, &mut items);
     }
     Ok(items)
+}
+
+/// Directory of a region holding its published city-model layers.
+const CITY_MODEL_DIR: &str = "citymodel";
+
+/// Every file of the city-model layers, which the manifest's viewer hints point at. Without
+/// them in the plan a publish would leave the layers out and prune the ones already stored.
+fn city_model_files(dist_dir: &Path) -> Vec<String> {
+    crate::catalog::local_files(&dist_dir.join(CITY_MODEL_DIR))
+        .map(|files| {
+            files
+                .keys()
+                .map(|rel| format!("{CITY_MODEL_DIR}/{rel}"))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn tiles3d_glbs(dist_dir: &Path) -> Vec<String> {
