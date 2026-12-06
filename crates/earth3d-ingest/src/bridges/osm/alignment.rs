@@ -4,8 +4,8 @@
 use earth3d_core::LonLat;
 
 use super::width::{
-    carried_ways, coverage, holds_axis, is_ramp, is_through, settled_span, span, straight_width,
-    width_of,
+    Carried, carried_ways, coverage, holds_axis, is_ramp, is_through, settled_span, span,
+    straight_ways, straight_width, width_of,
 };
 use crate::bridges::axis::Axis;
 use crate::bridges::cluster::{MAIN_SPAN_FRACTION, dist_to_polyline};
@@ -32,9 +32,14 @@ const MIN_COVERAGE: f64 = 0.5;
 /// The course moves a deck, it does not add to what the deck carries: where the straight axis
 /// accounts for every way of the cross-section found along the course, a cross-section wider
 /// than the straight one by more than this factor and [`WIDENING_MARGIN_M`] has taken in a
-/// neighbouring structure, and the deck keeps the straight axis.
+/// neighbouring structure, and the deck along the course carries the ways of the straight
+/// cross-section only.
 const MAX_WIDENING: f32 = 1.3;
 const WIDENING_MARGIN_M: f32 = 2.0;
+/// Ways that cross the straight axis rather than run along it measure a cross-section there
+/// narrower than they make; spread wider than this many times that along the course, they
+/// are not one deck's.
+const MAX_SPREAD: f32 = 2.0;
 /// A through carriageway or track shorter than this share of the longest way beside it is a
 /// stub among ramps, not what the structure is built for.
 const MIN_THROUGH_SHARE: f64 = 0.25;
@@ -94,9 +99,8 @@ pub(in crate::bridges) enum Lay {
 }
 
 /// Lays the deck of `deck_ways` on the course they share, or on the straight axis when they
-/// bend less than [`MIN_BEND_M`] between the ends of `axis`, do not share one course, hold it
-/// over less than [`MIN_COVERAGE`] of the central span, or span materially more than a
-/// cross-section the straight axis accounts for. Link ramps count only where the structure is
+/// bend less than [`MIN_BEND_M`] between the ends of `axis`, do not share one course, or hold
+/// it over less than [`MIN_COVERAGE`] of the central span. Link ramps count only where the structure is
 /// built for them; it then has no deck of its own to fall back on, so bending ramps that fail
 /// those conditions, or that the deck along the course does not fit, lie [`Lay::Apart`]
 /// unless the other ways alone share a course.
@@ -165,8 +169,9 @@ fn laid(ways: &[&OsmWay], ramps: bool, axis: &Axis, frame: &LocalFrame) -> Lay {
 }
 
 /// Centre line and cross-section of `ways` along `course`, or `None` when they do not share
-/// it, hold it over less than [`MIN_COVERAGE`] of the central span, or span materially more
-/// than a cross-section the straight axis accounts for. Ways the bend hides from the straight
+/// it or hold it over less than [`MIN_COVERAGE`] of the central span. A cross-section spanning
+/// materially more than one the straight axis accounts for is cut back to it by [`own_span`],
+/// which may leave no deck along the course either. Ways the bend hides from the straight
 /// axis leave nothing to compare with; the deck is then as wide as the ways of its main kind
 /// and of the kinds running most of its length beside them.
 fn alignment(
@@ -191,9 +196,10 @@ fn alignment(
         Some(straight) => {
             let (lo, hi) = span(&carried);
             if width_of(lo, hi) > MAX_WIDENING * straight + WIDENING_MARGIN_M {
-                return None;
+                own_span(ways, &carried, (axis, straight), frame)?
+            } else {
+                (lo, hi)
             }
-            (lo, hi)
         }
         None => settled_span(&carried, axis),
     };
@@ -212,6 +218,25 @@ fn alignment(
         })
         .collect();
     Some((Alignment { line, width_m }, track))
+}
+
+/// Outer edges, along the course, of the ways of `carried` that make the cross-section on the
+/// straight axis, `straight_m` wide: the deck of a structure grouped with a neighbour running
+/// beside it follows the course without taking the neighbour in. `None` when those ways run
+/// along less than [`MIN_COVERAGE`] of the central span, or lie more than [`MAX_SPREAD`]
+/// times further apart along the course than on the axis.
+fn own_span(
+    ways: &[&OsmWay],
+    carried: &[Carried],
+    (axis, straight_m): (&Axis, f32),
+    frame: &LocalFrame,
+) -> Option<(f64, f64)> {
+    let on_axis = straight_ways(ways, axis, frame);
+    let is_own = |c: &&Carried| on_axis.iter().any(|s| s.same_way(c));
+    let own: Vec<Carried> = carried.iter().filter(is_own).cloned().collect();
+    let (lo, hi) = span(&own);
+    let held = coverage(&own, axis) >= MIN_COVERAGE && width_of(lo, hi) <= MAX_SPREAD * straight_m;
+    held.then_some((lo, hi))
 }
 
 /// Length of `way` in metres.

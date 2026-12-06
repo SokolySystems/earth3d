@@ -6,14 +6,16 @@ use super::axis::Axis;
 use crate::local_frame::LocalFrame;
 use crate::osm_infra::OsmWay;
 
+mod beside;
+mod refine;
 mod typed_extent;
 
 /// Parallel carriageways of one bridge sit closer than this.
 const SAME_NAME_GAP_M: f64 = 40.0;
 /// A deck vertex this close to an outline ring still counts as on the bridge.
 const OUTLINE_SNAP_M: f64 = 5.0;
-/// Differently named decks this close and parallel are carriageway and rail of one structure.
-const REFINE_MAX_DEG: f64 = 30.0;
+/// A member of a straight structure lies this close to the line of its longest way, and to
+/// the member it is reached through.
 const REFINE_LATERAL_M: f64 = 60.0;
 const MERGE_MAX_DEG: f64 = 65.0;
 const MERGE_MAX_LEN_M: f64 = 2500.0;
@@ -117,12 +119,16 @@ fn cluster_of(items: &[Item<'_>], subset: &[usize]) -> Vec<Vec<usize>> {
     // than the map's: the same ways always make the same bridges.
     let mut groups: Vec<Vec<usize>> = groups.into_values().collect();
     groups.sort_by_key(|g| g.first().copied());
-    let refined = groups.into_iter().flat_map(|g| refine(items, g)).collect();
+    let refined = groups
+        .into_iter()
+        .flat_map(|g| refine::refine(items, g))
+        .collect();
     merge_same_structure(items, refined)
 }
 
 /// Re-joins pieces of one named structure that refinement split at a bend (approach ramps, tram or
-/// cycle ways): same dominant name, close, similar heading, and the union still a straight span.
+/// cycle ways): same dominant name, and either close, of similar heading and the union still a
+/// straight span, or the main span of one lying on the deck of the other.
 fn merge_same_structure(items: &[Item<'_>], mut groups: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
     loop {
         let mut merged = false;
@@ -194,6 +200,12 @@ fn base_name(name: &str) -> String {
 }
 
 fn should_merge(items: &[Item<'_>], a: &[usize], b: &[usize]) -> bool {
+    // The ways of one deck are cut at different places, so past a slight bend one way lies
+    // off the line of the longest while its neighbour on the same deck does not: left apart,
+    // the two would be decks lying in each other, however long the structure they make.
+    if beside::decks_coincide(items, a, b) {
+        return true;
+    }
     if !shared_name(items, a, b) {
         return false;
     }
@@ -273,87 +285,6 @@ fn densify(line: &[(f64, f64)]) -> Vec<(f64, f64)> {
     }
     out.extend(line.last().copied());
     out
-}
-
-/// Splits a chain-merged group into straight structures: members must run within
-/// `REFINE_MAX_DEG` of the longest way and within `REFINE_LATERAL_M` of its line, and reach it
-/// through members that do; the rest are refined again on their own. The line has no ends, so
-/// without the reach a bridge that merely lies on its prolongation, chained in through ways
-/// heading elsewhere, would stretch the structure across the ground between them.
-fn refine(items: &[Item<'_>], group: Vec<usize>) -> Vec<Vec<usize>> {
-    let outlines: Vec<usize> = group
-        .iter()
-        .copied()
-        .filter(|&i| items.get(i).is_some_and(|it| it.is_outline))
-        .collect();
-    refine_on(items, group, &outlines)
-}
-
-/// [`refine`] of `group`, a part of the chain-merged group whose rings are `outlines`.
-fn refine_on(items: &[Item<'_>], group: Vec<usize>, outlines: &[usize]) -> Vec<Vec<usize>> {
-    let seed_index = group
-        .iter()
-        .filter_map(|&i| items.get(i).and_then(|it| Some((i, it.dir_len?))))
-        .max_by(|a, b| a.1.1.total_cmp(&b.1.1))
-        .map(|(i, _)| i);
-    let seed = seed_index
-        .and_then(|i| items.get(i))
-        .and_then(|s| Some((s.axis?, s.dir_len?.0)));
-    let (Some(seed_index), Some((seed_axis, seed_angle))) = (seed_index, seed) else {
-        return vec![group];
-    };
-    let (aligned, mut rest): (Vec<usize>, Vec<usize>) = group.into_iter().partition(|&i| {
-        items.get(i).is_some_and(|it| match (it.axis, it.dir_len) {
-            (Some(a), Some((ang, _))) => {
-                let turn = (ang - seed_angle).abs();
-                let mid = a.to_xy(0.5 * (a.u0 + a.u1), a.v_mid);
-                turn.min(180.0 - turn) <= REFINE_MAX_DEG
-                    && seed_axis.lateral_m(mid) <= REFINE_LATERAL_M
-            }
-            _ => it.is_outline,
-        })
-    });
-    let (keep, apart) = reached_from(items, seed_index, aligned, outlines);
-    rest.extend(apart);
-    let mut out = vec![keep];
-    if !rest.is_empty() {
-        out.extend(refine_on(items, rest, outlines));
-    }
-    out
-}
-
-/// Splits `members` into those lying within [`REFINE_LATERAL_M`] of the member `seed` or of
-/// one another in a chain from it, and the others: a structure reaches as far along its line
-/// as it does to the side. Two decks on one of `outlines` reach each other whichever way the
-/// ring itself is taken to head.
-fn reached_from(
-    items: &[Item<'_>],
-    seed: usize,
-    members: Vec<usize>,
-    outlines: &[usize],
-) -> (Vec<usize>, Vec<usize>) {
-    let linked = |i: usize, j: usize| {
-        let (Some(a), Some(b)) = (items.get(i), items.get(j)) else {
-            return false;
-        };
-        let on = |o: &usize| {
-            items
-                .get(*o)
-                .is_some_and(|o| related(a, o) && related(b, o))
-        };
-        min_gap_m(&a.xy, &b.xy) <= REFINE_LATERAL_M || related(a, b) || outlines.iter().any(on)
-    };
-    let mut reached: Vec<usize> = vec![seed];
-    let mut pending = vec![seed];
-    while let Some(i) = pending.pop() {
-        for &j in &members {
-            if !reached.contains(&j) && linked(i, j) {
-                reached.push(j);
-                pending.push(j);
-            }
-        }
-    }
-    members.into_iter().partition(|i| reached.contains(i))
 }
 
 fn union_shared_nodes(items: &[Item<'_>], subset: &[usize], dsu: &mut Dsu) {

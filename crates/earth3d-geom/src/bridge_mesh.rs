@@ -65,6 +65,7 @@ pub fn suppress_buildings_overlapping_bridges(
     bridges: &[BridgeSpec],
 ) -> usize {
     let mut clear_sites: Vec<(LonLat, f64)> = Vec::new();
+    let mut under_spans: Vec<(LonLat, f64, f32)> = Vec::new();
     for br in bridges {
         let radius_m = f64::from(br.tower_width_m.max(26.0)) * 1.15;
         if !br.tower_coords.is_empty() {
@@ -79,9 +80,11 @@ pub fn suppress_buildings_overlapping_bridges(
         for &ac in &br.anchorage_coords {
             clear_sites.push((ac, f64::from(br.deck_width_m.max(24.0)) * 0.95));
         }
-        push_water_corridor_sites(br, &mut clear_sites);
+        let mut under: Vec<(LonLat, f64)> = Vec::new();
+        push_water_corridor_sites(br, &mut under);
+        under_spans.extend(under.into_iter().map(|(p, r)| (p, r, br.deck_clearance_m)));
     }
-    if clear_sites.is_empty() {
+    if clear_sites.is_empty() && under_spans.is_empty() {
         return 0;
     }
     let before = buildings.len();
@@ -89,9 +92,18 @@ pub fn suppress_buildings_overlapping_bridges(
         let Some(c) = rec.footprint.centroid() else {
             return true;
         };
+        // A stand-in for a pier ends under the deck or is no wider than the span over it; a
+        // footprint that both rises past the deck and reaches out of the corridor is a
+        // building the span runs up to, whatever the ground under its centre.
+        let reach_m = rec.footprint.exterior.iter().map(|v| approx_dist_m(c, *v));
+        let reach_m = reach_m.fold(0.0, f64::max);
+        let pier = |&(p, rad, deck_m): &(LonLat, f64, f32)| {
+            (rec.height_m <= deck_m || reach_m <= rad) && approx_dist_m(c, p) <= rad
+        };
         !clear_sites
             .iter()
             .any(|&(tc, rad)| approx_dist_m(c, tc) <= rad)
+            && !under_spans.iter().any(pier)
     });
     before.saturating_sub(buildings.len())
 }

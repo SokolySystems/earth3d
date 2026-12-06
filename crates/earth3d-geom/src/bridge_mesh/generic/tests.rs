@@ -231,6 +231,62 @@ fn water_corridor_sites_cover_the_channel_and_not_the_shores() {
     );
 }
 
+/// A building `height_m` tall whose footprint, `side_m` wide, is centred mid-channel on the
+/// line of [`spec`].
+fn mid_channel(side_m: f64, height_m: f32) -> earth3d_core::BuildingRecord {
+    use earth3d_core::{BuildingClass, FootprintPolygon, RoofShape, SourceTier};
+    let (lon, d) = (450.0 / 111_320.0, 0.5 * side_m / 111_320.0);
+    let corner = |e: f64, n: f64| LonLat {
+        lon: lon + e * d,
+        lat: n * d,
+    };
+    earth3d_core::BuildingRecord {
+        id: format!("{side_m}x{height_m}"),
+        parent_id: None,
+        is_part: false,
+        has_parts: false,
+        tier: SourceTier::Tier0Landmark,
+        source: "test".to_string(),
+        footprint: FootprintPolygon {
+            exterior: vec![
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            ],
+            interiors: Vec::new(),
+        },
+        height_m,
+        min_height_m: 0.0,
+        ground_elev_m: 0.0,
+        skirt_depth_m: 1.0,
+        num_floors: None,
+        floor_height_m: 3.5,
+        roof_shape: RoofShape::Flat,
+        roof_height_m: 0.0,
+        roof_direction_deg: None,
+        roof_rgb: [128, 128, 128],
+        facade_rgb: None,
+        facade_style_id: 0,
+        class: BuildingClass::Unknown,
+        explicit_lod2: None,
+    }
+}
+
+#[test]
+fn a_building_wider_than_the_span_and_rising_past_its_deck_is_not_cleared_as_a_pier() {
+    let br = spec(BridgeStyle::Beam, 900.0, channel(46, 2.0, -3.0), 24.0);
+    let mut buildings = vec![
+        mid_channel(8.0, 60.0),
+        mid_channel(60.0, 8.0),
+        mid_channel(60.0, 60.0),
+    ];
+    let removed = crate::bridge_mesh::suppress_buildings_overlapping_bridges(&mut buildings, &[br]);
+    assert_eq!(removed, 2);
+    let kept: Vec<&str> = buildings.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(kept, ["60x60"]);
+}
+
 #[test]
 fn ingested_pylon_top_sets_the_drawn_pylon_height() {
     let mut br = spec(

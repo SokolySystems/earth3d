@@ -13,7 +13,8 @@ pub(super) struct Axis {
     pub v0: f64,
     /// Maximum across-axis coordinate.
     pub v1: f64,
-    /// Mean across-axis coordinate; the deck centre line sits here.
+    /// Across-axis coordinate of the deck centre line: the mean of the fitted points, unless
+    /// the axis is [`Self::centred_on`] another.
     pub v_mid: f64,
 }
 
@@ -34,9 +35,14 @@ impl Axis {
             sxy += dx * dy;
         }
         let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+        Self::through((cx, cy), (theta.cos(), theta.sin()), points)
+    }
+
+    /// The axis through `center` along the unit vector `dir`, with the extents of `points`.
+    fn through(center: (f64, f64), dir: (f64, f64), points: &[(f64, f64)]) -> Option<Self> {
         let mut axis = Self {
-            center: (cx, cy),
-            dir: (theta.cos(), theta.sin()),
+            center,
+            dir,
             u0: f64::INFINITY,
             u1: f64::NEG_INFINITY,
             v0: f64::INFINITY,
@@ -52,8 +58,25 @@ impl Axis {
             axis.v1 = axis.v1.max(v);
             v_sum += v;
         }
-        axis.v_mid = v_sum / n;
+        axis.v_mid = v_sum / (points.len().max(1) as f64);
         ((axis.u1 - axis.u0) > 1.0).then_some(axis)
+    }
+
+    /// This axis turned about its centre to head along the line climbing `slope` metres across
+    /// it per metre along it, with the extents of `points` there.
+    pub(super) fn turned(self, slope: f64, points: &[(f64, f64)]) -> Option<Self> {
+        let len = 1.0_f64.hypot(slope);
+        let dir = (
+            (self.dir.0 - slope * self.dir.1) / len,
+            (self.dir.1 + slope * self.dir.0) / len,
+        );
+        Self::through(self.center, dir, points)
+    }
+
+    /// This axis with the deck centre line `v` across it.
+    pub(super) fn centred_on(mut self, v: f64) -> Self {
+        self.v_mid = v;
+        self
     }
 
     /// Along- and across-axis coordinates of `p`.
