@@ -2,12 +2,15 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 use parquet::errors::{ParquetError, Result as ParquetResult};
 use parquet::file::reader::{ChunkReader, Length};
 use sha2::{Digest, Sha256};
@@ -15,6 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::error::IngestError;
 
 const RANGE_BLOCK_SIZE: u64 = 262_144;
+const FETCH_ATTEMPTS: u32 = 3;
 
 /// Disk-backed HTTP GET cache for STAC catalogs, GeoJSON pages, DEM tiles, and aerial imagery.
 #[derive(Clone, Debug)]
@@ -103,6 +107,67 @@ impl HttpCache {
         serde_json::from_slice(&bytes).map_err(|err| IngestError::Json {
             context: url.to_string(),
             reason: err.to_string(),
+        })
+    }
+
+    /// Opens the body of `url` as a stream, downloading it once into the cache.
+    ///
+    /// The cached copy is gzip-compressed and is written and read as a stream, so a text body
+    /// of hundreds of megabytes (CityGML) costs a fraction of its size on disk and is never
+    /// held in memory whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IngestError::Http`] on transport/status failure or [`IngestError::Io`] on disk errors.
+    pub fn open_gzip_cached(
+        &self,
+        url: &str,
+    ) -> Result<BufReader<GzDecoder<fs::File>>, IngestError> {
+        let cache_dir = self.root.join("http_gz");
+        let cache_path = cache_dir.join(format!("{}.gz", sha256_hex(url.as_bytes())));
+        if !cache_path.is_file() {
+            fs::create_dir_all(&cache_dir).map_err(|source| IngestError::Io {
+                path: cache_dir,
+                source,
+            })?;
+            self.download_gzip(url, &cache_path)?;
+        }
+        let file = fs::File::open(&cache_path).map_err(|source| IngestError::Io {
+            path: cache_path,
+            source,
+        })?;
+        Ok(BufReader::new(GzDecoder::new(file)))
+    }
+
+    fn download_gzip(&self, url: &str, cache_path: &Path) -> Result<(), IngestError> {
+        let part = cache_path.with_extension("gz.part");
+        let io_err = |source| IngestError::Io {
+            path: part.clone(),
+            source,
+        };
+        let mut last_err = String::new();
+        for attempt in 0..FETCH_ATTEMPTS {
+            let outcome = self.agent.get(url).call().map_err(|e| e.to_string());
+            let copied = outcome.and_then(|resp| {
+                let file = fs::File::create(&part).map_err(|e| e.to_string())?;
+                let mut gz = GzEncoder::new(file, Compression::fast());
+                std::io::copy(&mut resp.into_reader(), &mut gz).map_err(|e| e.to_string())?;
+                gz.finish().map(drop).map_err(|e| e.to_string())
+            });
+            match copied {
+                Ok(()) => return fs::rename(&part, cache_path).map_err(io_err),
+                Err(reason) => last_err = reason,
+            }
+            if attempt.wrapping_add(1) < FETCH_ATTEMPTS {
+                std::thread::sleep(Duration::from_millis(
+                    300_u64 * u64::from(attempt.wrapping_add(1)),
+                ));
+            }
+        }
+        fs::remove_file(&part).ok();
+        Err(IngestError::Http {
+            url: url.to_string(),
+            reason: last_err,
         })
     }
 

@@ -25,6 +25,9 @@ pub enum CliError {
     /// 3DBAG source error.
     #[error(transparent)]
     Bag3d(#[from] earth3d_ingest::Bag3dError),
+    /// Project PLATEAU source error.
+    #[error(transparent)]
+    Plateau(#[from] earth3d_ingest::PlateauError),
     /// Geometry error.
     #[error(transparent)]
     Geom(#[from] earth3d_geom::GeomError),

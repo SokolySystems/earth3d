@@ -69,6 +69,23 @@ fn rotterdam_build_credits_3dbag_and_never_nyc() {
 }
 
 #[test]
+fn plateau_credit_names_the_ministry_links_the_project_and_notes_processing() {
+    let without = attribution_for(&[prov("overture-maps-buildings")], &viewer(None));
+    assert!(!without.contains("PLATEAU"), "{without}");
+    let with = attribution_for(
+        &[prov("overture-maps-buildings"), prov("plateau")],
+        &viewer(None),
+    );
+    assert!(
+        with.contains(
+            "国土交通省 Project PLATEAU (https://www.mlit.go.jp/plateau/) を加工して作成"
+        ),
+        "{with}"
+    );
+    assert!(!with.contains("3DBAG") && !with.contains("NYC"), "{with}");
+}
+
+#[test]
 fn nyc_credit_appears_only_with_nyc_sources() {
     let without = attribution_for(&[prov("overture-maps-buildings")], &viewer(None));
     assert!(!without.contains("NYC Open Data"), "{without}");

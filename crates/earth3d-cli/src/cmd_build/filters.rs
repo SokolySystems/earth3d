@@ -244,7 +244,7 @@ pub(super) fn verified_imagery_layers(
 }
 
 /// DEM zoom used to seat buildings on the ground.
-const ENRICH_DEM_ZOOM: u8 = 12;
+const ENRICH_DEM_ZOOM: u8 = crate::cmd_ingest::BUILDING_DEM_ZOOM;
 
 /// Provenance id naming the Terrarium zoom actually sampled.
 pub(super) fn terrarium_source_label(zoom: u8) -> String {
