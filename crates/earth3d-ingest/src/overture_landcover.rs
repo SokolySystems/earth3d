@@ -1,4 +1,5 @@
-//! Overture Maps `base/land_cover` global park/forest tree scattering over HTTPS Range.
+//! Overture Maps `base/land_cover` tree scattering over HTTPS Range: generalised forest, shrub
+//! and grass cover, which reaches regions whose trees nobody has mapped.
 
 use arrow_array::{Array, RecordBatch, StructArray};
 use earth3d_core::{
@@ -11,34 +12,28 @@ use crate::error::IngestError;
 use crate::http_cache::HttpCache;
 use crate::overture::arrow_cols::{read_binary, read_string, read_struct_bbox};
 use crate::overture::{
-    build_projection_mask_for, intersecting_collection_assets, resolve_latest_release_catalog,
-    select_intersecting_row_groups,
+    build_projection_mask_for, intersecting_collection_assets, select_intersecting_row_groups,
 };
 use crate::raster::TerrariumDemSampler;
+use crate::trees::TreeTuple;
 use crate::wkb::parse_wkb_polygons;
 
 const MAX_TREES: usize = 14_000;
 
-/// Compact tree placement tuple `[lon, lat, elev_m, radius_m, seed]` serialized to `trees.json`.
-pub type TreeTuple = [f64; 5];
-
-/// Fetches Overture `base/land_cover` forest/tree/park polygons and scatters 3D trees in `bbox`.
+/// Fetches `base/land_cover` forest, shrub and grass polygons of the release at `release_base`
+/// and scatters trees over them in `bbox`.
 ///
 /// # Errors
 ///
 /// Returns [`IngestError`] if STAC discovery or Parquet Range requests fail.
-pub fn fetch_overture_trees(
+pub fn fetch_landcover_trees(
     cache: &HttpCache,
-    stac_url: &str,
+    release_base: &str,
     bbox: GeoBbox,
     dem: Option<&TerrariumDemSampler>,
     buildings: &[BuildingRecord],
     waters: &[WaterPolygon],
 ) -> Result<(Vec<TreeTuple>, SourceProvenance), IngestError> {
-    let release_href = resolve_latest_release_catalog(cache, stac_url)?;
-    let release_base = release_href
-        .strip_suffix("/catalog.json")
-        .unwrap_or(&release_href);
     let col_url = format!("{release_base}/base/land_cover/collection.json");
     let assets = intersecting_collection_assets(cache, &col_url, bbox)?;
 
@@ -223,7 +218,7 @@ fn hash_rc(r: usize, c: usize, salt: usize) -> u32 {
     x ^ (x >> 16)
 }
 
-fn point_in_poly(lon: f64, lat: f64, poly: &FootprintPolygon) -> bool {
+pub(crate) fn point_in_poly(lon: f64, lat: f64, poly: &FootprintPolygon) -> bool {
     if !point_in_ring(lon, lat, &poly.exterior) {
         return false;
     }

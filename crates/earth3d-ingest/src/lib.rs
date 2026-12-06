@@ -19,6 +19,7 @@ pub mod overture_runways;
 pub mod overture_water;
 pub mod raster;
 pub mod store;
+pub mod trees;
 pub mod tunnels;
 pub mod wkb;
 
@@ -35,7 +36,6 @@ pub use osm_infra::{OsmWay, fetch_osm_infra, parse_overpass_json};
 pub use osm_lanes::{LaneTagIndex, WayLanes, fetch_osm_lane_tags, parse_lane_tags_json};
 pub use osm_pbf::read_osm_pbf;
 pub use overture::{DEFAULT_OVERTURE_STAC_URL, fetch_overture_buildings};
-pub use overture_landcover::{TreeTuple, fetch_overture_trees};
 pub use overture_roads::{
     FlaggedPortion, OvertureSegments, PortionKind, RoadIngestOptions, fetch_overture_roads,
     fetch_overture_segments,
@@ -44,8 +44,9 @@ pub use overture_runways::{RunwayLine, fetch_overture_runways};
 pub use overture_water::fetch_overture_water;
 pub use raster::{AerialRoofSampler, RoofImageryLayer, TerrariumDemSampler, xyz_tile_available};
 pub use store::{IngestedDataset, load_dataset, save_dataset};
+pub use trees::{RegionTrees, TreeRequest, TreeTuple, fetch_overture_trees};
 pub use tunnels::{
     TunnelWay, fetch_tunnels_in_bbox, portals_from_ways, tunnel_ways_from_osm,
     tunnel_ways_from_overture,
 };
-pub use wkb::{parse_wkb_linestrings, parse_wkb_polygons};
+pub use wkb::{parse_wkb_linestrings, parse_wkb_points, parse_wkb_polygons};

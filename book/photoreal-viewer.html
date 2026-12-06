@@ -2931,8 +2931,12 @@
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3d31, roughness: 1.0, metalness: 0.0 });
       trunkMat.onBeforeCompile = bindOcclusion;
       const cells = new Map();
+      // Trunks stand on the terrain drawn here: the build samples a coarser elevation model that
+      // keeps towers the terrain despikes, and a tree seated on it would hang over the street.
+      await demReady;
       for (const row of rows) {
-        const p = lonLatToScene(row[0], row[1], Math.max(row[2], 0.5) - 0.2);
+        const flat = lonLatToScene(row[0], row[1], 0);
+        const p = lonLatToScene(row[0], row[1], terrainElevAt(row[0], row[1], flat.x, flat.z) - 0.2);
         const key = `${Math.floor(p.x / TREE_CELL_M)},${Math.floor(p.z / TREE_CELL_M)}`;
         if (!cells.has(key)) cells.set(key, []);
         cells.get(key).push({ row, p });
@@ -3470,7 +3474,9 @@
       if (DEBUG_ROADS) void buildDebugRoads();
 
       if (tileset?.root) {
-        void loadVectorTrees(tilesetAbsUrl);
+        // A region without trees publishes no trees.json and its manifest counts none, so
+        // only a pack that does not state its count is asked for the file.
+        if (manifest?.stats?.network?.tree_count !== 0) void loadVectorTrees(tilesetAbsUrl);
         await pumpSseStream();
       } else {
         setStatsText("tileset.json not found; showing terrain only");

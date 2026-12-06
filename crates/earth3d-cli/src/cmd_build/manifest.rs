@@ -45,7 +45,12 @@ const PROVIDER_CREDITS: &[(&str, &[&str])] = &[
     ),
     ("overture-maps-transportation", &[OVERTURE, OSM]),
     ("overture-maps-water", &[OVERTURE, OSM]),
-    ("overture-maps-landcover-trees", &[OVERTURE, OSM]),
+    (
+        "overture-maps-landcover-trees",
+        &[OVERTURE, OSM, "ESA WorldCover"],
+    ),
+    ("overture-maps-land-trees", &[OVERTURE, OSM]),
+    ("overture-maps-landuse-trees", &[OVERTURE, OSM]),
     ("overture-maps-runways", &[OVERTURE, OSM]),
     ("overture-infrastructure", &[OVERTURE, OSM]),
     ("overture-segments", &[OVERTURE, OSM]),

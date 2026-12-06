@@ -1,4 +1,5 @@
-//! Pure-Rust ISO WKB / EWKB parser for Polygon and MultiPolygon building footprints.
+//! Pure-Rust ISO WKB / EWKB parser for the point, linear and polygonal geometries of open
+//! vector datasets.
 
 use earth3d_core::{FootprintPolygon, LonLat};
 
@@ -107,6 +108,40 @@ pub fn parse_wkb_linestrings(bytes: &[u8]) -> Result<Vec<Vec<LonLat>>, IngestErr
     }
 }
 
+/// Decodes a WKB or EWKB `Point` or `MultiPoint` into `(lon, lat)` positions.
+///
+/// # Errors
+///
+/// Returns [`IngestError::Wkb`] if the buffer is malformed or not a point geometry.
+pub fn parse_wkb_points(bytes: &[u8]) -> Result<Vec<LonLat>, IngestError> {
+    let mut cursor = Cursor::new(bytes);
+    let le = read_endian(&mut cursor)?;
+    let raw_type = cursor.read_u32(le)?;
+    let (base_type, dims) = decode_type_and_dims(&mut cursor, le, raw_type)?;
+    match base_type {
+        1 => Ok(parse_position(&mut cursor, le, dims)?.into_iter().collect()),
+        4 => {
+            let count = cursor.read_u32(le)?;
+            let mut points = Vec::with_capacity((count as usize).min(1024));
+            for _ in 0..count {
+                let sub_le = read_endian(&mut cursor)?;
+                let sub_raw = cursor.read_u32(sub_le)?;
+                let (sub_base, sub_dims) = decode_type_and_dims(&mut cursor, sub_le, sub_raw)?;
+                if sub_base != 1 {
+                    return Err(IngestError::Wkb(format!(
+                        "MultiPoint child is type {sub_base}, expected 1"
+                    )));
+                }
+                points.extend(parse_position(&mut cursor, sub_le, sub_dims)?);
+            }
+            Ok(points)
+        }
+        other => Err(IngestError::Wkb(format!(
+            "unsupported point WKB geometry type {other}"
+        ))),
+    }
+}
+
 fn parse_geom(cursor: &mut Cursor<'_>) -> Result<Vec<FootprintPolygon>, IngestError> {
     let le = read_endian(cursor)?;
     let raw_type = cursor.read_u32(le)?;
@@ -194,16 +229,23 @@ fn parse_ring(cursor: &mut Cursor<'_>, le: bool, dims: usize) -> Result<Vec<LonL
     let num_pts = cursor.read_u32(le)?;
     let mut pts = Vec::with_capacity((num_pts as usize).min(4096));
     for _ in 0..num_pts {
-        let lon = cursor.read_f64(le)?;
-        let lat = cursor.read_f64(le)?;
-        for _ in 2..dims {
-            let _ = cursor.read_f64(le)?;
-        }
-        if lon.is_finite() && lat.is_finite() {
-            pts.push(LonLat { lon, lat });
-        }
+        pts.extend(parse_position(cursor, le, dims)?);
     }
     Ok(pts)
+}
+
+/// One coordinate tuple; `None` for a non-finite position (WKB writes an empty point as NaNs).
+fn parse_position(
+    cursor: &mut Cursor<'_>,
+    le: bool,
+    dims: usize,
+) -> Result<Option<LonLat>, IngestError> {
+    let lon = cursor.read_f64(le)?;
+    let lat = cursor.read_f64(le)?;
+    for _ in 2..dims {
+        cursor.read_f64(le)?;
+    }
+    Ok((lon.is_finite() && lat.is_finite()).then_some(LonLat { lon, lat }))
 }
 
 #[cfg(test)]
@@ -256,5 +298,32 @@ mod tests {
         let lines = parse_wkb_linestrings(&multi).expect("multilinestring");
         assert_eq!(lines.iter().map(Vec::len).collect::<Vec<_>>(), [2, 3]);
         assert!(parse_wkb_polygons(&single).is_err());
+    }
+
+    #[test]
+    fn decodes_wkb_point_and_multipoint() {
+        let point = |buf: &mut Vec<u8>, lon: f64, lat: f64| {
+            buf.push(1);
+            buf.extend_from_slice(&1_u32.to_le_bytes());
+            buf.extend_from_slice(&lon.to_le_bytes());
+            buf.extend_from_slice(&lat.to_le_bytes());
+        };
+        let mut single = Vec::new();
+        point(&mut single, 139.77, 35.68);
+        let pts = parse_wkb_points(&single).expect("point");
+        assert_eq!(pts.len(), 1);
+        assert_eq!((pts[0].lon, pts[0].lat), (139.77, 35.68));
+
+        let mut multi = vec![1];
+        multi.extend_from_slice(&4_u32.to_le_bytes());
+        multi.extend_from_slice(&2_u32.to_le_bytes());
+        point(&mut multi, 4.47, 51.91);
+        point(&mut multi, 4.48, 51.92);
+        assert_eq!(parse_wkb_points(&multi).expect("multipoint").len(), 2);
+
+        let mut empty = Vec::new();
+        point(&mut empty, f64::NAN, f64::NAN);
+        assert!(parse_wkb_points(&empty).expect("empty point").is_empty());
+        assert!(parse_wkb_linestrings(&single).is_err());
     }
 }

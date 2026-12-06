@@ -40,12 +40,19 @@ pub(super) struct RegionOverlays {
 
 impl RegionOverlays {
     pub(super) fn write_trees_json(&self, out_dir: &Path) -> Result<(), CliError> {
+        let path = out_dir.join("trees.json");
         if self.trees.is_empty() {
-            return Ok(());
+            // The manifest's tree count tells readers there is no file to ask for; one left by
+            // an earlier build into the same directory would be published as this region's.
+            return match std::fs::remove_file(&path) {
+                Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+                    Err(CliError::Io { path, source })
+                }
+                _ => Ok(()),
+            };
         }
         let json = serde_json::to_string(&self.trees)
             .map_err(|err| CliError::Arg(format!("trees serialize error: {err}")))?;
-        let path = out_dir.join("trees.json");
         std::fs::write(&path, json).map_err(|source| CliError::Io { path, source })
     }
 
@@ -105,7 +112,14 @@ pub(super) fn fetch_region_overlays(
     if flooded > 0 {
         println!("flooded {flooded} water cutouts beneath modelled bridge decks");
     }
-    let mut trees = maybe_fetch_trees(sources_csv, cache_dir, bbox, fused, &waters, sources)?;
+    let mut trees = maybe_fetch_trees(
+        sources_csv,
+        cache_dir,
+        (bbox, clip_ring),
+        fused,
+        &waters,
+        sources,
+    )?;
     let SegmentLayers {
         roads,
         flagged,
@@ -127,7 +141,11 @@ pub(super) fn fetch_region_overlays(
         bridges: &bridges,
         buildings: fused,
     };
-    clear_trees(&mut trees, &obstacles);
+    clear_trees("mapped", &mut trees.mapped, &obstacles);
+    clear_trees("scattered", &mut trees.scattered, &obstacles);
+    let mut scattered = trees.scattered;
+    let mut trees = trees.mapped;
+    trees.append(&mut scattered);
     let imagery = verified_imagery_layers(cache_dir, bbox)?;
     Ok(RegionOverlays {
         bridges,
@@ -140,15 +158,17 @@ pub(super) fn fetch_region_overlays(
     })
 }
 
-/// Drops scattered trees standing on ribbons, approaches, decks or footprints.
-fn clear_trees(trees: &mut Vec<TreeTuple>, obstacles: &TreeObstacles<'_>) {
+/// Drops trees standing on ribbons, approaches, decks or footprints. Mapped and scattered trees
+/// are reported apart: a mapped tree lost to a ribbon points at the road data, a scattered one
+/// at a polygon that spans a street.
+fn clear_trees(kind: &str, trees: &mut Vec<TreeTuple>, obstacles: &TreeObstacles<'_>) {
     if trees.is_empty() {
         return;
     }
     let r = clear_trees_off_infrastructure(trees, obstacles);
     println!(
-        "trees cleared: {} on roads, {} on tunnel approaches, {} under bridge decks, {} in \
-         footprints; {} kept",
+        "{kind} trees cleared: {} on roads, {} on tunnel approaches, {} under bridge decks, {} \
+         in footprints; {} kept",
         r.on_road,
         r.on_approach,
         r.under_deck,
@@ -156,6 +176,9 @@ fn clear_trees(trees: &mut Vec<TreeTuple>, obstacles: &TreeObstacles<'_>) {
         trees.len()
     );
 }
+
+#[cfg(test)]
+mod tests;
 
 /// Runway clearance zones from Overture runway centrelines near the region (runways just
 /// outside the bbox still clip buildings at its edge).
