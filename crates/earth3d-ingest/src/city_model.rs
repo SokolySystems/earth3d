@@ -6,6 +6,7 @@
 mod container;
 mod convert;
 mod error;
+mod features;
 mod footprint;
 mod frame;
 mod glb;
@@ -16,6 +17,7 @@ mod modernize;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod untextured;
 mod upstream;
 
 use std::collections::HashMap;
@@ -23,8 +25,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use earth3d_core::{
-    BoundingVolume, CityModelLayer, CityModelRole, CityModelSource, GeoBbox, TileContent,
-    TilesetAsset, TilesetJson, TilesetTile,
+    BoundingVolume, BuildingRecord, CityModelLayer, CityModelRole, CityModelSource, GeoBbox,
+    TileContent, TilesetAsset, TilesetJson, TilesetTile,
 };
 use rayon::prelude::*;
 
@@ -36,6 +38,8 @@ pub use self::footprint::{
 };
 use self::frame::translation_matrix;
 use self::plan::{Nested, PlannedTile, TilesetPlan, plan_tileset};
+pub use self::untextured::UntexturedFeatures;
+use self::untextured::{FeatureChoice, choose_for_layer};
 pub use self::upstream::{IndexedLayer, index_upstream_layer};
 use crate::http_cache::HttpCache;
 
@@ -60,6 +64,8 @@ pub struct MirroredLayer {
     pub footprint: FootprintRaster,
     /// Extent of each finest tile's content.
     pub tile_extents: Vec<GeoBbox>,
+    /// Features without photo texture, and how many generated buildings stand in for.
+    pub untextured: UntexturedFeatures,
 }
 
 /// Per-tile result kept after its bytes are on disk.
@@ -113,6 +119,11 @@ fn tile_rel_path(tileset_url: &str, content_url: &str) -> String {
 /// Mirrors `layer` of `source` over `bbox` into `layer_dir` (replacing what is there):
 /// `tileset.json`, `tiles/**/*.glb` and, for instanced layers, `textures/*`.
 ///
+/// `generated` are the buildings the region would draw itself. Where they cover a mirrored
+/// feature that has no photo texture, that ground is left out of every tile and of the
+/// returned footprint, so the generated building is the one drawn there; pass none to mirror
+/// every feature whole.
+///
 /// Returns `None` when the published tileset has no tile over `bbox`.
 ///
 /// # Errors
@@ -126,6 +137,7 @@ pub fn mirror_city_model_layer(
     layer: &CityModelLayer,
     bbox: GeoBbox,
     layer_dir: &Path,
+    generated: &[BuildingRecord],
 ) -> Result<Option<MirroredLayer>, CityModelError> {
     if !source.height_reference.fits_scene(layer.role) {
         return Err(CityModelError::unsupported(
@@ -142,48 +154,25 @@ pub fn mirror_city_model_layer(
     };
     reset_dir(layer_dir)?;
 
-    let ctx = ConvertContext {
+    let contents = plan.root.contents();
+    let ground = measured_ground(bbox, &contents);
+    let pool = download_pool()?;
+    let survey_ctx = ConvertContext {
         cache,
         layer_dir,
         copyright: source.attribution,
+        choice: &FeatureChoice::default(),
     };
-    let footprint = Mutex::new(FootprintRaster::new(bbox));
-    let contents = plan.root.contents();
-    let pool = download_pool()?;
-    let written: Vec<(&str, Option<WrittenTile>)> = pool.install(|| {
-        contents
-            .par_iter()
-            .map(|&(url, finest, extent)| {
-                let rel = tile_rel_path(layer.tileset_url, url);
-                let Some(tile) = convert_tile(&ctx, url, &rel, finest)? else {
-                    return Ok((url, None));
-                };
-                if let Ok(mut raster) = footprint.lock() {
-                    for triangle in &tile.triangles {
-                        raster.mark_triangle(*triangle);
-                    }
-                }
-                let extent = tile.instance_extent.map_or(extent, |[w, s, e, n]| GeoBbox {
-                    min_lon: w,
-                    min_lat: s,
-                    max_lon: e,
-                    max_lat: n,
-                });
-                let written = write_tile(layer_dir, rel, (finest, extent), tile)?;
-                Ok((url, Some(written)))
-            })
-            .collect::<Result<_, CityModelError>>()
-    })?;
-    let by_url: HashMap<&str, WrittenTile> = written
-        .into_iter()
-        .filter_map(|(url, tile)| Some((url, tile?)))
-        .collect();
+    let choice = pool.install(|| choose_for_layer(&survey_ctx, &contents, generated, ground))?;
+    let ctx = ConvertContext {
+        choice: &choice,
+        ..survey_ctx
+    };
+    let (by_url, footprint) =
+        pool.install(|| convert_tiles(&ctx, layer.tileset_url, &contents, ground))?;
 
     let tileset_bytes = write_tileset(source, &plan, &by_url, layer_dir)?;
     let finest = || by_url.values().filter(|t| t.finest);
-    let footprint = footprint
-        .into_inner()
-        .unwrap_or_else(|_| FootprintRaster::new(bbox));
     let texture_bytes = shared_texture_bytes(layer_dir);
     Ok(Some(MirroredLayer {
         role: layer.role,
@@ -193,7 +182,72 @@ pub fn mirror_city_model_layer(
         skipped_payloads: by_url.values().map(|t| t.skipped).sum(),
         footprint,
         tile_extents: finest().map(|t| t.extent).collect(),
+        untextured: choice.untextured,
     }))
+}
+
+/// Converts and writes every tile in `contents`, returning what was written by content URL
+/// and the ground under the finest tiles' triangles, measured over `ground`.
+fn convert_tiles<'a>(
+    ctx: &ConvertContext<'_>,
+    tileset_url: &str,
+    contents: &[(&'a str, bool, GeoBbox)],
+    ground: GeoBbox,
+) -> Result<(HashMap<&'a str, WrittenTile>, FootprintRaster), CityModelError> {
+    let footprint = Mutex::new(FootprintRaster::new(ground));
+    let written: Vec<(&str, Option<WrittenTile>)> = contents
+        .par_iter()
+        .map(|&(url, finest, extent)| {
+            let rel = tile_rel_path(tileset_url, url);
+            let Some(tile) = convert_tile(ctx, url, &rel, finest)? else {
+                return Ok((url, None));
+            };
+            if let Ok(mut raster) = footprint.lock() {
+                for triangle in &tile.triangles {
+                    raster.mark_triangle(*triangle);
+                }
+            }
+            let extent = tile.instance_extent.map_or(extent, |[w, s, e, n]| GeoBbox {
+                min_lon: w,
+                min_lat: s,
+                max_lon: e,
+                max_lat: n,
+            });
+            let written = write_tile(ctx.layer_dir, rel, (finest, extent), tile)?;
+            Ok((url, Some(written)))
+        })
+        .collect::<Result<_, CityModelError>>()?;
+    let by_url = written
+        .into_iter()
+        .filter_map(|(url, tile)| Some((url, tile?)))
+        .collect();
+    let footprint = footprint
+        .into_inner()
+        .unwrap_or_else(|_| FootprintRaster::new(ground));
+    Ok((by_url, footprint))
+}
+
+/// How far past the region the layer's ground is measured, in degrees (some 400 m).
+const GROUND_MARGIN_DEG: f64 = 0.005;
+
+/// The ground the layer's footprint is measured over: the region and the finest tiles
+/// reaching past its edge. A generated building on the edge is drawn whole, so the mirrored
+/// geometry beside the region has to count when it is compared with the model. The margin
+/// bounds the raster against a publisher whose leaf tiles are very large.
+fn measured_ground(bbox: GeoBbox, contents: &[(&str, bool, GeoBbox)]) -> GeoBbox {
+    let mut ground = bbox;
+    for (_, _, extent) in contents.iter().filter(|(_, finest, _)| *finest) {
+        ground.min_lon = ground.min_lon.min(extent.min_lon);
+        ground.min_lat = ground.min_lat.min(extent.min_lat);
+        ground.max_lon = ground.max_lon.max(extent.max_lon);
+        ground.max_lat = ground.max_lat.max(extent.max_lat);
+    }
+    GeoBbox {
+        min_lon: ground.min_lon.max(bbox.min_lon - GROUND_MARGIN_DEG),
+        min_lat: ground.min_lat.max(bbox.min_lat - GROUND_MARGIN_DEG),
+        max_lon: ground.max_lon.min(bbox.max_lon + GROUND_MARGIN_DEG),
+        max_lat: ground.max_lat.min(bbox.max_lat + GROUND_MARGIN_DEG),
+    }
 }
 
 /// Bytes of the textures tiles share. Measured on disk because several tiles write the same

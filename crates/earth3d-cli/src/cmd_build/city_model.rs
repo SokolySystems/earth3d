@@ -125,12 +125,14 @@ fn clear_output(out_dir: &Path) -> Result<(), CliError> {
 
 /// Takes the registered city-model layers covering `bbox` when `city-model` is among the
 /// sources: mirrored layers are written under `out_dir/citymodel/<role>/`, upstream layers
-/// get an index there.
+/// get an index there. `generated` are the region's own buildings, which stand in for
+/// mirrored buildings that have no photo texture.
 pub(super) fn fetch_city_model_layers(
     sources_csv: &str,
     cache_dir: &Path,
     bbox: GeoBbox,
     out_dir: &Path,
+    generated: &[BuildingRecord],
 ) -> Result<CityModelLayers, CliError> {
     clear_output(out_dir)?;
     let mut out = CityModelLayers::default();
@@ -154,6 +156,7 @@ pub(super) fn fetch_city_model_layers(
                 layer,
                 bbox,
                 layer_dir: &layer_dir,
+                generated,
             };
             match layer.delivery {
                 CityModelDelivery::Mirror => take_mirrored(&request, &mut out)?,
@@ -170,6 +173,7 @@ struct LayerRequest<'a> {
     layer: &'static CityModelLayer,
     bbox: GeoBbox,
     layer_dir: &'a Path,
+    generated: &'a [BuildingRecord],
 }
 
 impl LayerRequest<'_> {

@@ -166,6 +166,19 @@ impl Gltf {
         self.push("accessors", accessor)
     }
 
+    /// Appends `indices` as an unsigned 32-bit index accessor and returns its index.
+    pub(super) fn push_index_accessor(&mut self, indices: &[u32]) -> usize {
+        let bytes: Vec<u8> = indices.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.push_view(&bytes);
+        let accessor = json!({
+            "bufferView": view,
+            "componentType": COMPONENT_UNSIGNED_INT,
+            "count": indices.len(),
+            "type": "SCALAR",
+        });
+        self.push("accessors", accessor)
+    }
+
     /// Records `name` in `extensionsUsed` once.
     pub(super) fn use_extension(&mut self, name: &str) {
         if let Some(used) = self.array_mut("extensionsUsed")

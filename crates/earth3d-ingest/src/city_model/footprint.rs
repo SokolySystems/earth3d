@@ -9,7 +9,7 @@ use crate::trees::TreeTuple;
 /// Raster cell edge. One metre resolves the gap between neighbouring buildings.
 const CELL_M: f64 = 1.0;
 /// Share of a generated feature's samples the mirrored geometry must cover to replace it.
-const REPLACED_SHARE: f64 = 0.5;
+pub(super) const REPLACED_SHARE: f64 = 0.5;
 /// Spacing of the samples laid over a footprint or along a centreline.
 const SAMPLE_STEP_M: f64 = 2.0;
 /// Sample budget per feature, so a very large footprint is sampled more coarsely, not longer.
@@ -63,19 +63,95 @@ impl FootprintRaster {
         )
     }
 
-    fn set(&mut self, col: i64, row: i64) {
-        let (Ok(col), Ok(row)) = (usize::try_from(col), usize::try_from(row)) else {
-            return;
-        };
-        if col >= self.cols || row >= self.rows {
-            return;
-        }
-        let index = row * self.cols + col;
+    fn cell_index(&self, col: i64, row: i64) -> Option<usize> {
+        let (col, row) = (usize::try_from(col).ok()?, usize::try_from(row).ok()?);
+        (col < self.cols && row < self.rows).then_some(row * self.cols + col)
+    }
+
+    fn set(&mut self, index: usize) {
         if let Some(word) = self.bits.get_mut(index / 64) {
             let mask = 1_u64 << (index % 64);
             if *word & mask == 0 {
                 *word |= mask;
                 self.covered = self.covered.wrapping_add(1);
+            }
+        }
+    }
+
+    fn is_set(&self, index: usize) -> bool {
+        self.bits
+            .get(index / 64)
+            .is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
+    }
+
+    /// Marks cells by index, as [`Self::triangle_cells`] gives them.
+    pub(super) fn mark_cells(&mut self, cells: &[usize]) {
+        for cell in cells {
+            self.set(*cell);
+        }
+    }
+
+    /// Share of `cells` that are covered; 0 for no cells.
+    pub(super) fn share_of_cells(&self, cells: &[usize]) -> f64 {
+        if cells.is_empty() {
+            return 0.0;
+        }
+        let hits = cells.iter().filter(|c| self.is_set(**c)).count();
+        hits as f64 / cells.len() as f64
+    }
+
+    /// Cells of `cells` that are not covered.
+    pub(super) fn uncovered<'a>(&'a self, cells: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+        cells.iter().copied().filter(|cell| !self.is_set(*cell))
+    }
+
+    /// The raster with every covered cell grown by `margin` cells in each direction.
+    pub(super) fn grown(&self, margin: usize) -> Self {
+        let mut out = self.clone();
+        for (word_index, word) in self.bits.iter().enumerate() {
+            let mut rest = *word;
+            while rest != 0 {
+                let index = word_index * 64 + rest.trailing_zeros() as usize;
+                rest &= rest - 1;
+                let (col, row) = (index % self.cols, index / self.cols);
+                let last_row = (row + margin).min(self.rows.saturating_sub(1));
+                let last_col = (col + margin).min(self.cols.saturating_sub(1));
+                for r in row.saturating_sub(margin)..=last_row {
+                    for c in col.saturating_sub(margin)..=last_col {
+                        out.set(r * self.cols + c);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether most of the cells of a triangle are covered.
+    pub(super) fn covers_triangle(&self, corners: [(f64, f64); 3]) -> bool {
+        let mut cells = Vec::new();
+        self.triangle_cells(corners, &mut cells);
+        self.share_of_cells(&cells) >= REPLACED_SHARE
+    }
+
+    /// Marks the cells whose centre lies inside `ring`.
+    pub(super) fn mark_ring(&mut self, ring: &[LonLat]) {
+        if ring.is_empty() {
+            return;
+        }
+        let (mut min, mut max) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for p in ring {
+            let (x, y) = self.cell_xy(p.lon, p.lat);
+            min = (min.0.min(x), min.1.min(y));
+            max = (max.0.max(x), max.1.max(y));
+        }
+        let clamp = |v: f64, cells: usize| v.clamp(0.0, cells as f64) as usize;
+        for row in clamp(min.1.floor(), self.rows)..clamp(max.1.ceil(), self.rows) {
+            for col in clamp(min.0.floor(), self.cols)..clamp(max.0.ceil(), self.cols) {
+                let lon = self.bounds.min_lon + (col as f64 + 0.5) * CELL_M / self.m_per_deg_lon;
+                let lat = self.bounds.min_lat + (row as f64 + 0.5) * CELL_M / self.m_per_deg_lat;
+                if point_in_ring(lon, lat, ring) {
+                    self.set(row * self.cols + col);
+                }
             }
         }
     }
@@ -87,22 +163,23 @@ impl FootprintRaster {
         if x < 0.0 || y < 0.0 {
             return false;
         }
-        let (col, row) = (x as usize, y as usize);
-        if col >= self.cols || row >= self.rows {
-            return false;
-        }
-        let index = row * self.cols + col;
-        self.bits
-            .get(index / 64)
-            .is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
+        self.cell_index(x as i64, y as i64)
+            .is_some_and(|index| self.is_set(index))
     }
 
     /// Marks the cells whose centre lies under the triangle, plus the cells of its corners so
     /// that walls, which are edge-on in plan, still register.
     pub fn mark_triangle(&mut self, corners: [(f64, f64); 3]) {
+        let mut cells = Vec::new();
+        self.triangle_cells(corners, &mut cells);
+        self.mark_cells(&cells);
+    }
+
+    /// Appends the cells [`Self::mark_triangle`] marks. Cells may repeat.
+    pub(super) fn triangle_cells(&self, corners: [(f64, f64); 3], out: &mut Vec<usize>) {
         let [a, b, c] = corners.map(|(lon, lat)| self.cell_xy(lon, lat));
         for (x, y) in [a, b, c] {
-            self.set(x.floor() as i64, y.floor() as i64);
+            out.extend(self.cell_index(x.floor() as i64, y.floor() as i64));
         }
         let area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1);
         if area.abs() < 1e-9 {
@@ -126,7 +203,7 @@ impl FootprintRaster {
                 let inside =
                     edge(a, b, x, y) >= 0.0 && edge(b, c, x, y) >= 0.0 && edge(c, a, x, y) >= 0.0;
                 if inside {
-                    self.set(col, row);
+                    out.extend(self.cell_index(col, row));
                 }
             }
         }

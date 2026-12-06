@@ -1,4 +1,5 @@
 mod fixtures;
+mod untextured;
 
 use earth3d_core::{
     BuildingClass, BuildingRecord, CityModelDelivery, CityModelLayer, CityModelRole,
@@ -115,6 +116,7 @@ fn a_nested_legacy_tileset_is_mirrored_as_placed_gltf_tiles() {
         &layer(CityModelRole::Buildings, CityModelDelivery::Mirror),
         area(),
         &out,
+        &[],
     )
     .expect("mirror")
     .expect("tiles over the area");
@@ -173,6 +175,7 @@ fn a_model_on_another_height_datum_is_refused_for_object_layers() {
         &layer(CityModelRole::Buildings, CityModelDelivery::Mirror),
         area(),
         &offline.out_dir(),
+        &[],
     );
     assert!(matches!(refused, Err(CityModelError::Unsupported { .. })));
 }

@@ -62,8 +62,13 @@ pub(super) fn take_mirrored(
     out: &mut CityModelLayers,
 ) -> Result<(), CliError> {
     let (source, layer) = (req.source, req.layer);
+    // Only buildings have a generated counterpart with a facade of its own to prefer.
+    let generated = match layer.role {
+        CityModelRole::Buildings => req.generated,
+        _ => &[],
+    };
     let Some(mirrored) =
-        mirror_city_model_layer(req.cache, source, layer, req.bbox, req.layer_dir)?
+        mirror_city_model_layer(req.cache, source, layer, req.bbox, req.layer_dir, generated)?
     else {
         return Ok(());
     };
@@ -77,6 +82,18 @@ pub(super) fn take_mirrored(
         mirrored.feature_count,
         mirrored.skipped_payloads
     );
+    if mirrored.untextured.total > 0 {
+        println!(
+            "city model {} {}: {} features have no photo texture; generated buildings stand in \
+             for {} of them and for part of {}, {} are drawn whole",
+            source.id,
+            layer.role.as_tag(),
+            mirrored.untextured.total,
+            mirrored.untextured.replaced,
+            mirrored.untextured.cut,
+            mirrored.untextured.kept()
+        );
+    }
     req.record(
         out,
         (mirrored.tile_count, mirrored.size_bytes),

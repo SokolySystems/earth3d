@@ -125,7 +125,7 @@ fn a_whole_scene_mesh_is_indexed_and_the_presets_stand_on_it() {
     seed(&cache, &tile_url, &photomesh_tile(170.0));
 
     let layers =
-        fetch_city_model_layers("overture,city-model", &cache, lyon(), &out).expect("fetch");
+        fetch_city_model_layers("overture,city-model", &cache, lyon(), &out, &[]).expect("fetch");
     assert!(layers.is_whole_scene());
     assert!(layers.buildings_to_draw(&[]).is_empty());
     assert_eq!(layers.hints.len(), 1);
@@ -170,7 +170,7 @@ fn regions_without_the_source_or_a_registered_model_take_no_layers() {
     std::fs::create_dir_all(&stale).expect("stale output");
 
     let unrequested =
-        fetch_city_model_layers("overture,roads", &cache, lyon(), &out).expect("fetch");
+        fetch_city_model_layers("overture,roads", &cache, lyon(), &out, &[]).expect("fetch");
     assert!(unrequested.hints.is_empty() && !unrequested.is_whole_scene());
     assert!(
         !stale.exists(),
@@ -178,7 +178,8 @@ fn regions_without_the_source_or_a_registered_model_take_no_layers() {
     );
 
     let manhattan = GeoBbox::new(-74.02, 40.70, -73.97, 40.75).expect("bbox");
-    let uncovered = fetch_city_model_layers("city-model", &cache, manhattan, &out).expect("fetch");
+    let uncovered =
+        fetch_city_model_layers("city-model", &cache, manhattan, &out, &[]).expect("fetch");
     assert!(uncovered.hints.is_empty());
     let mut viewer = hints();
     uncovered.apply_to_hints(&mut viewer);
