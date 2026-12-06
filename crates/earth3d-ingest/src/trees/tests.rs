@@ -429,3 +429,11 @@ fn land_use_rows_decode_into_stands_and_open_ground() {
     assert_eq!(evidence.open_ground.len(), 1);
     assert!(evidence.trees.is_empty() && evidence.rows.is_empty());
 }
+
+#[test]
+fn land_cover_trees_carry_the_worldcover_licence_not_the_openstreetmap_one() {
+    let cover = crate::overture_landcover::landcover_provenance("ref".to_string(), 3);
+    assert_eq!(cover.license, "CC-BY-4.0");
+    let mapped = super::overture_provenance("overture-maps-land-trees", "ref".to_string(), 3);
+    assert_eq!(mapped.license, "ODbL-1.0");
+}
