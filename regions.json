@@ -18,6 +18,11 @@
       "sources": ["overture", "plateau", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
     },
     {
+      "slug": "yokohama-minatomirai",
+      "bbox": [139.622, 35.448, 139.648, 35.464],
+      "sources": ["overture", "plateau", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
+    },
+    {
       "slug": "nyc-harbor",
       "region": "nyc-harbor",
       "sources": ["overture", "nyc-opendata", "water", "bridges", "roads", "dem", "imagery"],
