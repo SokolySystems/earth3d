@@ -13,6 +13,11 @@
       "sources": ["overture", "3dbag", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
     },
     {
+      "slug": "tokyo-edobashi",
+      "bbox": [139.765, 35.676, 139.792, 35.694],
+      "sources": ["overture", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
+    },
+    {
       "slug": "nyc-harbor",
       "region": "nyc-harbor",
       "sources": ["overture", "nyc-opendata", "water", "bridges", "roads", "dem", "imagery"],
