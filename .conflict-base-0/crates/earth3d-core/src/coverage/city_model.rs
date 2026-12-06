@@ -1,0 +1,218 @@
+//! Table of 3D city models that their owners publish as open 3D Tiles services. Where a
+//! region lies inside one, the build mirrors the published layers instead of generating its
+//! own geometry for the same role. Entries are data-source configuration only: nothing about
+//! an individual building, bridge or tree is recorded here.
+
+use alloc::vec::Vec;
+
+use serde::{Deserialize, Serialize};
+
+use crate::building::GeoBbox;
+
+/// What a published layer shows, and therefore which generated layer it stands in for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CityModelRole {
+    /// Building shells.
+    Buildings,
+    /// Bridge structures with their decks.
+    Bridges,
+    /// Individual trees.
+    Trees,
+    /// Ground surfaces (paving, verges, water beds).
+    Ground,
+    /// The photographed surface of everything, as one textured mesh. Where a region has
+    /// one, the mesh is the scene: no generated buildings, bridges, trees, terrain or ground
+    /// imagery are drawn inside it.
+    Mesh,
+}
+
+impl CityModelRole {
+    /// Directory and manifest name of the role.
+    #[must_use]
+    pub const fn as_tag(self) -> &'static str {
+        match self {
+            Self::Buildings => "buildings",
+            Self::Bridges => "bridges",
+            Self::Trees => "trees",
+            Self::Ground => "ground",
+            Self::Mesh => "mesh",
+        }
+    }
+}
+
+/// How the heights inside a published model relate to the WGS84 ellipsoid its tiles are
+/// positioned on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeightReference {
+    /// Heights above the national sea-level datum are written as if they were ellipsoidal
+    /// heights (a tile origin sits at ellipsoidal height 0 where the datum is 0). The scene
+    /// places its sea-level terrain model on the ellipsoid the same way, so such a model
+    /// needs no vertical shift.
+    SeaLevelOnEllipsoid,
+    /// True ellipsoidal heights. Such a model stands tens of metres off the scene's sea-level
+    /// terrain (by the local geoid height), so it can only be shown where it is the whole
+    /// scene, which is what a [`CityModelRole::Mesh`] layer is.
+    Ellipsoidal,
+}
+
+impl HeightReference {
+    /// Whether a layer of `role` with this height convention fits the scene without a
+    /// vertical correction.
+    #[must_use]
+    pub const fn fits_scene(self, role: CityModelRole) -> bool {
+        matches!(
+            (self, role),
+            (Self::SeaLevelOnEllipsoid, _) | (Self::Ellipsoidal, CityModelRole::Mesh)
+        )
+    }
+}
+
+/// How a published layer reaches a region's viewers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CityModelDelivery {
+    /// Tiles over the region are downloaded, rewritten as glTF tiles and published with the
+    /// region.
+    Mirror,
+    /// Tiles stay on the publisher's server, which must allow cross-origin reads; the region
+    /// publishes only an index of the tiles over it.
+    Upstream,
+}
+
+impl CityModelDelivery {
+    /// Manifest name of the delivery.
+    #[must_use]
+    pub const fn as_tag(self) -> &'static str {
+        match self {
+            Self::Mirror => "mirror",
+            Self::Upstream => "upstream",
+        }
+    }
+}
+
+/// One published 3D Tiles layer of a city model.
+#[derive(Clone, Copy, Debug)]
+pub struct CityModelLayer {
+    /// What the layer shows.
+    pub role: CityModelRole,
+    /// How the layer reaches viewers.
+    pub delivery: CityModelDelivery,
+    /// URL of the layer's root `tileset.json`.
+    pub tileset_url: &'static str,
+}
+
+/// One openly published 3D city model.
+#[derive(Clone, Copy, Debug)]
+pub struct CityModelSource {
+    /// Stable identifier.
+    pub id: &'static str,
+    /// Areas the model is published for; a build uses it when its bbox intersects one.
+    pub coverage: &'static [GeoBbox],
+    /// Terms the owner publishes the model under.
+    pub license: &'static str,
+    /// Credit line shown wherever the model is.
+    pub attribution: &'static str,
+    /// Page on which the owner states the terms and lists the services.
+    pub reference: &'static str,
+    /// Vertical convention of the model's heights.
+    pub height_reference: HeightReference,
+    /// Published layers.
+    pub layers: &'static [CityModelLayer],
+}
+
+impl CityModelSource {
+    /// Whether any coverage box intersects `bbox`.
+    #[must_use]
+    pub fn covers(&self, bbox: &GeoBbox) -> bool {
+        self.coverage.iter().any(|c| c.intersects(bbox))
+    }
+
+    /// The layer published for `role`, if any.
+    #[must_use]
+    pub fn layer(&self, role: CityModelRole) -> Option<&'static CityModelLayer> {
+        self.layers.iter().find(|l| l.role == role)
+    }
+}
+
+/// Rotterdam 3D, the municipality's own city model: buildings with aerial-photo textures,
+/// bridges and the tree inventory, each a 3D Tiles 1.0 service. The municipality makes the
+/// model "vrij ter beschikking aan iedereen" on the reference page, and the national open
+/// data register lists the buildings and their textures as public domain; no separate
+/// licence text is published for the bridge and tree services listed on the same page. The coverage box is the extent of the
+/// building service's root tile; the ground layer is the municipal large-scale topography
+/// (BGT) as untextured surfaces.
+pub const ROTTERDAM_3D: CityModelSource = CityModelSource {
+    id: "rotterdam-3d",
+    coverage: &[GeoBbox {
+        min_lon: 3.966,
+        min_lat: 51.844,
+        max_lon: 4.604,
+        max_lat: 51.999,
+    }],
+    license: "Made freely available to everyone by Gemeente Rotterdam; buildings registered as Public Domain Mark 1.0",
+    attribution: "Rotterdam 3D, Gemeente Rotterdam",
+    reference: "https://www.rotterdam.nl/rotterdam-in-3d",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[
+        CityModelLayer {
+            role: CityModelRole::Buildings,
+            delivery: CityModelDelivery::Mirror,
+            tileset_url: "https://www.3drotterdam.nl/datasource-data/a6aee273-9406-41c4-a504-de2a59f7d514/tileset.json",
+        },
+        CityModelLayer {
+            role: CityModelRole::Bridges,
+            delivery: CityModelDelivery::Mirror,
+            tileset_url: "https://www.3drotterdam.nl/datasource-data/69926a30-444d-46bb-995e-bb14b151d3ab/tileset.json",
+        },
+        CityModelLayer {
+            role: CityModelRole::Trees,
+            delivery: CityModelDelivery::Mirror,
+            tileset_url: "https://www.3drotterdam.nl/datasource-data/77256bbf-f240-45ac-8114-04d40d654431/tileset.json",
+        },
+        CityModelLayer {
+            role: CityModelRole::Ground,
+            delivery: CityModelDelivery::Mirror,
+            tileset_url: "https://www.3drotterdam.nl/datasource-data/0025cb58-e0f5-4169-bb4c-5339a3bc2a7e/tileset.json",
+        },
+    ],
+};
+
+/// The Métropole de Lyon photomesh: one textured mesh of the whole metropolitan area from
+/// the summer 2023 aerial survey (5.5 cm pixels), a 3D Tiles 1.0 service with open
+/// cross-origin access. The Métropole publishes it under Licence Ouverte 2.0, which asks for
+/// the source and the date of the data. A region of it is gigabytes, so it is shown from the
+/// publisher's server. The coverage box is the extent of the service's root tile.
+pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
+    id: "grandlyon-photomesh-2023",
+    coverage: &[GeoBbox {
+        min_lon: 4.676,
+        min_lat: 45.550,
+        max_lon: 5.069,
+        max_lat: 45.940,
+    }],
+    license: "Licence Ouverte / Open Licence 2.0 (Etalab)",
+    attribution: "Photomaillage 3D 2023, Métropole de Lyon (Licence Ouverte 2.0)",
+    reference: "https://www.data.gouv.fr/datasets/6752312729bbdda4ba8f637f",
+    height_reference: HeightReference::Ellipsoidal,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Upstream,
+        tileset_url: "https://data.grandlyon.com/files/grandlyon/2023/mesh/tileset.json",
+    }],
+};
+
+/// All registered city models.
+pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[ROTTERDAM_3D, GRAND_LYON_PHOTOMESH_2023];
+
+/// City models published for an area intersecting `bbox`.
+#[must_use]
+pub fn city_models_for_bbox(bbox: &GeoBbox) -> Vec<&'static CityModelSource> {
+    CITY_MODEL_SOURCES
+        .iter()
+        .filter(|s| s.covers(bbox))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

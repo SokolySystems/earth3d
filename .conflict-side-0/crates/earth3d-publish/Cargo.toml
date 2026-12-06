@@ -1,0 +1,21 @@
+[package]
+name = "earth3d-publish"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Schema-v2 manifest verification, deterministic IPFS CID pinning, and Cloudflare R2 SigV4 upload"
+
+[dependencies]
+earth3d-core.workspace = true
+hmac.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+ureq.workspace = true
+
+[lints]
+workspace = true

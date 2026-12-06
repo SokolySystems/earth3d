@@ -23,6 +23,7 @@
 - **[Japan MLIT Project PLATEAU](https://www.mlit.go.jp/plateau/)** (`PDL 1.0`, `CC BY 4.0` compatible): Authoritative CityGML / 3D city models across Japan (`国土交通省 Project PLATEAU`).
 - **[Rotterdam 3D](https://www.rotterdam.nl/rotterdam-in-3d)** (freely available to everyone per the municipality; buildings registered as public domain): The municipal 3D city model of Rotterdam: textured buildings, bridges and the tree inventory (`Rotterdam 3D, Gemeente Rotterdam`).
 - **[Photomaillage 3D 2023](https://www.data.gouv.fr/datasets/6752312729bbdda4ba8f637f)** (Licence Ouverte 2.0): Textured mesh of the Lyon metropolitan area (`Photomaillage 3D 2023, Métropole de Lyon`).
+- **[Helsinki 3D mesh 2024](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d)** (`CC BY 4.0`): Textured mesh of the city of Helsinki (`City of Helsinki, 3D mesh 2024`).
 - **[3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS)** (`Apache-2.0`): Level-of-detail traversal of published city-model tilesets in the photoreal viewer.
 - **[FlightGear Scenery Models](https://scenery.flightgear.org/)** (`GPL-2.0-or-later`): Community 3D landmarks and aviation corridor models (`© FlightGear contributors`).
 
@@ -38,7 +39,7 @@
 ## 3. Open-Source Rust Crates & Build Infrastructure
 
 - **Geospatial & Geometry**: [`i_overlay`](https://crates.io/crates/i_overlay), [`earcutr`](https://crates.io/crates/earcutr), [`glam`](https://crates.io/crates/glam), [`libm`](https://crates.io/crates/libm).
-- **Columnar & Binary Formats**: [`apache/arrow-rs`](https://crates.io/crates/parquet) (`parquet` / `arrow`), [`pmtiles`](https://crates.io/crates/pmtiles), [`quick-xml`](https://crates.io/crates/quick-xml), [`osmpbf`](https://crates.io/crates/osmpbf), [`gltf`](https://crates.io/crates/gltf), [`zip`](https://crates.io/crates/zip), [`image`](https://crates.io/crates/image), [`flate2`](https://crates.io/crates/flate2), [`protobuf`](https://crates.io/crates/protobuf).
+- **Columnar & Binary Formats**: [`apache/arrow-rs`](https://crates.io/crates/parquet) (`parquet` / `arrow`), [`pmtiles`](https://crates.io/crates/pmtiles), [`quick-xml`](https://crates.io/crates/quick-xml), [`osmpbf`](https://crates.io/crates/osmpbf), [`gltf`](https://crates.io/crates/gltf), [`draco-core`](https://crates.io/crates/draco-core), [`zip`](https://crates.io/crates/zip), [`image`](https://crates.io/crates/image), [`flate2`](https://crates.io/crates/flate2), [`protobuf`](https://crates.io/crates/protobuf).
 - **Runtime, Publishing & Documentation**: [`tokio`](https://crates.io/crates/tokio), [`reqwest`](https://crates.io/crates/reqwest), [`rayon`](https://crates.io/crates/rayon), [`serde`](https://crates.io/crates/serde), [`clap`](https://crates.io/crates/clap), [`sha2`](https://crates.io/crates/sha2), [`hmac`](https://crates.io/crates/hmac), [`mdBook`](https://rust-lang.github.io/mdBook/), **GitHub Actions**, **GitHub Pages**, **Cloudflare R2**, and **Kubo / IPFS**.
 
 ## 4. `earth3d` Copyleft License

@@ -1,0 +1,305 @@
+//! Hilbert-ordered `PMTiles` v3 compiler for regional vector archives: extrudable buildings
+//! plus the road, water, bridge, tunnel and tree layers of the same build.
+
+mod buildings;
+mod overlays;
+mod project;
+mod schema;
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::Path;
+
+use earth3d_core::{BuildingRecord, GeoBbox, VectorLayerInfo};
+use flate2::Compression as GzCompression;
+use flate2::write::GzEncoder;
+use pmtiles::{Compression, PmTilesWriter, TileCoord, TileId, TileType};
+use rayon::prelude::*;
+
+use crate::error::PackError;
+use crate::hash::hash_file_sha256;
+use crate::mvt::{MvtLayerInput, encode_tile};
+use buildings::{ProjectedBuilding, project_building, zoom_min_height};
+use overlays::{OverlayFeature, project_overlays};
+use project::{CLIP_BUFFER, TILE_EXTENT};
+use schema::{BUILDINGS_LAYER, OverlayLayer, buildings_info, overlay_info, tilejson_vector_layers};
+
+pub use overlays::{TunnelWay, VectorOverlays};
+
+/// Configuration for compiling a `PMTiles` v3 building archive.
+#[derive(Clone, Debug)]
+pub struct PmtilesBuildConfig {
+    /// Minimum zoom level (e.g. `10`).
+    pub min_zoom: u8,
+    /// Maximum zoom level (e.g. `15`).
+    pub max_zoom: u8,
+    /// Archive title stored in TileJSON metadata.
+    pub title: String,
+    /// Attribution string stored in TileJSON metadata.
+    pub attribution: String,
+}
+
+impl Default for PmtilesBuildConfig {
+    fn default() -> Self {
+        Self {
+            min_zoom: 10,
+            max_zoom: 15,
+            title: "earth3d Open 3D Buildings".to_string(),
+            attribution:
+                "© Overture Maps Foundation, © OpenStreetMap contributors, NYC Open Data, USGS"
+                    .to_string(),
+        }
+    }
+}
+
+/// Output metrics of a compiled `PMTiles` archive.
+#[derive(Clone, Debug)]
+pub struct PmtilesBuildStats {
+    /// Number of non-empty MVT tiles written.
+    pub tile_count: usize,
+    /// Final `.pmtiles` file size in bytes.
+    pub size_bytes: u64,
+    /// Lowercase SHA-256 hex digest of the `.pmtiles` archive.
+    pub sha256_hex: String,
+    /// Layers the archive carries, as also written to its metadata.
+    pub vector_layers: Vec<VectorLayerInfo>,
+}
+
+/// Feature indices falling in one tile.
+#[derive(Default)]
+struct TileBin {
+    buildings: Vec<usize>,
+    overlays: Vec<usize>,
+}
+
+type EncodedTiles = Vec<(TileId, Vec<u8>)>;
+
+/// Compiles `buildings` into a Hilbert-ordered, gzip-compressed `PMTiles` v3 archive at `out_path`.
+///
+/// # Errors
+///
+/// Returns [`PackError`] if tile encoding, writing, or hashing fails.
+pub fn build_pmtiles_archive(
+    buildings: &[BuildingRecord],
+    bounds: GeoBbox,
+    cfg: &PmtilesBuildConfig,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
+    build_pmtiles_archive_layers(buildings, &VectorOverlays::default(), bounds, cfg, out_path)
+}
+
+/// Compiles `buildings` and the overlay layers of the same region into one `PMTiles` v3
+/// archive at `out_path`; layers without features are left out of the tiles and the metadata.
+///
+/// # Errors
+///
+/// Returns [`PackError`] if tile encoding, writing, or hashing fails.
+pub fn build_pmtiles_archive_layers(
+    buildings: &[BuildingRecord],
+    overlays: &VectorOverlays<'_>,
+    bounds: GeoBbox,
+    cfg: &PmtilesBuildConfig,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
+    let (tiles, vector_layers) = encode_region_tiles(buildings, overlays, bounds, cfg);
+    write_pmtiles_file(&tiles, vector_layers, bounds, cfg, out_path)
+}
+
+/// Gzipped MVT tiles in archive order, with the description of the layers they carry.
+///
+/// Overlay features are written only to tiles touching `bounds`: a sea or river polygon
+/// reaches far beyond the region and would otherwise spawn tiles across its whole extent.
+fn encode_region_tiles(
+    buildings: &[BuildingRecord],
+    overlays: &VectorOverlays<'_>,
+    bounds: GeoBbox,
+    cfg: &PmtilesBuildConfig,
+) -> (EncodedTiles, Vec<VectorLayerInfo>) {
+    let region = project::MercBox::of_bounds(bounds);
+    let projected: Vec<ProjectedBuilding<'_>> = buildings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| project_building(b, (i as u64).wrapping_add(1)))
+        .collect();
+    let features = project_overlays(overlays, cfg.max_zoom);
+
+    let mut tile_bins: BTreeMap<(u8, u32, u32), TileBin> = BTreeMap::new();
+    for zoom in cfg.min_zoom..=cfg.max_zoom {
+        let min_h = zoom_min_height(zoom, cfg.max_zoom);
+        let region_tiles = region.and_then(|r| r.covered_tiles(zoom, 0.0));
+        let mut bin = |range: Option<(u32, u32, u32, u32)>, visit: &mut dyn FnMut(&mut TileBin)| {
+            let Some((x0, y0, x1, y1)) = range else {
+                return;
+            };
+            for tx in x0..=x1 {
+                for ty in y0..=y1 {
+                    visit(tile_bins.entry((zoom, tx, ty)).or_default());
+                }
+            }
+        };
+        for (idx, pb) in projected.iter().enumerate() {
+            if pb.rec.height_m >= min_h {
+                let range = pb.bbox.covered_tiles(zoom, CLIP_BUFFER);
+                bin(range, &mut |b| b.buildings.push(idx));
+            }
+        }
+        for (idx, feature) in features.iter().enumerate() {
+            if !feature.visible_at(zoom) {
+                continue;
+            }
+            let range = feature
+                .bbox
+                .covered_tiles(zoom, CLIP_BUFFER)
+                .zip(region_tiles)
+                .and_then(|(f, r)| {
+                    let (x0, y0, x1, y1) = (f.0.max(r.0), f.1.max(r.1), f.2.min(r.2), f.3.min(r.3));
+                    (x0 <= x1 && y0 <= y1).then_some((x0, y0, x1, y1))
+                });
+            bin(range, &mut |b| b.overlays.push(idx));
+        }
+    }
+
+    let bin_vec: Vec<((u8, u32, u32), TileBin)> = tile_bins.into_iter().collect();
+    let mut encoded_tiles: EncodedTiles = bin_vec
+        .par_iter()
+        .filter_map(|(tile, bin)| {
+            let gz = encode_single_tile(*tile, bin, &projected, &features)?;
+            let coord = TileCoord::new(tile.0, tile.1, tile.2).ok()?;
+            Some((TileId::from(coord), gz))
+        })
+        .collect();
+    encoded_tiles.sort_by_key(|(tid, _)| *tid);
+
+    let layers = layer_infos(projected.len(), &features, cfg);
+    (encoded_tiles, layers)
+}
+
+/// Descriptions of the layers that have features, `buildings` first.
+fn layer_infos(
+    building_count: usize,
+    features: &[OverlayFeature],
+    cfg: &PmtilesBuildConfig,
+) -> Vec<VectorLayerInfo> {
+    let mut layers = vec![buildings_info((cfg.min_zoom, cfg.max_zoom), building_count)];
+    for layer in OverlayLayer::ALL {
+        let of_layer = || features.iter().filter(|f| f.layer == layer);
+        let Some(minzoom) = of_layer().map(|f| f.min_zoom).min() else {
+            continue;
+        };
+        let zooms = (minzoom.max(cfg.min_zoom), cfg.max_zoom);
+        layers.push(overlay_info(layer, zooms, of_layer().count()));
+    }
+    layers
+}
+
+fn encode_single_tile(
+    tile: (u8, u32, u32),
+    bin: &TileBin,
+    projected: &[ProjectedBuilding<'_>],
+    features: &[OverlayFeature],
+) -> Option<Vec<u8>> {
+    let extent = TILE_EXTENT as u32;
+    let mut layers = vec![MvtLayerInput {
+        name: BUILDINGS_LAYER.to_string(),
+        extent,
+        features: bin
+            .buildings
+            .iter()
+            .filter_map(|&idx| projected.get(idx)?.encode_for_tile(tile))
+            .collect(),
+    }];
+    for layer in OverlayLayer::ALL {
+        layers.push(MvtLayerInput {
+            name: layer.name().to_string(),
+            extent,
+            features: bin
+                .overlays
+                .iter()
+                .filter_map(|&idx| features.get(idx))
+                .filter(|f| f.layer == layer)
+                .filter_map(|f| f.encode_for_tile(tile))
+                .collect(),
+        });
+    }
+    let raw_mvt = encode_tile(&layers);
+    if raw_mvt.is_empty() {
+        return None;
+    }
+    let mut encoder = GzEncoder::new(Vec::new(), GzCompression::fast());
+    encoder.write_all(&raw_mvt).ok()?;
+    encoder.finish().ok()
+}
+
+fn write_pmtiles_file(
+    tiles: &[(TileId, Vec<u8>)],
+    vector_layers: Vec<VectorLayerInfo>,
+    bounds: GeoBbox,
+    cfg: &PmtilesBuildConfig,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent).map_err(|source| PackError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    let part_path = out_path.with_extension("pmtiles.part");
+    let file = File::create(&part_path).map_err(|source| PackError::Io {
+        path: part_path.clone(),
+        source,
+    })?;
+    let center = bounds.center();
+    let center_zoom = cfg.min_zoom.midpoint(cfg.max_zoom);
+    let metadata = serde_json::json!({
+        "name": cfg.title,
+        "attribution": cfg.attribution,
+        "format": "pbf",
+        "vector_layers": tilejson_vector_layers(&vector_layers),
+    });
+    let mut writer = PmTilesWriter::new(TileType::Mvt)
+        .internal_compression(Compression::Gzip)
+        .tile_compression(Compression::Gzip)
+        .min_zoom(cfg.min_zoom)
+        .max_zoom(cfg.max_zoom)
+        .bounds(
+            bounds.min_lon,
+            bounds.min_lat,
+            bounds.max_lon,
+            bounds.max_lat,
+        )
+        .center(center.lon, center.lat)
+        .center_zoom(center_zoom)
+        .metadata(&metadata.to_string())
+        .create(file)
+        .map_err(|err| PackError::Pmtiles {
+            path: part_path.clone(),
+            reason: err.to_string(),
+        })?;
+    for (tid, payload) in tiles {
+        writer
+            .add_raw_tile(TileCoord::from(*tid), payload)
+            .map_err(|err| PackError::Pmtiles {
+                path: part_path.clone(),
+                reason: err.to_string(),
+            })?;
+    }
+    writer.finalize().map_err(|err| PackError::Pmtiles {
+        path: part_path.clone(),
+        reason: err.to_string(),
+    })?;
+    fs::rename(&part_path, out_path).map_err(|source| PackError::Io {
+        path: out_path.to_path_buf(),
+        source,
+    })?;
+    let (size_bytes, sha256_hex) = hash_file_sha256(out_path)?;
+    Ok(PmtilesBuildStats {
+        tile_count: tiles.len(),
+        size_bytes,
+        sha256_hex,
+        vector_layers,
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -202,8 +202,38 @@ pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
     }],
 };
 
+/// The City of Helsinki 3D mesh: one textured mesh of the whole city from the 2024 aerial
+/// survey, a 3D Tiles 1.0 service with open cross-origin access whose tiles are binary
+/// glTF 2.0 with Draco-compressed geometry. The city licenses it under CC BY 4.0 on the
+/// reference page and asks for no particular credit wording. Its heights are N2000 sea-level
+/// heights written as ellipsoidal ones: the sea surface of the South Harbour lies near 0 m,
+/// where the ellipsoid is some 18 m below it. The coverage box is the extent of the service's
+/// root tile.
+pub const HELSINKI_3D_MESH_2024: CityModelSource = CityModelSource {
+    id: "helsinki-3d-mesh-2024",
+    coverage: &[GeoBbox {
+        min_lon: 24.829,
+        min_lat: 60.125,
+        max_lon: 25.256,
+        max_lat: 60.299,
+    }],
+    license: "CC BY 4.0",
+    attribution: "City of Helsinki, 3D mesh 2024 (CC BY 4.0)",
+    reference: "https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Upstream,
+        tileset_url: "https://kartta.hel.fi/3d/mesh/Helsinki_2024/tileset.json",
+    }],
+};
+
 /// All registered city models.
-pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[ROTTERDAM_3D, GRAND_LYON_PHOTOMESH_2023];
+pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
+    ROTTERDAM_3D,
+    GRAND_LYON_PHOTOMESH_2023,
+    HELSINKI_3D_MESH_2024,
+];
 
 /// City models published for an area intersecting `bbox`.
 #[must_use]

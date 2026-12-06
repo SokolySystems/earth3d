@@ -1,0 +1,117 @@
+use super::*;
+
+fn ids(min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64) -> Vec<&'static str> {
+    let bbox = GeoBbox::new(min_lon, min_lat, max_lon, max_lat).expect("bbox");
+    city_models_for_bbox(&bbox)
+        .into_iter()
+        .map(|s| s.id)
+        .collect()
+}
+
+#[test]
+fn central_rotterdam_resolves_to_the_municipal_model() {
+    assert_eq!(ids(4.465, 51.903, 4.500, 51.925), ["rotterdam-3d"]);
+}
+
+#[test]
+fn places_without_a_published_model_resolve_to_none() {
+    assert!(ids(4.88, 52.36, 4.91, 52.38).is_empty(), "Amsterdam");
+    assert!(ids(-74.02, 40.70, -73.97, 40.75).is_empty(), "Manhattan");
+    assert!(ids(139.765, 35.676, 139.792, 35.694).is_empty(), "Tokyo");
+}
+
+#[test]
+fn every_source_names_its_terms_and_serves_https_tilesets_once_per_role() {
+    for source in CITY_MODEL_SOURCES {
+        assert!(!source.license.is_empty(), "{}", source.id);
+        assert!(!source.attribution.is_empty(), "{}", source.id);
+        assert!(source.reference.starts_with("https://"), "{}", source.id);
+        assert!(!source.coverage.is_empty(), "{}", source.id);
+        for (i, layer) in source.layers.iter().enumerate() {
+            assert!(layer.tileset_url.starts_with("https://"), "{}", source.id);
+            assert!(layer.tileset_url.ends_with(".json"), "{}", source.id);
+            let same_role = source
+                .layers
+                .iter()
+                .skip(i + 1)
+                .any(|l| l.role == layer.role);
+            assert!(!same_role, "{}: two {:?} layers", source.id, layer.role);
+        }
+    }
+}
+
+#[test]
+fn a_source_hands_out_its_layer_by_role() {
+    let url = ROTTERDAM_3D
+        .layer(CityModelRole::Bridges)
+        .map(|l| l.tileset_url);
+    assert!(url.is_some_and(|u| u.contains("69926a30")));
+    assert_eq!(CityModelRole::Bridges.as_tag(), "bridges");
+}
+
+#[test]
+fn lyon_resolves_to_the_metropolitan_photomesh_served_upstream() {
+    assert_eq!(
+        ids(4.818, 45.748, 4.846, 45.772),
+        ["grandlyon-photomesh-2023"]
+    );
+    let mesh = GRAND_LYON_PHOTOMESH_2023.layer(CityModelRole::Mesh);
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Upstream));
+}
+
+#[test]
+fn every_registered_layer_fits_the_scene_without_a_vertical_correction() {
+    // A layer drawn beside generated terrain must share its sea-level convention; only a
+    // whole-scene mesh may carry true ellipsoidal heights.
+    for source in CITY_MODEL_SOURCES {
+        for layer in source.layers {
+            assert!(
+                source.height_reference.fits_scene(layer.role),
+                "{}: {:?} layer with {:?} heights",
+                source.id,
+                layer.role,
+                source.height_reference
+            );
+        }
+    }
+    assert!(!HeightReference::Ellipsoidal.fits_scene(CityModelRole::Buildings));
+}
+
+#[test]
+fn registry_ids_are_unique_and_coverage_boxes_are_well_formed() {
+    for (i, source) in CITY_MODEL_SOURCES.iter().enumerate() {
+        let repeated = CITY_MODEL_SOURCES
+            .iter()
+            .skip(i + 1)
+            .any(|s| s.id == source.id);
+        assert!(!repeated, "{} is registered twice", source.id);
+        assert!(!source.layers.is_empty(), "{}", source.id);
+        for c in source.coverage {
+            let valid = GeoBbox::new(c.min_lon, c.min_lat, c.max_lon, c.max_lat).is_some()
+                && (-180.0..=180.0).contains(&c.min_lon)
+                && (-180.0..=180.0).contains(&c.max_lon)
+                && (-90.0..=90.0).contains(&c.min_lat)
+                && (-90.0..=90.0).contains(&c.max_lat);
+            assert!(valid, "{}: coverage {c:?}", source.id);
+        }
+    }
+}
+
+#[test]
+fn object_layers_are_mirrored_because_only_a_mirror_can_replace_generated_features() {
+    // Dropping the generated buildings, bridges and trees a layer covers needs the layer's
+    // triangles, which only a mirrored layer has; an upstream object layer would be drawn on
+    // top of the generated one.
+    for source in CITY_MODEL_SOURCES {
+        for layer in source.layers {
+            let whole_scene = layer.role == CityModelRole::Mesh;
+            let upstream = layer.delivery == CityModelDelivery::Upstream;
+            assert!(
+                whole_scene || !upstream,
+                "{}: {:?} layer must be mirrored",
+                source.id,
+                layer.role
+            );
+        }
+    }
+}

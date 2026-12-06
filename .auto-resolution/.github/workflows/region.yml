@@ -1,0 +1,246 @@
+name: Build & Publish One Region
+
+# Builds, verifies, costs and publishes ONE region. Called per region by build-publish.yml, and
+# callable from any repository with that repository's own bucket:
+#
+#   jobs:
+#     region:
+#       uses: <owner>/earth3d/.github/workflows/region.yml@main
+#       with:
+#         tool_repository: <owner>/earth3d
+#         tool_ref: main
+#         slug: my-town
+#         bbox: "4.465,51.903,4.500,51.925"
+#         sources: overture,water,roads,dem,imagery
+#       secrets: inherit
+#
+# Store credentials are read from the `environment` input's environment secrets of the calling
+# repository, else from the secrets the caller passes or inherits. Without them the run
+# verifies the build and prints the upload plan (dry-run).
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: "Region slug: an entry of the region list, or the name of an ad-hoc bbox build"
+        required: true
+        type: string
+      bbox:
+        description: "Ad-hoc build: west,south,east,north. Empty builds the slug's entry of the region list"
+        required: false
+        type: string
+        default: ""
+      sources:
+        description: "Ad-hoc build: comma-separated open sources"
+        required: false
+        type: string
+        default: ""
+      clip_polygon:
+        description: "Ad-hoc build: built-in clip corridor or GeoJSON path"
+        required: false
+        type: string
+        default: ""
+      serve:
+        description: "Ad-hoc build: files published (full, streaming or vector)"
+        required: false
+        type: string
+        default: "full"
+      regions_file:
+        description: "Region list path in the calling repository"
+        required: false
+        type: string
+        default: "regions.json"
+      prefix:
+        description: "Key prefix in the bucket; the region is published under <prefix>/<slug>/"
+        required: false
+        type: string
+        default: "earth3d"
+      dry_run:
+        description: "Verify and print the upload plan without uploading"
+        required: false
+        type: boolean
+        default: false
+      environment:
+        description: "Environment of the calling repository that holds the store secrets"
+        required: false
+        type: string
+        default: "Cloudflare-r2"
+      tool_repository:
+        description: "Repository holding the earth3d pipeline; empty when the caller is that repository"
+        required: false
+        type: string
+        default: ""
+      tool_ref:
+        description: "Ref of tool_repository to build; empty builds the calling commit, or the default branch of another repository"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      R2_ENDPOINT:
+        required: false
+      R2_BUCKET:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+      R2_PUBLIC_BASE_URL:
+        required: false
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Region slug: an entry of regions.json, or the name of an ad-hoc bbox build"
+        required: true
+        type: string
+      bbox:
+        description: "Ad-hoc build: west,south,east,north. Empty builds the slug's entry of regions.json"
+        required: false
+        type: string
+        default: ""
+      sources:
+        description: "Ad-hoc build: comma-separated open sources"
+        required: false
+        type: string
+        default: ""
+      clip_polygon:
+        description: "Ad-hoc build: built-in clip corridor or GeoJSON path"
+        required: false
+        type: string
+        default: ""
+      serve:
+        description: "Ad-hoc build: files published"
+        required: false
+        type: choice
+        default: full
+        options: [full, streaming, vector]
+      prefix:
+        description: "Key prefix in the bucket; the region is published under <prefix>/<slug>/"
+        required: false
+        type: string
+        default: "earth3d"
+      dry_run:
+        description: "Verify and print the upload plan without uploading"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  region:
+    name: ${{ inputs.slug }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'Cloudflare-r2' }}
+    concurrency:
+      group: earth3d-region-${{ inputs.prefix || 'earth3d' }}-${{ inputs.slug }}
+      cancel-in-progress: false
+    env:
+      SLUG: ${{ inputs.slug }}
+      PREFIX: ${{ inputs.prefix || 'earth3d' }}
+    steps:
+      - name: Check out the pipeline
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.tool_repository || github.repository }}
+          # Another repository's pipeline is built at its default branch unless tool_ref names a ref.
+          ref: ${{ inputs.tool_ref || ((inputs.tool_repository == '' || inputs.tool_repository == github.repository) && github.sha) || '' }}
+
+      - name: Check out the calling repository's region list
+        if: ${{ inputs.tool_repository != '' && inputs.tool_repository != github.repository }}
+        uses: actions/checkout@v4
+        with:
+          path: caller
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: earth3d-cli-release
+
+      - name: Build earth3d CLI (release)
+        run: cargo build --release -p earth3d-cli
+
+      - name: Restore HTTP/Parquet/Raster cache
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: earth3d-open-data-${{ inputs.slug }}-${{ github.run_id }}
+          restore-keys: |
+            earth3d-open-data-${{ inputs.slug }}-
+            earth3d-open-data-
+
+      - name: Build the region
+        env:
+          BBOX: ${{ inputs.bbox }}
+          SOURCES: ${{ inputs.sources }}
+          CLIP_POLYGON: ${{ inputs.clip_polygon }}
+          SERVE_INPUT: ${{ inputs.serve }}
+          REGIONS_FILE: ${{ inputs.regions_file || 'regions.json' }}
+        run: |
+          set -euo pipefail
+          regions="$REGIONS_FILE"
+          if [ -d caller ]; then regions="caller/$REGIONS_FILE"; fi
+          if [ -n "$BBOX" ]; then
+            if [ -z "$SOURCES" ]; then
+              echo "::error::sources is required for an ad-hoc bbox build"
+              exit 1
+            fi
+            area=(--bbox "$BBOX" --slug "$SLUG" --sources "$SOURCES")
+            if [ -n "$CLIP_POLYGON" ]; then area+=(--clip-polygon "$CLIP_POLYGON"); fi
+            serve="${SERVE_INPUT:-full}"
+          else
+            area=(--from "$regions" --slug "$SLUG")
+            serve="$(./target/release/earth3d regions-plan --file "$regions" --slug "$SLUG" --format tsv | cut -f2)"
+          fi
+          echo "SERVE=$serve" >> "$GITHUB_ENV"
+          ./target/release/earth3d build-region "${area[@]}" --cache-dir cache --out-dir "dist/$SLUG"
+
+      - name: Inspect and verify built artifacts
+        run: |
+          ./target/release/earth3d inspect \
+            --pmtiles "dist/$SLUG/buildings.pmtiles" \
+            --tz "dist/$SLUG/buildings.3tz" \
+            --manifest "dist/$SLUG/manifest.json" \
+            --ml "dist/$SLUG/ml_ground_truth.jsonl"
+
+      - name: Estimate monthly storage cost
+        run: |
+          {
+            echo "### $SLUG: estimated monthly storage cost"
+            echo '```'
+            ./target/release/earth3d estimate-cost --dist "dist/$SLUG"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to the store (or dry-run)
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE_URL: ${{ vars.EARTH3D_PUBLIC_BASE_URL || secrets.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          publish=(./target/release/earth3d publish --dist "dist/$SLUG" --r2-prefix "$PREFIX" --serve "$SERVE" --verify)
+          if [ "$DRY_RUN" != "true" ] \
+            && [ -n "$R2_ENDPOINT" ] && [ -n "$R2_BUCKET" ] \
+            && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            "${publish[@]}" --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET"
+            echo "Published \`$SLUG\` ($SERVE) under \`$PREFIX/$SLUG/\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::$SLUG: dry-run (set dry_run=false and configure R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY to upload)."
+            "${publish[@]}" --dry-run \
+              --r2-endpoint "${R2_ENDPOINT:-https://example.r2.cloudflarestorage.com}" \
+              --r2-bucket "${R2_BUCKET:-earth3d}"
+            echo "Dry-run for \`$SLUG\` ($SERVE): nothing uploaded." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload manifest & viewer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: earth3d-${{ inputs.slug }}-summary
+          path: |
+            dist/${{ inputs.slug }}/manifest.json
+            dist/${{ inputs.slug }}/viewer.html
+            dist/${{ inputs.slug }}/*.sha256

@@ -1,0 +1,65 @@
+use super::*;
+
+fn parse(args: &[&str]) -> Result<ArgMatches, clap::Error> {
+    build_cli().try_get_matches_from(std::iter::once("earth3d").chain(args.iter().copied()))
+}
+
+#[test]
+fn command_definitions_are_consistent() {
+    build_cli().debug_assert();
+}
+
+#[test]
+fn export_catalog_takes_exactly_one_origin() {
+    assert!(parse(&["export-catalog", "--out-dir", "o"]).is_err());
+    assert!(parse(&["export-catalog", "--out-dir", "o", "--dist", "d"]).is_ok());
+    assert!(parse(&["export-catalog", "--out-dir", "o", "--from-catalog", "u"]).is_ok());
+    assert!(
+        parse(&[
+            "export-catalog",
+            "--out-dir",
+            "o",
+            "--dist",
+            "d",
+            "--remote-base",
+            "u"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn a_region_list_build_refuses_flags_the_list_records() {
+    let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../../regions.json");
+    for extra in [
+        ["--sources", "overture"],
+        ["--bbox", "1,2,3,4"],
+        ["--clip-polygon", "manhattan-corridor"],
+    ] {
+        let mut args = vec!["build-region", "--from", list, "--slug", "rotterdam-centre"];
+        args.extend(["--out-dir", "unused"]);
+        args.extend(extra);
+        let matches = parse(&args).expect("parse");
+        let err = dispatch(&matches).expect_err("flag must be refused before any build");
+        assert!(
+            err.to_string().contains("cannot be combined with --from"),
+            "{err}"
+        );
+    }
+    let no_slug = parse(&["build-region", "--from", list, "--out-dir", "unused"]).expect("parse");
+    assert!(
+        dispatch(&no_slug)
+            .expect_err("slug")
+            .to_string()
+            .contains("--slug")
+    );
+}
+
+#[test]
+fn every_region_of_the_repository_list_has_a_plan_row() {
+    let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../../regions.json");
+    for format in ["github-matrix", "json", "slugs", "tsv"] {
+        let matches = parse(&["regions-plan", "--file", list, "--format", format]).expect("parse");
+        dispatch(&matches).expect("plan");
+    }
+}

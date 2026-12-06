@@ -1,0 +1,95 @@
+name: Deploy mdBook & Live Map
+
+# The site carries the book, the viewers, the map engine and a copy of the published catalog;
+# tiles are streamed from the store named by the EARTH3D_PUBLIC_BASE_URL repository variable.
+# scripts/build-site-data.sh decides between that and the fallback (build the region list here).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Build & Publish 3D Tiles"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "earth3d-pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build mdBook, API Docs & Site Data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: earth3d-cli-release
+
+      - name: Install prebuilt mdbook
+        run: |
+          set -euo pipefail
+          MDBOOK_VERSION="v0.4.43"
+          URL="https://github.com/rust-lang/mdBook/releases/download/${MDBOOK_VERSION}/mdbook-${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL "$URL" | tar -xz -C /usr/local/bin mdbook
+          mdbook --version
+
+      - name: Build earth3d CLI (release) & Rust API docs
+        run: |
+          cargo build --release -p earth3d-cli
+          RUSTDOCFLAGS="-D missing_docs -D rustdoc::broken_intra_doc_links" \
+            cargo doc --workspace --all-features --no-deps
+
+      - name: Restore open-data cache (used by the fallback build only)
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: earth3d-pages-${{ github.run_id }}
+          restore-keys: |
+            earth3d-pages-
+
+      - uses: actions/configure-pages@v5
+        id: pages
+
+      - name: Assemble site data (published store, or fallback build), catalog & engine
+        id: data
+        env:
+          EARTH3D_PUBLIC_BASE_URL: ${{ vars.EARTH3D_PUBLIC_BASE_URL }}
+          EARTH3D_PREFIX: ${{ vars.EARTH3D_PREFIX || 'earth3d' }}
+          EARTH3D_SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          rm -rf _site
+          ./scripts/build-site-data.sh _site
+
+      - name: Build mdBook
+        run: |
+          set -euo pipefail
+          mdbook build book
+          mkdir -p _site/api
+          cp -r book/build/. _site/
+          cp book/photoreal-viewer.html book/coverage-map.html book/region-map.js book/coverage-globe.js _site/
+          cp -r target/doc/. _site/api/
+          touch _site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

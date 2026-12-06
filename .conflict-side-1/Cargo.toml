@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/earth3d-core",
+    "crates/earth3d",
+    "crates/earth3d-ingest",
+    "crates/earth3d-geom",
+    "crates/earth3d-pack",
+    "crates/earth3d-publish",
+    "crates/earth3d-cli",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+rust-version = "1.88"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/luofang34/earth3d"
+
+[workspace.dependencies]
+earth3d-core = { path = "crates/earth3d-core" }
+earth3d-ingest = { path = "crates/earth3d-ingest" }
+earth3d-geom = { path = "crates/earth3d-geom" }
+earth3d-pack = { path = "crates/earth3d-pack" }
+earth3d-publish = { path = "crates/earth3d-publish" }
+
+arrow-array = "54"
+arrow-schema = "54"
+arrow-buffer = "54"
+bytes = "1"
+clap = "4.5"
+draco-core = { version = "2.5", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+earcutr = "0.4"
+flate2 = "1.0"
+glam = "0.30"
+gltf = { version = "1.4", features = ["extras"] }
+hmac = "0.12"
+i_overlay = "4.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+libm = "0.2"
+md-5 = "0.10"
+osmpbf = "0.3"
+parquet = { version = "54", default-features = false, features = ["arrow", "zstd", "snap"] }
+pmtiles = { version = "0.19", default-features = false, features = ["write"] }
+quick-xml = "0.38"
+rayon = "1.11"
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = { version = "2.0", default-features = false }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+ureq = "2.12"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+unreachable = "forbid"
+exit = "forbid"
+mem_forget = "forbid"
+get_unwrap = "forbid"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+await_holding_lock = "deny"
+disallowed_types = "deny"

@@ -1,0 +1,51 @@
+# Open Data Attribution & Licensing (`earth3d`)
+
+`earth3d` is licensed under **GNU AGPL-3.0-or-later** (see [`LICENSE`](LICENSE)).
+All generated 3D building tiles, `PMTiles` archives, `OGC 3D Tiles` (`.3tz` / `.glb`), and ML ground-truth datasets inherit the upstream open-data attribution and share-alike terms listed below.
+
+## Upstream Open Data Sources
+
+### 1. Overture Maps Foundation — Buildings Theme
+- **License:** Open Database License (`ODbL-1.0`)
+- **Attribution:** `© Overture Maps Foundation, © OpenStreetMap contributors, Microsoft Building Footprints, Google Open Buildings, Esri`
+- **Catalog:** `https://stac.overturemaps.org/catalog.json`
+- **Notes:** Primary global Tier 3 building footprints, `building_part` CBD massing, heights, floors, and roof attributes. Share-alike (`ODbL-1.0`) is satisfied by publishing derived regional archives and manifests openly under ODbL/AGPL terms.
+
+### 2. OpenStreetMap (OSM)
+- **License:** Open Database License (`ODbL-1.0`)
+- **Attribution:** `© OpenStreetMap contributors`
+- **Notes:** Direct `.osm.pbf` ingestion for `building`, `building:part`, roof shapes, facade/roof materials, and landmarks.
+
+### 3. NYC Office of Technology and Innovation (OTI) — Building Footprints & 3D Building Model
+- **License:** NYC Open Data Terms of Use (Public / Open Government Data)
+- **Attribution:** `City of New York, Office of Technology and Innovation (NYC Open Data)`
+- **Endpoints:**
+  - Building Footprints (`5zhs-2jue`): `https://data.cityofnewyork.us/resource/5zhs-2jue.geojson`
+  - 3D Building Model (CityGML, EPSG:2263): `https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip`
+- **Notes:** Authoritative photogrammetric roof heights (`height_roof`) and NAVD88 ground elevations (`ground_elevation`) for NYC's five boroughs.
+
+### 4. USGS The National Map — Aerial Imagery & 3DEP Elevation
+- **License:** Public Domain (`CC0` / U.S. Government Work)
+- **Attribution:** `U.S. Geological Survey (USGS), The National Map`
+- **Endpoint:** `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer`
+- **Notes:** Used to sample realistic building roof RGB colors (`roof_rgb`) without third-party proprietary map terms.
+
+### 5. Mapzen / AWS Open Data Elevation Tiles (Terrarium DEM)
+- **License:** Open terrain compilation (SRTM / USGS NED / global open DEMs)
+- **Endpoint:** `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`
+- **Notes:** Used to resolve building base ground elevation (`ground_elev_m`) and compute slope-aware subsurface skirts (`skirt_depth_m`).
+
+### 6. Additional Sources
+- **TU Delft / 3DGI `roofer`:** Open-source LoD2.2 roof reconstruction from LiDAR point clouds + footprints (`CityJSONSequence`).
+- **Netherlands 3DBAG:** `CC BY 4.0` (`© 3DBAG by tudelft3d and 3DGI`); LoD2 buildings for Dutch regions (`--sources 3dbag`).
+- **PDOK / Beeldmateriaal Nederland:** `CC BY 4.0` (`Beeldmateriaal.nl / PDOK`); Dutch aerial orthophotos (`Actueel_orthoHR` WMTS) for the viewer basemap and roof colours.
+- **EOX Sentinel-2 cloudless 2016:** `CC BY 4.0` (`EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)`); 10 m global satellite mosaic (`s2cloudless_3857` WMTS on `tiles.maps.eox.at`) used as the base imagery layer everywhere and as the only imagery where no national service is registered. The editions from 2018 on are `CC BY-NC-SA 4.0` and are not used.
+- **Geospatial Information Authority of Japan (GSI):** GSI Content Terms of Use (`PDL 1.0`, `CC BY 4.0` compatible), source credit `地理院タイル (国土地理院)` with a link to `https://maps.gsi.go.jp/development/ichiran.html`; seamless aerial photo tiles (`seamlessphoto`, zoom 14–18) for the viewer basemap and roof colours in Japan.
+- **ESA WorldCover (via Overture Maps `base/land_cover`):** `CC BY 4.0` (`© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium`); 10 m land-cover classes, used to scatter trees in forest cover.
+- **Overpass API:** queries OpenStreetMap bridge and tunnel ways (data `© OpenStreetMap contributors`, `ODbL-1.0`).
+- **Japan MLIT Project PLATEAU:** Public Data License 1.0 (`PDL 1.0`), under which the Ministry also permits use on `CC BY 4.0` terms ([site policy](https://www.mlit.go.jp/plateau/site-policy/); copyright in the city models rests with each local government); source credit `国土交通省 Project PLATEAU (https://www.mlit.go.jp/plateau/) を加工して作成`; CityGML LoD2 and LoD1 buildings for Japanese regions (`--sources plateau`).
+- **Rotterdam 3D (Gemeente Rotterdam):** the municipality makes its 3D city model freely available to everyone ([Rotterdam in 3D](https://www.rotterdam.nl/rotterdam-in-3d)) and the national open-data register lists the buildings and their textures under Public Domain Mark 1.0, with no separate licence text for the bridge and tree services; credit `Rotterdam 3D, Gemeente Rotterdam`; textured buildings, bridges and the tree inventory, mirrored from the municipal 3D Tiles services as glTF tiles where a region lists `--sources city-model`.
+- **Photomaillage 3D 2023 (Métropole de Lyon):** Licence Ouverte / Open Licence 2.0 ([dataset](https://www.data.gouv.fr/datasets/6752312729bbdda4ba8f637f)); credit `Photomaillage 3D 2023, Métropole de Lyon (Licence Ouverte 2.0)`; the textured mesh of the metropolitan area, shown from the Métropole's own 3D Tiles service (`--sources city-model`); a region stores only an index of it.
+- **Helsinki 3D mesh 2024 (City of Helsinki):** `CC BY 4.0` ([Helsinki 3D](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d)); credit `City of Helsinki, 3D mesh 2024 (CC BY 4.0)`; the textured mesh of the city, shown from the city's own 3D Tiles service (`--sources city-model`); a region stores only an index of it.
+- **3DTilesRendererJS (`3d-tiles-renderer`, NASA-AMMOS):** `Apache-2.0`; level-of-detail traversal of the city-model layers in the photoreal viewer.
+- **FlightGear Scenery Models:** `GPL-2.0-or-later` (`© FlightGear contributors`).
