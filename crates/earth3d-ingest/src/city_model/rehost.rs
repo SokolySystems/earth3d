@@ -53,7 +53,8 @@ fn path_below<'a>(tileset_url: &str, url: &'a str) -> Option<&'a str> {
 }
 
 /// A path the copy can keep as an object key and a relative URL at once: plain segments of
-/// characters that mean the same in both.
+/// characters that mean the same in both. A plus sign is one of them, since a URL path, unlike
+/// a query, reads it literally, and mesh exporters write signed grid numbers into file names.
 fn is_plain_path(rel: &str) -> bool {
     !rel.is_empty()
         && rel.split('/').all(|segment| {
@@ -62,7 +63,7 @@ fn is_plain_path(rel: &str) -> bool {
                 && segment != ".."
                 && segment
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
         })
 }
 
