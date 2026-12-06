@@ -3709,21 +3709,63 @@
         // them; those are the tiles this rule leaves out
         const [west, south, east, north] = Array.isArray(hint.bounds) ? hint.bounds.map(THREE.MathUtils.degToRad) : [];
         const copiedOnly = hint.delivery === "rehost" && [west, south, east, north].every(Number.isFinite);
-        const beyondCopy = (tile) => {
-          const volume = tile?.boundingVolume?.region;
-          return copiedOnly && Array.isArray(volume) &&
-            (volume[2] < west || volume[0] > east || volume[3] < south || volume[1] > north);
+        // Longitude and latitude extent, in radians, of a tile's volume. Box and sphere volumes
+        // are in the tile's own frame, which the renderer has resolved for the parent by the
+        // time a plugin sees the tile.
+        const volumeExtent = (tile, parentTile) => {
+          const volume = tile?.boundingVolume;
+          if (Array.isArray(volume?.region)) return volume.region;
+          const corners = [];
+          if (Array.isArray(volume?.box)) {
+            const [cx, cy, cz, ...axes] = volume.box;
+            for (let i = 0; i < 8; i++) {
+              const sign = [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1];
+              corners.push(new THREE.Vector3(
+                cx + sign[0] * axes[0] + sign[1] * axes[3] + sign[2] * axes[6],
+                cy + sign[0] * axes[1] + sign[1] * axes[4] + sign[2] * axes[7],
+                cz + sign[0] * axes[2] + sign[1] * axes[5] + sign[2] * axes[8]));
+            }
+          } else if (Array.isArray(volume?.sphere)) {
+            const [cx, cy, cz, radius] = volume.sphere;
+            for (let i = 0; i < 8; i++) {
+              corners.push(new THREE.Vector3(
+                cx + (i & 1 ? radius : -radius), cy + (i & 2 ? radius : -radius), cz + (i & 4 ? radius : -radius)));
+            }
+          } else {
+            return null;
+          }
+          const placed = new THREE.Matrix4();
+          if (Array.isArray(tile.transform)) placed.fromArray(tile.transform);
+          if (parentTile?.engineData?.transform) placed.premultiply(parentTile.engineData.transform);
+          const extent = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const corner of corners) {
+            corner.applyMatrix4(placed);
+            const lon = Math.atan2(corner.y, corner.x);
+            const lat = Math.atan2(corner.z, Math.hypot(corner.x, corner.y) * (1 - WGS84_E2));
+            extent[0] = Math.min(extent[0], lon);
+            extent[1] = Math.min(extent[1], lat);
+            extent[2] = Math.max(extent[2], lon);
+            extent[3] = Math.max(extent[3], lat);
+          }
+          return extent;
+        };
+        const outsideCopy = new WeakSet();
+        const beyondCopy = (tile, parentTile) => {
+          const extent = copiedOnly ? volumeExtent(tile, parentTile) : null;
+          return Array.isArray(extent) &&
+            (extent[2] < west || extent[0] > east || extent[3] < south || extent[1] > north);
         };
         tiles.registerPlugin({
           processTileModel: shareTileTextures,
-          preprocessNode(tile) {
+          preprocessNode(tile, _tilesetDir, parentTile) {
+            if (beyondCopy(tile, parentTile)) outsideCopy.add(tile);
             // Beyond the bounds the copy holds nothing, so the tile is emptied before it is asked
             // for. The renderer has classified its content by now and keeps that in
             // tile.internal; without that record the tile is left to fail its one request.
             // The error goes to zero with the content: the renderer keeps refining a tile whose
             // error is no smaller than its parent's, and an empty one with no children would
             // then never be ready, holding the parent's coarse model over its siblings
-            if (beyondCopy(tile) && tile.internal) {
+            if (outsideCopy.has(tile) && tile.internal) {
               delete tile.content;
               tile.children = [];
               tile.geometricError = 0;
@@ -3764,7 +3806,7 @@
         tiles.addEventListener("tiles-load-end", () => { layer.settled = true; updateStatusLine(); });
         tiles.addEventListener("load-error", (ev) => {
           // A tile the copy was never meant to hold is not a failure of the layer
-          if (beyondCopy(ev.tile)) return;
+          if (outsideCopy.has(ev.tile)) return;
           layer.failed = layer.failed + 1;
           if (!tiles.root) layer.settled = true;
           console.warn("City-model tile load error:", ev.url, ev.error);
