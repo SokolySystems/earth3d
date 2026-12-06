@@ -3702,7 +3702,10 @@
             }
           },
         });
-        tiles.errorTarget = CITY_MODEL_ERROR_TARGET_PX * renderer.getPixelRatio();
+        // A publisher whose stated geometric errors understate its tiles' coarseness gets a
+        // proportionally tighter budget (manifest error_scale)
+        const errorScale = Number(hint.error_scale) > 0 ? Number(hint.error_scale) : 1;
+        tiles.errorTarget = (CITY_MODEL_ERROR_TARGET_PX * renderer.getPixelRatio()) / errorScale;
         tiles.lruCache.maxBytesSize = CITY_MODEL_CACHE_BYTES;
         tiles.lruCache.minBytesSize = CITY_MODEL_CACHE_BYTES * 0.75;
         tiles.downloadQueue.maxJobsPerOrigin = CITY_MODEL_DOWNLOADS_PER_ORIGIN;

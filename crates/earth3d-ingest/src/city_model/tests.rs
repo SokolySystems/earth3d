@@ -41,6 +41,7 @@ fn layer(role: CityModelRole, delivery: CityModelDelivery) -> CityModelLayer {
         role,
         delivery,
         tileset_url: "https://tiles.example.test/model/tileset.json",
+        error_scale: 1.0,
     }
 }
 

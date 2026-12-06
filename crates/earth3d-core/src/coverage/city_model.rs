@@ -100,6 +100,10 @@ pub struct CityModelLayer {
     pub delivery: CityModelDelivery,
     /// URL of the layer's root `tileset.json`.
     pub tileset_url: &'static str,
+    /// How many times coarser the tiles look than the geometric errors their publisher
+    /// states: viewers divide their screen-error budget by it. `1.0` takes the publisher at
+    /// its word.
+    pub error_scale: f64,
 }
 
 /// One openly published 3D city model.
@@ -159,21 +163,25 @@ pub const ROTTERDAM_3D: CityModelSource = CityModelSource {
             role: CityModelRole::Buildings,
             delivery: CityModelDelivery::Mirror,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/a6aee273-9406-41c4-a504-de2a59f7d514/tileset.json",
+            error_scale: 1.0,
         },
         CityModelLayer {
             role: CityModelRole::Bridges,
             delivery: CityModelDelivery::Mirror,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/69926a30-444d-46bb-995e-bb14b151d3ab/tileset.json",
+            error_scale: 1.0,
         },
         CityModelLayer {
             role: CityModelRole::Trees,
             delivery: CityModelDelivery::Mirror,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/77256bbf-f240-45ac-8114-04d40d654431/tileset.json",
+            error_scale: 1.0,
         },
         CityModelLayer {
             role: CityModelRole::Ground,
             delivery: CityModelDelivery::Mirror,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/0025cb58-e0f5-4169-bb4c-5339a3bc2a7e/tileset.json",
+            error_scale: 1.0,
         },
     ],
 };
@@ -199,6 +207,7 @@ pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Upstream,
         tileset_url: "https://data.grandlyon.com/files/grandlyon/2023/mesh/tileset.json",
+        error_scale: 1.0,
     }],
 };
 
@@ -225,6 +234,7 @@ pub const HELSINKI_3D_MESH_2024: CityModelSource = CityModelSource {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Upstream,
         tileset_url: "https://kartta.hel.fi/3d/mesh/Helsinki_2024/tileset.json",
+        error_scale: 4.0,
     }],
 };
 
