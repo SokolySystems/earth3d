@@ -8,9 +8,9 @@ use earth3d_core::{
 };
 use earth3d_geom::{EnrichOptions, enrich_buildings, suppress_buildings_overlapping_bridges};
 use earth3d_ingest::{
-    AerialRoofSampler, DEFAULT_OVERTURE_STAC_URL, HttpCache, RoofImageryLayer, TerrariumDemSampler,
-    TreeTuple, fetch_bridges_in_bbox, fetch_overture_trees, fetch_overture_water,
-    fetch_tunnels_in_bbox, xyz_tile_available,
+    AerialRoofSampler, DEFAULT_OVERTURE_STAC_URL, HttpCache, RegionTrees, RoofImageryLayer,
+    TerrariumDemSampler, TreeRequest, fetch_bridges_in_bbox, fetch_overture_trees,
+    fetch_overture_water, fetch_tunnels_in_bbox, xyz_tile_available,
 };
 
 use crate::error::CliError;
@@ -180,33 +180,36 @@ pub(super) fn maybe_fetch_water(
 pub(super) fn maybe_fetch_trees(
     sources_csv: &str,
     cache_dir: &Path,
-    bbox: GeoBbox,
+    (bbox, clip_ring): (GeoBbox, Option<&[(f64, f64)]>),
     fused: &[BuildingRecord],
     waters: &[WaterPolygon],
     sources: &mut Vec<SourceProvenance>,
-) -> Result<Vec<TreeTuple>, CliError> {
+) -> Result<RegionTrees, CliError> {
     let requested: Vec<&str> = sources_csv.split(',').map(str::trim).collect();
     if !requested.contains(&"trees") {
-        return Ok(Vec::new());
+        return Ok(RegionTrees::default());
     }
     let cache = HttpCache::new(cache_dir)?;
     let dem = requested
         .contains(&"dem")
         .then(|| TerrariumDemSampler::new(cache.clone(), 12));
-    let (trees, prov) = fetch_overture_trees(
-        &cache,
-        DEFAULT_OVERTURE_STAC_URL,
+    let request = TreeRequest {
         bbox,
-        dem.as_ref(),
-        fused,
+        clip_ring,
+        dem: dem.as_ref(),
+        buildings: fused,
         waters,
-    )?;
+    };
+    let mut trees = fetch_overture_trees(&cache, DEFAULT_OVERTURE_STAC_URL, &request)?;
     println!(
-        "scattered {} park/forest trees from {}",
-        trees.len(),
-        prov.source
+        "placed {} mapped trees and scattered {} over woods, parks and forest cover",
+        trees.mapped.len(),
+        trees.scattered.len()
     );
-    sources.push(prov);
+    for prov in &trees.provenance {
+        println!("  {} trees from {}", prov.feature_count, prov.source);
+    }
+    sources.append(&mut trees.provenance);
     Ok(trees)
 }
 

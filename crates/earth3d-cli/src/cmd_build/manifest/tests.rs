@@ -83,3 +83,15 @@ fn nyc_credit_appears_only_with_nyc_sources() {
     );
     assert_eq!(with.matches("NYC Open Data").count(), 1, "{with}");
 }
+
+#[test]
+fn every_tree_collection_is_credited() {
+    for id in ["overture-maps-land-trees", "overture-maps-landuse-trees"] {
+        let line = attribution_for(&[prov(id)], &viewer(None));
+        assert!(line.contains("Overture Maps Foundation"), "{id}: {line}");
+        assert!(line.contains("OpenStreetMap contributors"), "{id}: {line}");
+        assert!(!line.contains("ESA WorldCover"), "{id}: {line}");
+    }
+    let cover = attribution_for(&[prov("overture-maps-landcover-trees")], &viewer(None));
+    assert!(cover.contains("ESA WorldCover"), "{cover}");
+}
