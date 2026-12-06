@@ -22,6 +22,7 @@ use earth3d_publish::write_manifest_and_sidecars;
 use crate::cmd_ingest::{ingest_into_dataset, resolve_region};
 use crate::error::CliError;
 use crate::viewer::write_viewer_html;
+pub(crate) use city_model::adopts_role as adopts_city_model_role;
 use city_model::{CityModelLayers, fetch_city_model_layers};
 use filters::{
     apply_region_filters, enrich_region_rasters, parse_optional_bbox, resolve_clip_ring,

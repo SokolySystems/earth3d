@@ -1,5 +1,7 @@
+mod check;
 mod fixtures;
 mod untextured;
+mod volumes;
 
 use earth3d_core::{
     BuildingClass, BuildingRecord, CityModelDelivery, CityModelLayer, CityModelRole,

@@ -3,6 +3,7 @@
 //! once through [`HttpCache`], and each is rewritten as a glTF tile of a 3D Tiles 1.1 tileset
 //! that keeps the published level-of-detail tree, bounding regions and geometric errors.
 
+mod check;
 mod container;
 mod convert;
 mod error;
@@ -33,6 +34,7 @@ use earth3d_core::{
 };
 use rayon::prelude::*;
 
+pub use self::check::{CHECK_ORIGIN, CheckLine, CheckStatus, LayerCheck, check_city_model_layer};
 use self::convert::{ConvertContext, ConvertedTile, convert_tile};
 pub use self::error::CityModelError;
 use self::error::{io_error, reset_dir};

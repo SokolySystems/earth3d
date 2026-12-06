@@ -40,6 +40,14 @@ pub enum CliError {
     /// Publishing error.
     #[error(transparent)]
     Publish(#[from] earth3d_publish::PublishError),
+    /// Registered city-model layers failed checks against their publishers' services.
+    #[error("{failed} city-model check(s) failed in {layers} layer(s); see the FAIL lines above")]
+    CityModelCheck {
+        /// Failed checks.
+        failed: usize,
+        /// Layers with at least one failed check.
+        layers: usize,
+    },
     /// Inspection / validation failure.
     #[error("inspection error: {0}")]
     Inspect(String),

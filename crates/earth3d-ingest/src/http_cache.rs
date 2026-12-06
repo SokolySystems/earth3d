@@ -84,6 +84,31 @@ impl HttpCache {
         Ok(bytes)
     }
 
+    /// Asks for `url` with one extra request header and returns the named response header.
+    /// The answer is neither cached nor read past its headers: what a server says to a given
+    /// request header is a fact about the server now, and bodies are wanted from the cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IngestError::Http`] on transport or status failure.
+    pub fn response_header(
+        &self,
+        url: &str,
+        (request, value): (&str, &str),
+        response: &str,
+    ) -> Result<Option<String>, IngestError> {
+        let answer = self
+            .agent
+            .get(url)
+            .set(request, value)
+            .call()
+            .map_err(|err| IngestError::Http {
+                url: url.to_string(),
+                reason: err.to_string(),
+            })?;
+        Ok(answer.header(response).map(str::to_string))
+    }
+
     /// Fetches `url` and parses UTF-8 text.
     ///
     /// # Errors

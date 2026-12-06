@@ -30,6 +30,11 @@ const ADOPTED_ROLES: [CityModelRole; 4] = [
     CityModelRole::Trees,
 ];
 
+/// Whether a region build takes a published layer of `role`.
+pub(crate) fn adopts_role(role: CityModelRole) -> bool {
+    ADOPTED_ROLES.contains(&role)
+}
+
 /// City-model layers a region build took, and what they stand in for.
 #[derive(Default)]
 pub(super) struct CityModelLayers {

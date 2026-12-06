@@ -55,6 +55,17 @@ impl<'a> LegacyGltf<'a> {
         )
     }
 
+    /// The extensions the model says it uses.
+    pub(super) fn extensions_used(&self) -> Vec<String> {
+        self.json
+            .get("extensionsUsed")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_string))
+            .collect()
+    }
+
     fn positions_of(&self, accessor_id: &str) -> Vec<[f64; 3]> {
         let read = || {
             let accessor = self.json.get("accessors")?.get(accessor_id)?;
