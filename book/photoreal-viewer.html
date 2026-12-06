@@ -3448,8 +3448,11 @@
     // Screen-space error a tile may show before it is refined, in CSS pixels: a high-density
     // display draws the same view, and should not ask for four times the tiles
     const CITY_MODEL_ERROR_TARGET_PX = 12;
-    // Hard cap on decoded tile memory across every layer; a view that needs more stays coarser
-    const CITY_MODEL_CACHE_BYTES = 768 * 1024 * 1024;
+    // Hard cap on decoded tile memory across every layer; a view that needs more stays coarser,
+    // and the status line says so. A dense photomesh seen obliquely needs about 1.5 GB at
+    // full detail, which a desktop GPU holds and a phone or tablet does not
+    const CITY_MODEL_CACHE_MB = window.matchMedia("(pointer: coarse)").matches ? 768 : 2048;
+    const CITY_MODEL_CACHE_BYTES = CITY_MODEL_CACHE_MB * 1024 * 1024;
     // An upstream layer makes every viewer a client of the publisher's server
     const CITY_MODEL_DOWNLOADS_PER_ORIGIN = 6;
     const cityModelLayers = [];
@@ -3774,8 +3777,11 @@
         shown += layer.tiles.visibleTiles.size;
         failed += layer.failed;
       }
-      const mb = Math.round(cityModelLayers[0].tiles.lruCache.cachedBytes / (1024 * 1024));
-      return ` · City model: ${shown} tiles (${mb} of ${Math.round(CITY_MODEL_CACHE_BYTES / (1024 * 1024))} MB)` +
+      const cache = cityModelLayers[0].tiles.lruCache;
+      const mb = Math.round(cache.cachedBytes / (1024 * 1024));
+      // A full cache stops finer tiles from loading, so the view is coarser than its budget asks
+      const capped = cache.cachedBytes >= CITY_MODEL_CACHE_BYTES ? ", memory limit reached: detail reduced" : "";
+      return ` · City model: ${shown} tiles (${mb} of ${CITY_MODEL_CACHE_MB} MB${capped})` +
         (failed ? `, ${failed} failed` : "");
     }
 
