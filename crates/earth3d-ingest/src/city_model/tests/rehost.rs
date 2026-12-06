@@ -145,6 +145,32 @@ fn the_walk_lists_the_tiles_over_the_region_and_the_documents_its_index_leads_to
 }
 
 #[test]
+fn signed_grid_numbers_in_file_names_keep_their_plus_signs() {
+    let offline = Offline::new("rehost_plus");
+    let model = b3dm(
+        &json!({ "BATCH_LENGTH": 0 }),
+        &Value::Null,
+        &legacy_glb(ecef(4.48, 51.91, 200.0)),
+    );
+    offline.seed(
+        &format!("{BASE}/Data/Tile_+223_+100/Tile_+223_+100_L17.b3dm"),
+        &model,
+    );
+    offline.seed(
+        &format!("{BASE}/tileset.json"),
+        &document(&json!({
+            "boundingVolume": inside(), "geometricError": 32.0,
+            "content": { "uri": "Data/Tile_+223_+100/Tile_+223_+100_L17.b3dm" }
+        })),
+    );
+    let plan = plan_rehost(&offline.cache, &mesh_layer(), area())
+        .expect("plan")
+        .expect("tiles over the area");
+    let kept: Vec<&str> = plan.objects.iter().map(|o| o.rel.as_str()).collect();
+    assert_eq!(kept, ["Data/Tile_+223_+100/Tile_+223_+100_L17.b3dm"]);
+}
+
+#[test]
 fn a_file_outside_the_tileset_directory_is_refused_instead_of_renamed() {
     for uri in [
         "https://cdn.example.test/elsewhere/a.b3dm",
