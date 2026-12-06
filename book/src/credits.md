@@ -24,6 +24,7 @@
 - **[Rotterdam 3D](https://www.rotterdam.nl/rotterdam-in-3d)** (freely available to everyone per the municipality; buildings registered as public domain): The municipal 3D city model of Rotterdam: textured buildings, bridges and the tree inventory (`Rotterdam 3D, Gemeente Rotterdam`).
 - **[Photomaillage 3D 2023](https://www.data.gouv.fr/datasets/6752312729bbdda4ba8f637f)** (Licence Ouverte 2.0): Textured mesh of the Lyon metropolitan area (`Photomaillage 3D 2023, Métropole de Lyon`).
 - **[Helsinki 3D mesh 2024](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d)** (`CC BY 4.0`): Textured mesh of the city of Helsinki (`City of Helsinki, 3D mesh 2024`).
+- **[3D-Mesh Hamburg 2022](https://metaver.de/trefferanzeige?docuuid=F9B0D43A-4E69-4005-81C8-A3BC621AEC18)** (`dl-de/by-2-0`): Reduced-resolution textured mesh of the city of Hamburg (`Freie und Hansestadt Hamburg, zuständige Behörde`).
 - **[3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS)** (`Apache-2.0`): Level-of-detail traversal of published city-model tilesets in the photoreal viewer.
 - **[FlightGear Scenery Models](https://scenery.flightgear.org/)** (`GPL-2.0-or-later`): Community 3D landmarks and aviation corridor models (`© FlightGear contributors`).
 

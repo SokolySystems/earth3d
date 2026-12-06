@@ -50,7 +50,8 @@ fn seed_nested_mesh(offline: &Offline) {
         "top.json",
         &document(&json!({
             "boundingVolume": inside(), "geometricError": 32.0,
-            "content": { "uri": "a.b3dm" },
+            // Some exporters write both spellings of the address side by side.
+            "content": { "uri": "a.b3dm", "url": "a.b3dm" },
             "children": [
                 { "boundingVolume": inside(), "geometricError": 16.0,
                   "content": { "uri": "cells/c1/tileset.json" } },

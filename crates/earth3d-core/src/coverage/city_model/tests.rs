@@ -76,6 +76,19 @@ fn helsinki_resolves_to_the_city_mesh_rehosted_at_sea_level_heights() {
 }
 
 #[test]
+fn hamburg_resolves_to_the_state_survey_mesh_under_its_attribution_licence() {
+    assert_eq!(ids(9.975, 53.538, 10.005, 53.556), ["hamburg-3d-mesh-2022"]);
+    let mesh = HAMBURG_3D_MESH_2022.layer(CityModelRole::Mesh);
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
+    assert!(
+        HAMBURG_3D_MESH_2022
+            .attribution
+            .contains("Freie und Hansestadt Hamburg")
+    );
+    assert!(ids(10.60, 53.85, 10.70, 53.90).is_empty(), "Lübeck");
+}
+
+#[test]
 fn every_registered_layer_fits_the_scene_without_a_vertical_correction() {
     // A layer drawn beside generated terrain must share its sea-level convention; only a
     // whole-scene mesh may carry true ellipsoidal heights.

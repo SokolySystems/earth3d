@@ -23,6 +23,11 @@
       "sources": ["overture", "city-model", "water", "roads"]
     },
     {
+      "slug": "hamburg-centre",
+      "bbox": [9.975, 53.538, 10.005, 53.556],
+      "sources": ["overture", "city-model", "water", "roads"]
+    },
+    {
       "slug": "tokyo-edobashi",
       "bbox": [139.765, 35.676, 139.792, 35.694],
       "sources": ["overture", "plateau", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
