@@ -20,7 +20,7 @@
 
 - **[TU Delft / 3DGI `roofer`](https://github.com/3DBAG/roofer)**: Open-source automated LoD2.2 roof reconstruction from airborne LiDAR point clouds and footprints (`CityJSONSequence`).
 - **[Netherlands 3DBAG](https://3dbag.nl/)** (`CC BY 4.0`): Detailed LoD2.2 roof geometry across the Netherlands (`© 3DBAG by tudelft3d and 3DGI`).
-- **[Japan MLIT Project PLATEAU](https://www.mlit.go.jp/plateau/)** (`CC BY 4.0` compatible): Authoritative CityGML / 3D city models across Japan.
+- **[Japan MLIT Project PLATEAU](https://www.mlit.go.jp/plateau/)** (`PDL 1.0`, `CC BY 4.0` compatible): Authoritative CityGML / 3D city models across Japan (`国土交通省 Project PLATEAU`).
 - **[FlightGear Scenery Models](https://scenery.flightgear.org/)** (`GPL-2.0-or-later`): Community 3D landmarks and aviation corridor models (`© FlightGear contributors`).
 
 ## 2. 3D Rendering Engines & Open Standards

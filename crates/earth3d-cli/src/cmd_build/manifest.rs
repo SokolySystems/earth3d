@@ -59,6 +59,11 @@ const PROVIDER_CREDITS: &[(&str, &[&str])] = &[
     ("nyc-opendata-footprints", &[NYC_OPEN_DATA]),
     ("nyc-citygml-3d", &[NYC_OPEN_DATA]),
     ("3dbag", &["\u{a9} 3DBAG by tudelft3d and 3DGI (CC BY 4.0)"]),
+    // The PLATEAU site policy asks for the source and, for processed data, a note saying so.
+    (
+        "plateau",
+        &["国土交通省 Project PLATEAU (https://www.mlit.go.jp/plateau/) を加工して作成"],
+    ),
 ];
 
 const TERRARIUM_PREFIX: &str = "aws-terrarium-dem-z";

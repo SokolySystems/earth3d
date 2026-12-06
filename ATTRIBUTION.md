@@ -43,5 +43,5 @@ All generated 3D building tiles, `PMTiles` archives, `OGC 3D Tiles` (`.3tz` / `.
 - **Geospatial Information Authority of Japan (GSI):** GSI Content Terms of Use (`PDL 1.0`, `CC BY 4.0` compatible), source credit `地理院タイル (国土地理院)` with a link to `https://maps.gsi.go.jp/development/ichiran.html`; seamless aerial photo tiles (`seamlessphoto`, zoom 14–18) for the viewer basemap and roof colours in Japan.
 - **ESA WorldCover (via Overture Maps `base/land_cover`):** `CC BY 4.0` (`© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium`); 10 m land-cover classes, used to scatter trees in forest cover.
 - **Overpass API:** queries OpenStreetMap bridge and tunnel ways (data `© OpenStreetMap contributors`, `ODbL-1.0`).
-- **Japan MLIT Project PLATEAU:** Japanese Government Open Data License (`CC BY 4.0` compatible).
+- **Japan MLIT Project PLATEAU:** Public Data License 1.0 (`PDL 1.0`), under which the Ministry also permits use on `CC BY 4.0` terms ([site policy](https://www.mlit.go.jp/plateau/site-policy/); copyright in the city models rests with each local government); source credit `国土交通省 Project PLATEAU (https://www.mlit.go.jp/plateau/) を加工して作成`; CityGML LoD2 and LoD1 buildings for Japanese regions (`--sources plateau`).
 - **FlightGear Scenery Models:** `GPL-2.0-or-later` (`© FlightGear contributors`).

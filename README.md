@@ -15,6 +15,7 @@ Copyleft (`AGPL-3.0-or-later`), Rust-first open 3D building pipeline turning ope
   - NYC Official 3D Building Model (`DA_WISE_GML.zip`, EPSG:2263 CityGML via `--sources ...,nyc-citygml`)
   - Overture `transportation/segment` roads, `base/water`, trees from `base/land` (mapped trees, tree rows, woods), `base/land_use` (parks, gardens, cemeteries) and `base/land_cover`, and OpenStreetMap Overpass bridge/tunnel tags (`--sources roads,water,trees,bridges,tunnels`)
   - Netherlands 3DBAG LoD2.2 tiles resolved for any bbox (`--sources 3dbag`, EPSG:7415)
+  - Japan MLIT Project PLATEAU CityGML buildings (LoD2 roofs, LoD1 blocks elsewhere) resolved for any bbox through the PLATEAU data catalogue (`--sources plateau`, EPSG:6697)
   - AWS / Mapzen Terrarium DEM (`ground_elev_m` & slope-aware subsurface skirts)
   - Open imagery picked per region for the ground and `roof_rgb` roof color sampling: EOX Sentinel-2 cloudless 2016 worldwide, with USGS National Map, NYC orthophotos, PDOK Luchtfoto (Netherlands) and GSI seamless photos (Japan) on top where they exist
   - CityJSON / `CityJSONSequence` (TU Delft `roofer` / 3DBAG), CityGML (`quick-xml`, EPSG:2263 + WGS84), and OSM `.osm.pbf`

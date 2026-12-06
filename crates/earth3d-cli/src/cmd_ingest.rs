@@ -6,12 +6,17 @@ use earth3d_core::{
     BuildingRecord, GeoBbox, SourceProvenance, find_coverage_region, find_region_preset,
 };
 use earth3d_ingest::{
-    DEFAULT_OVERTURE_STAC_URL, HttpCache, IngestedDataset, NYC_OPEN_DATA_BBOX, citygml::CityGmlCrs,
-    fetch_3dbag_buildings, fetch_nyc_citygml_3d, fetch_nyc_footprints, fetch_overture_buildings,
-    read_citygml_file, read_cityjson_file, read_osm_pbf, save_dataset,
+    DEFAULT_OVERTURE_STAC_URL, HttpCache, IngestedDataset, NYC_OPEN_DATA_BBOX, TerrariumDemSampler,
+    citygml::CityGmlCrs, fetch_3dbag_buildings, fetch_nyc_citygml_3d, fetch_nyc_footprints,
+    fetch_overture_buildings, fetch_plateau_buildings, read_citygml_file, read_cityjson_file,
+    read_osm_pbf, save_dataset,
 };
 
 use crate::error::CliError;
+
+/// Terrarium zoom every building is seated on the ground at, so buildings of different
+/// sources read the same terrain.
+pub const BUILDING_DEM_ZOOM: u8 = 12;
 
 /// Deterministic region id for an unnamed `--bbox` build (~11 m precision), so different
 /// areas never share an output id.
@@ -114,6 +119,20 @@ pub fn ingest_into_dataset(
         let (bag, prov) = fetch_3dbag_buildings(&cache, bbox)?;
         println!("ingested {} records from {}", bag.len(), prov.source);
         buildings.extend(bag);
+        sources.push(prov);
+    }
+    if requested.contains(&"plateau") {
+        let terrain = requested
+            .contains(&"dem")
+            .then(|| TerrariumDemSampler::new(cache.clone(), BUILDING_DEM_ZOOM));
+        let (plateau, prov) = fetch_plateau_buildings(&cache, bbox, terrain.as_ref())?;
+        println!(
+            "ingested {} records from {} ({})",
+            plateau.len(),
+            prov.source,
+            prov.reference
+        );
+        buildings.extend(plateau);
         sources.push(prov);
     }
     append_local_files(

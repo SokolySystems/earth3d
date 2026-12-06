@@ -58,6 +58,24 @@ impl TerrariumDemSampler {
         Some((top + (bot - top) * fy) as f32)
     }
 
+    /// Lowest and highest terrain elevation (meters) under `footprint`, sampled at its centroid
+    /// and at up to six points spread along its outline.
+    ///
+    /// Every building is seated on the lowest sample, whatever its source, so neighbours from
+    /// different sources stand on the same ground.
+    pub fn footprint_elevation_range_m(&self, footprint: &FootprintPolygon) -> Option<(f32, f32)> {
+        let center = footprint.centroid()?;
+        let step = (footprint.exterior.len() / 6).max(1);
+        let outline = footprint.exterior.iter().step_by(step).take(6);
+        std::iter::once(&center)
+            .chain(outline)
+            .filter_map(|pt| self.sample_elevation_m(pt.lon, pt.lat))
+            .fold(None, |range, e| {
+                let (lo, hi) = range.unwrap_or((e, e));
+                Some((lo.min(e), hi.max(e)))
+            })
+    }
+
     /// Pre-warms DEM tiles covering a list of `(lon_deg, lat_deg)` points.
     pub fn prefetch_points(&self, pts: &[(f64, f64)]) {
         for &(lon, lat) in pts {

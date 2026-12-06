@@ -17,6 +17,7 @@ pub mod overture_landcover;
 pub mod overture_roads;
 pub mod overture_runways;
 pub mod overture_water;
+pub mod plateau;
 pub mod raster;
 pub mod store;
 pub mod trees;
@@ -42,6 +43,10 @@ pub use overture_roads::{
 };
 pub use overture_runways::{RunwayLine, fetch_overture_runways};
 pub use overture_water::fetch_overture_water;
+pub use plateau::{
+    PLATEAU_CATALOG_URL, PlateauError, fetch_plateau_buildings,
+    fetch_plateau_buildings_from_catalog,
+};
 pub use raster::{AerialRoofSampler, RoofImageryLayer, TerrariumDemSampler, xyz_tile_available};
 pub use store::{IngestedDataset, load_dataset, save_dataset};
 pub use trees::{RegionTrees, TreeRequest, TreeTuple, fetch_overture_trees};

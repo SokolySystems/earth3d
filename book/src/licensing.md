@@ -11,6 +11,7 @@ Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML g
 | **NYC Office of Technology and Innovation (OTI)** | NYC Open Data Terms of Use | Building Footprints (`5zhs-2jue`) & 3D Building Model (`DA_WISE_GML.zip`) |
 | **USGS The National Map** | Public Domain (`CC0`) | Aerial orthophoto imagery (`USGSImageryOnly`) & 3DEP elevation |
 | **Mapzen / AWS Open Data Elevation Tiles** | Open Terrain Compilation | Terrarium DEM PNG tiles |
-| **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, Japan MLIT PLATEAU, FlightGear Scenery Models |
+| **Japan MLIT Project PLATEAU** | `PDL 1.0` (`CC BY 4.0` compatible) | CityGML LoD2 / LoD1 buildings across Japan (`--sources plateau`) |
+| **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, FlightGear Scenery Models |
 
 For complete credits covering upstream datasets, rendering engines (`maplibre-rs-experimental`, MapLibre GL JS), open specifications (`PMTiles`, MVT 2.1, OGC 3D Tiles 1.1), and Rust crates, see [Credits & Attribution](./credits.md).

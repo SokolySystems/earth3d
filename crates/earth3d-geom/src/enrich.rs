@@ -58,30 +58,9 @@ pub fn enrich_buildings(
 }
 
 fn apply_dem_to_building(rec: &mut BuildingRecord, dem: &TerrariumDemSampler) {
-    let Some(center) = rec.footprint.centroid() else {
+    let Some((min_elev, max_elev)) = dem.footprint_elevation_range_m(&rec.footprint) else {
         return;
     };
-    let mut min_elev = f32::INFINITY;
-    let mut max_elev = f32::NEG_INFINITY;
-    let mut sampled_any = false;
-
-    if let Some(e) = dem.sample_elevation_m(center.lon, center.lat) {
-        min_elev = min_elev.min(e);
-        max_elev = max_elev.max(e);
-        sampled_any = true;
-    }
-    let step = (rec.footprint.exterior.len() / 6).max(1);
-    for pt in rec.footprint.exterior.iter().step_by(step).take(6) {
-        if let Some(e) = dem.sample_elevation_m(pt.lon, pt.lat) {
-            min_elev = min_elev.min(e);
-            max_elev = max_elev.max(e);
-            sampled_any = true;
-        }
-    }
-    if !sampled_any {
-        return;
-    }
-
     if rec.ground_elev_m.abs() < 0.01 {
         rec.ground_elev_m = min_elev;
     }
