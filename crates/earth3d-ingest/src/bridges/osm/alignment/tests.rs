@@ -196,15 +196,18 @@ fn beside(
 }
 
 #[test]
-fn a_carriageway_alongside_a_path_does_not_widen_a_deck_the_straight_axis_accounts_for() {
+fn a_carriageway_alongside_a_path_neither_widens_its_deck_nor_keeps_it_off_the_course() {
     // The straight axis sees the path and the carriageway and finds them apart; along the
     // course the carriageway lies within reach of the path.
     let bend = 40.0;
     let path = beside(1, "footway", (bend, 0.0), (0.0, SPAN_M));
     let road = beside(2, "motorway", (bend, -11.0), (140.0, 250.0));
-    assert_eq!(fitted(&[path.clone(), road]), None);
-    let alone = fitted(&[path]).expect("a path on its own follows its course");
-    assert!((alone.width_m - 5.0).abs() < 0.1, "{}", alone.width_m);
+    let found = fitted(&[path.clone(), road]).expect("the path is followed along its course");
+    assert!((found.width_m - 5.0).abs() < 0.1, "{}", found.width_m);
+    for p in &path.geom {
+        let off = off_line(&found.line, *p);
+        assert!(off < 1.0, "path vertex {off} m off the deck line");
+    }
 }
 
 #[test]

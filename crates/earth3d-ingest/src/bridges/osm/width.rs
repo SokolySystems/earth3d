@@ -58,6 +58,7 @@ impl Kind {
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone)]
 pub(super) struct Carried {
     way_id: i64,
     v: f64,
@@ -76,6 +77,10 @@ impl Carried {
     fn hi(&self) -> f64 {
         self.v + self.width * 0.5
     }
+    /// Whether this and `other` are entries of one way.
+    pub(super) fn same_way(&self, other: &Self) -> bool {
+        self.way_id == other.way_id
+    }
     /// Whether this is the cross-section entry of `way`.
     pub(super) fn is(&self, way: &OsmWay) -> bool {
         self.way_id == way.id
@@ -87,6 +92,99 @@ impl Carried {
 pub(super) fn deck_width(deck_ways: &[&OsmWay], axis: &Axis, frame: &LocalFrame) -> f32 {
     let through: Vec<&OsmWay> = deck_ways.iter().copied().filter(|w| !is_ramp(w)).collect();
     straight_width(&through, axis, frame).unwrap_or(MIN_WIDTH_M)
+}
+
+/// `axis` laid on the cross-section [`deck_width`] measures: turned to the heading the ways of
+/// the cross-section share, where they run along at least [`MIN_OCCUPANCY`] of the central
+/// span, and centred between its outer edges. The axis fitted through every vertex leans
+/// towards the ramps and approaches at its ends and lies where the vertices are densest, which
+/// is beside the deck as readily as on it. Kept as fitted unless more of the carried ways then
+/// lie on the deck, none runs along beside it, and the mapped `supports` lie no further from
+/// its centre line: where ways cross or part, the cross-section is that of some of them only,
+/// and the supports stand under the deck whichever ways it is measured from.
+pub(super) fn seated_axis(
+    deck_ways: &[&OsmWay],
+    supports: &[(f64, f64)],
+    axis: &Axis,
+    frame: &LocalFrame,
+) -> Axis {
+    let through: Vec<&OsmWay> = deck_ways.iter().copied().filter(|w| !is_ramp(w)).collect();
+    let straight: (&dyn Fn(f64) -> f64, f64) = (&|_| 0.0, MAX_LATERAL_STD_M);
+    let carried = carried_ways(&through, axis, frame, straight);
+    let points: Vec<(f64, f64)> = deck_ways
+        .iter()
+        .flat_map(|w| w.geom.iter().map(|p| frame.to_xy(*p)))
+        .collect();
+    let headed = Some(coverage(&carried, axis))
+        .filter(|share| *share >= MIN_OCCUPANCY)
+        .and_then(|_| shared_slope(&through, &carried, axis, frame))
+        .and_then(|slope| axis.turned(slope, &points))
+        .unwrap_or(*axis);
+    let Some((lo, hi)) = carried_span(&through, &headed, frame, straight) else {
+        return *axis;
+    };
+    // A way running along the turned axis beside the cross-section measured there is a deck
+    // of its own, which one deck laid on its neighbour would abandon.
+    let along = through
+        .iter()
+        .filter_map(|w| central_lateral(w, &headed, frame, straight));
+    if along.into_iter().any(|c| c.v < lo || c.v > hi) {
+        return *axis;
+    }
+    let seated = headed.centred_on(0.5 * (lo + hi));
+    let off_supports = |ax: &Axis| -> f64 {
+        let off = |p: &(f64, f64)| (ax.to_uv(*p).1 - ax.v_mid).abs();
+        supports.iter().map(off).sum()
+    };
+    if on_deck_m(&through, &seated, frame) > on_deck_m(&through, axis, frame)
+        && off_supports(&seated) <= off_supports(axis)
+    {
+        seated
+    } else {
+        *axis
+    }
+}
+
+/// Metres of `ways` lying on the deck drawn along the centre line of `axis`.
+fn on_deck_m(ways: &[&OsmWay], axis: &Axis, frame: &LocalFrame) -> f64 {
+    let half = 0.5 * f64::from(straight_width(ways, axis, frame).unwrap_or(MIN_WIDTH_M));
+    let mut on = 0.0;
+    for pair in ways.iter().flat_map(|w| w.geom.windows(2)) {
+        let [a, b] = pair else { continue };
+        let (a, b) = (frame.to_xy(*a), frame.to_xy(*b));
+        let seg = (b.0 - a.0).hypot(b.1 - a.1);
+        let steps = (seg / sample_step_m(axis)).ceil().max(1.0) as usize;
+        for k in 0..steps {
+            let t = (k as f64 + 0.5) / (steps as f64);
+            let (_, v) = axis.to_uv((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            if (v - axis.v_mid).abs() <= half {
+                on += seg / steps as f64;
+            }
+        }
+    }
+    on
+}
+
+/// Metres the ways of `carried` among `ways` drift across `axis` per metre along it, each
+/// about its own mean: the long ways decide, whatever offsets they run at.
+fn shared_slope(
+    ways: &[&OsmWay],
+    carried: &[Carried],
+    axis: &Axis,
+    frame: &LocalFrame,
+) -> Option<f64> {
+    let (mut across, mut along) = (0.0, 0.0);
+    for way in ways.iter().filter(|w| carried.iter().any(|c| c.is(w))) {
+        let (samples, _) = central_samples(way, axis, frame);
+        let n = samples.len().max(1) as f64;
+        let mean_u = samples.iter().map(|s| s.0).sum::<f64>() / n;
+        let mean_v = samples.iter().map(|s| s.1).sum::<f64>() / n;
+        for (u, v) in samples {
+            across += (u - mean_u) * (v - mean_v);
+            along += (u - mean_u).powi(2);
+        }
+    }
+    (along > 0.0).then(|| across / along)
 }
 
 /// Whether `way` is a link road: a ramp joining carriageways rather than one of them.
@@ -143,6 +241,15 @@ pub(super) fn carried_ways(
             .filter_map(|w| central_lateral(w, axis, frame, (datum, wander_m)))
             .collect(),
     )
+}
+
+/// The ways making up the cross-section [`straight_width`] measures.
+pub(super) fn straight_ways(
+    deck_ways: &[&OsmWay],
+    axis: &Axis,
+    frame: &LocalFrame,
+) -> Vec<Carried> {
+    carried_ways(deck_ways, axis, frame, (&|_| 0.0, MAX_LATERAL_STD_M))
 }
 
 /// Whether `way` keeps a constant offset from the straight axis, so that the cross-section
@@ -240,35 +347,54 @@ fn central_lateral(
     frame: &LocalFrame,
     (datum, wander_m): (&dyn Fn(f64) -> f64, f64),
 ) -> Option<Carried> {
+    let (samples, run) = central_samples(way, axis, frame);
+    if samples.len() < MIN_SAMPLES {
+        return None;
+    }
+    let n = samples.len() as f64;
+    let offset = |(u, v): &(f64, f64)| v - datum(*u);
+    let mean = samples.iter().map(offset).sum::<f64>() / n;
+    let std = (samples
+        .iter()
+        .map(|s| (offset(s) - mean).powi(2))
+        .sum::<f64>()
+        / n)
+        .sqrt();
+    (std <= wander_m).then(|| Carried {
+        way_id: way.id,
+        v: mean,
+        width: f64::from(class_width_m(way)),
+        len: n * sample_step_m(axis),
+        run,
+        kind: Kind::of(way),
+    })
+}
+
+/// Spacing of the samples of a way along `axis`.
+fn sample_step_m(axis: &Axis) -> f64 {
+    (axis.length() / 8.0).clamp(1.0, SAMPLE_STEP_M)
+}
+
+/// Along- and across-axis coordinates of `way` at samples inside the central span of `axis`,
+/// and the metres of the way lying there.
+fn central_samples(way: &OsmWay, axis: &Axis, frame: &LocalFrame) -> (Vec<(f64, f64)>, f64) {
     let len = axis.length();
-    let step = (len / 8.0).clamp(1.0, SAMPLE_STEP_M);
-    let mut vs: Vec<f64> = Vec::new();
+    let step = sample_step_m(axis);
+    let mut samples: Vec<(f64, f64)> = Vec::new();
     let mut run = 0.0;
     for pair in way.geom.windows(2) {
-        let (a, b) = (frame.to_xy(*pair.first()?), frame.to_xy(*pair.get(1)?));
+        let [a, b] = pair else { continue };
+        let (a, b) = (frame.to_xy(*a), frame.to_xy(*b));
         let seg = (b.0 - a.0).hypot(b.1 - a.1);
         let steps = (seg / step).ceil().max(1.0) as usize;
         for k in 0..steps {
             let t = (k as f64) / (steps as f64);
             let (u, v) = axis.to_uv((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
             if u - axis.u0 >= CENTRAL_MARGIN * len && axis.u1 - u >= CENTRAL_MARGIN * len {
-                vs.push(v - datum(u));
+                samples.push((u, v));
                 run += seg / steps as f64;
             }
         }
     }
-    if vs.len() < MIN_SAMPLES {
-        return None;
-    }
-    let n = vs.len() as f64;
-    let mean = vs.iter().sum::<f64>() / n;
-    let std = (vs.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
-    (std <= wander_m).then(|| Carried {
-        way_id: way.id,
-        v: mean,
-        width: f64::from(class_width_m(way)),
-        len: n * step,
-        run,
-        kind: Kind::of(way),
-    })
+    (samples, run)
 }

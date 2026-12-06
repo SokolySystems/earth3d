@@ -17,6 +17,7 @@ use self::alignment::{lay, strays};
 use self::assemble::assemble;
 use self::courses::courses;
 use self::pylon::infer_pylon;
+use self::width::seated_axis;
 use super::axis::Axis;
 use super::cluster::{Item, cluster};
 use super::typology::{
@@ -28,7 +29,7 @@ use crate::osm_infra::OsmWay;
 
 /// Shortest structure ingested with an axis, typology and supports of its own; the bridge pieces
 /// of shorter crossings are carried by decks built from their road ribbons.
-const MIN_SPAN_M: f64 = 40.0;
+pub(super) const MIN_SPAN_M: f64 = 40.0;
 /// Supports may sit this far beyond a bridge's ends or sides.
 const SUPPORT_REACH_M: f64 = 30.0;
 /// Deck ways of these `bridge=*` values are walkways or pontoons, not structures.
@@ -186,6 +187,11 @@ fn build_one(
         return Vec::new();
     }
     let ways: Vec<&OsmWay> = members.iter().map(|m| m.way).collect();
+    let deck_ways: Vec<&OsmWay> = members
+        .iter()
+        .filter(|m| !m.is_outline)
+        .map(|m| m.way)
+        .collect();
     let cable_declared = matches!(
         declared(&ways),
         Some(Declared::Suspension | Declared::CableStayed)
@@ -210,11 +216,6 @@ fn build_one(
         Resolved::Style(s) => s,
         Resolved::NeedsTerrain => BridgeStyle::Beam,
     };
-    let deck_ways: Vec<&OsmWay> = members
-        .iter()
-        .filter(|m| !m.is_outline)
-        .map(|m| m.way)
-        .collect();
     let spec = assemble(&ways, &deck_ways, &own, axis, frame, style, material);
     let needs_terrain = matches!(resolved, Resolved::NeedsTerrain);
     let lay = match style {
@@ -227,6 +228,13 @@ fn build_one(
     {
         return decks_by_course(&deck_ways, all, frame, (material, needs_terrain));
     }
+    let spec = if lay == Lay::Straight {
+        let stands: Vec<(f64, f64)> = own.iter().map(|s| s.xy).collect();
+        let seated = seated_axis(&deck_ways, &stands, axis, frame);
+        assemble(&ways, &deck_ways, &own, &seated, frame, style, material)
+    } else {
+        spec
+    };
     vec![Draft {
         spec,
         needs_terrain,
@@ -260,24 +268,27 @@ fn decks_by_course(
             continue;
         }
         let ways = course.ways.as_slice();
-        let mut spec = assemble(ways, ways, &[], &axis, frame, BridgeStyle::Beam, material);
+        let lay = if course.bends() {
+            Lay::Along(course.alignment(&axis, frame))
+        } else {
+            lay(ways, &axis, frame)
+        };
+        let deck_axis = if lay == Lay::Straight {
+            seated_axis(ways, &[], &axis, frame)
+        } else {
+            axis
+        };
+        let (style, bends) = (BridgeStyle::Beam, course.bends());
+        let mut spec = assemble(ways, ways, &[], &deck_axis, frame, style, material);
         if spec.lower_decks.is_empty() {
             // The strands of a course share one layer, which a bend hides from the levels
             // read along the straight axis.
             spec.deck_layer = course.layer;
         }
-        out.push(if course.bends() {
-            Draft {
-                spec,
-                needs_terrain: false,
-                lay: Lay::Along(course.alignment(&axis, frame)),
-            }
-        } else {
-            Draft {
-                spec,
-                needs_terrain,
-                lay: lay(ways, &axis, frame),
-            }
+        out.push(Draft {
+            spec,
+            needs_terrain: needs_terrain && !bends,
+            lay,
         });
     }
     out

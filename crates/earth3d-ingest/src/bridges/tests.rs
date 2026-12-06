@@ -4,6 +4,7 @@ use earth3d_core::{BridgeStyle, GeoBbox, LonLat};
 
 use super::*;
 
+mod coinciding;
 mod contiguity;
 mod input_order;
 mod typed_extent;
