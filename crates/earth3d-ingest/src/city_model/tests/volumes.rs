@@ -325,7 +325,13 @@ fn box_volumes_follow_the_tile_transform_into_the_index() {
         .iter()
         .filter_map(Value::as_f64)
         .collect();
-    assert_eq!(placed, east_north_up(HERE.0, HERE.1, 50.0));
+    // Trigonometry differs in the last bit between platforms' maths libraries, so the
+    // matrix is compared within a micrometre rather than bit for bit.
+    let expected = east_north_up(HERE.0, HERE.1, 50.0);
+    assert_eq!(placed.len(), expected.len());
+    for (got, want) in placed.iter().zip(expected.iter()) {
+        assert!((got - want).abs() < 1e-6, "{got} vs {want}");
+    }
     assert!(tileset["root"]["children"][0].get("transform").is_none());
 
     let mirrored = plan_mirror(&offline.cache, &url, area());

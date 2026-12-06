@@ -44,7 +44,7 @@ const GROUND_PERCENTILE: f64 = 0.10;
 /// Geodetic `(lon°, lat°, height)` of every vertex of `tile`'s batched models, binary glTF
 /// 1.0 or 2.0. A model whose positions are stored in a form that is not read contributes
 /// none.
-fn tile_vertices(
+pub(super) fn tile_vertices(
     cache: &HttpCache,
     tile: &PlannedTile,
     up_axis: UpAxis,
@@ -85,8 +85,9 @@ fn tile_vertices(
     Ok(out)
 }
 
-/// Ground height from the vertices of `tile`.
-fn ground_height(
+/// Ground height from the vertices of `tile`; `None` when none of its models has vertices
+/// that can be read.
+pub(super) fn ground_height(
     cache: &HttpCache,
     tile: &PlannedTile,
     up_axis: UpAxis,

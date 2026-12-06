@@ -30,9 +30,9 @@ pub use bag3d::{
 };
 pub use bridges::{bridges_from_osm, fetch_bridges_in_bbox};
 pub use city_model::{
-    CityModelError, FootprintRaster, IndexedLayer, MirroredLayer, UntexturedFeatures,
-    drop_replaced_bridges, drop_replaced_buildings, drop_replaced_trees, index_upstream_layer,
-    mirror_city_model_layer,
+    CHECK_ORIGIN, CheckLine, CheckStatus, CityModelError, FootprintRaster, IndexedLayer,
+    LayerCheck, MirroredLayer, UntexturedFeatures, check_city_model_layer, drop_replaced_bridges,
+    drop_replaced_buildings, drop_replaced_trees, index_upstream_layer, mirror_city_model_layer,
 };
 pub use citygml::{fetch_nyc_citygml_3d, read_citygml_file, read_citygml_zip};
 pub use cityjson::{read_cityjson_file, read_cityjson_str};

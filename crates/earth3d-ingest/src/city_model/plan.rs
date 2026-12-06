@@ -9,6 +9,10 @@ use super::frame::{IDENTITY, mul};
 use super::volume::SourceVolume;
 use crate::http_cache::HttpCache;
 
+mod descent;
+
+pub(super) use self::descent::{plan_descent, root_summary};
+
 #[derive(Deserialize)]
 struct SourceTileset {
     #[serde(default)]
@@ -20,6 +24,7 @@ struct SourceTileset {
 
 #[derive(Default, Deserialize)]
 struct SourceAsset {
+    version: Option<String>,
     #[serde(rename = "gltfUpAxis")]
     gltf_up_axis: Option<String>,
 }
@@ -233,7 +238,7 @@ pub(super) fn plan_tileset(
     let up_axis = UpAxis::of(&doc.asset, url)?;
     let walk = Walk {
         cache,
-        bbox,
+        keep: Keep::Over(bbox),
         nested,
         up_axis,
     };
@@ -263,16 +268,23 @@ pub(super) fn plan_mirror(
     bbox: GeoBbox,
 ) -> Result<Option<TilesetPlan>, CityModelError> {
     let plan = plan_tileset(cache, url, bbox, Nested::Inline)?;
-    match &plan {
-        Some(plan) if plan.is_transformed() => {
-            Err(CityModelError::unsupported(url, "a tile transform"))
-        }
-        Some(plan) if plan.up_axis != UpAxis::Y => Err(CityModelError::unsupported(
+    if let Some(plan) = &plan {
+        mirrorable(plan, url)?;
+    }
+    Ok(plan)
+}
+
+fn mirrorable(plan: &TilesetPlan, url: &str) -> Result<(), CityModelError> {
+    if plan.is_transformed() {
+        return Err(CityModelError::unsupported(url, "a tile transform"));
+    }
+    if plan.up_axis != UpAxis::Y {
+        return Err(CityModelError::unsupported(
             url,
             "glTF models that are not Y-up",
-        )),
-        _ => Ok(plan),
+        ));
     }
+    Ok(())
 }
 
 fn fetch_document(cache: &HttpCache, url: &str) -> Result<SourceTileset, CityModelError> {
@@ -283,9 +295,19 @@ fn fetch_document(cache: &HttpCache, url: &str) -> Result<SourceTileset, CityMod
     })
 }
 
+/// Which tiles of the tree a walk keeps.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// Every tile whose region intersects the box.
+    Over(GeoBbox),
+    /// One path: below each tile, the child nearest the point `(lon°, lat°)` whose subtree
+    /// has a model.
+    Toward((f64, f64)),
+}
+
 struct Walk<'a> {
     cache: &'a HttpCache,
-    bbox: GeoBbox,
+    keep: Keep,
     nested: Nested,
     up_axis: UpAxis,
 }
@@ -309,12 +331,7 @@ fn plan_tile(
 ) -> Result<Option<PlannedTile>, CityModelError> {
     let transform = tile.transform.filter(|m| !is_identity(m));
     let world = transform.map_or(above.world, |m| mul(&above.world, &m));
-    let Some(region) = tile.bounding_volume.region(&world) else {
-        return Err(CityModelError::unsupported(
-            document_url,
-            "a bounding volume other than `region`, `sphere` or `box`",
-        ));
-    };
+    let region = tile_region(tile, &world, document_url)?;
     let mut planned = PlannedTile {
         region,
         geometric_error: tile.geometric_error,
@@ -324,7 +341,9 @@ fn plan_tile(
         content_url: None,
         children: Vec::new(),
     };
-    if !planned.extent().intersects(&walk.bbox) {
+    if let Keep::Over(bbox) = walk.keep
+        && !planned.extent().intersects(&bbox)
+    {
         return Ok(None);
     }
     let (depth, model_above) = (above.depth, above.model);
@@ -364,12 +383,35 @@ fn plan_tile(
         model: model_above || planned.content_url.is_some(),
         world,
     };
-    for child in &tile.children {
-        planned
-            .children
-            .extend(plan_tile(walk, child, document_url, below)?);
+    match walk.keep {
+        Keep::Over(_) => {
+            for child in &tile.children {
+                planned
+                    .children
+                    .extend(plan_tile(walk, child, document_url, below)?);
+            }
+        }
+        Keep::Toward(target) => planned.children.extend(descent::nearest_with_model(
+            walk,
+            &tile.children,
+            document_url,
+            (below, target),
+        )?),
     }
     Ok(Some(planned))
+}
+
+fn tile_region(
+    tile: &SourceTile,
+    world: &[f64; 16],
+    document_url: &str,
+) -> Result<[f64; 6], CityModelError> {
+    tile.bounding_volume.region(world).ok_or_else(|| {
+        CityModelError::unsupported(
+            document_url,
+            "a bounding volume other than `region`, `sphere` or `box`",
+        )
+    })
 }
 
 fn is_identity(matrix: &[f64; 16]) -> bool {
