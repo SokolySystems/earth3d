@@ -1,3 +1,0 @@
-ancestorEntries = ["crates/earth3d-ingest/src/city_model.rs", "crates/earth3d-ingest/src/city_model/tests.rs"]
-ourEntries = ["crates/earth3d-ingest/src/city_model.rs", "crates/earth3d-ingest/src/city_model/tests.rs"]
-theirEntries = ["crates/earth3d-ingest/src/city_model.rs", "crates/earth3d-ingest/src/city_model/tests.rs"]
