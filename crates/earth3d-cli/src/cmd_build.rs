@@ -1,5 +1,6 @@
 //! Build subcommands: `build-pmtiles`, `build-3dtiles`, `build-ml`, and `build-region`.
 
+mod city_model;
 mod filters;
 mod lane_report;
 mod manifest;
@@ -21,6 +22,7 @@ use earth3d_publish::write_manifest_and_sidecars;
 use crate::cmd_ingest::{ingest_into_dataset, resolve_region};
 use crate::error::CliError;
 use crate::viewer::write_viewer_html;
+use city_model::{CityModelLayers, fetch_city_model_layers};
 use filters::{
     apply_region_filters, enrich_region_rasters, parse_optional_bbox, resolve_clip_ring,
 };
@@ -161,7 +163,7 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
     let airport_clipped = apply_airport_clearance(&mut fused, &exclusions);
     println!("airport clearance removed/clipped {airport_clipped} encroaching footprints");
 
-    let overlays = fetch_region_overlays(
+    let mut overlays = fetch_region_overlays(
         args.sources_csv,
         args.cache_dir,
         resolved_bbox,
@@ -169,6 +171,16 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
         &mut fused,
         &mut dataset.sources,
     )?;
+    let city_model = fetch_city_model_layers(
+        args.sources_csv,
+        args.cache_dir,
+        resolved_bbox,
+        args.out_dir,
+    )?;
+    city_model.drop_trees(&mut overlays.trees);
+    dataset
+        .sources
+        .extend(city_model.provenance.iter().cloned());
     enrich_region_rasters(
         args.sources_csv,
         args.cache_dir,
@@ -185,7 +197,7 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
         &extent,
         dataset.sources,
         &fused,
-        &overlays,
+        (&overlays, &city_model),
         airport_clipped,
         args,
     )
@@ -202,12 +214,13 @@ fn compile_region_artifacts(
     region: &RegionExtent<'_>,
     sources: Vec<SourceProvenance>,
     fused: &[earth3d_core::BuildingRecord],
-    overlays: &RegionOverlays,
+    (overlays, city_model): (&RegionOverlays, &CityModelLayers),
     airport_clipped: usize,
     args: &RegionBuildArgs<'_>,
 ) -> Result<(), CliError> {
     let (region_id, resolved_bbox, out_dir) = (region.id, region.bbox, args.out_dir);
-    let viewer = overlays.viewer_hints(resolved_bbox, fused);
+    let mut viewer = overlays.viewer_hints(resolved_bbox, fused);
+    city_model.apply_to_hints(&mut viewer);
     let pm_stats = build_region_pmtiles(
         (region_id, &attribution_for(&sources, &viewer)),
         resolved_bbox,
@@ -221,16 +234,24 @@ fn compile_region_artifacts(
     } else {
         (2, 2)
     };
-    let layers = OverlayLayers {
-        bridges: &overlays.bridges,
-        tunnels: &overlays.tunnels,
-        waters: &overlays.waters,
-        water_grid,
-        roads: &overlays.roads,
-        ..OverlayLayers::default()
+    // The vector tiles, the ground truth and the counts keep every generated feature; only
+    // the 3D scene leaves out what a published model shows instead.
+    let drawn_buildings = city_model.buildings_to_draw(fused);
+    let drawn_bridges = city_model.bridges_to_draw(&overlays.bridges);
+    let layers = if city_model.is_whole_scene() {
+        OverlayLayers::default()
+    } else {
+        OverlayLayers {
+            bridges: &drawn_bridges,
+            tunnels: &overlays.tunnels,
+            waters: &overlays.waters,
+            water_grid,
+            roads: &overlays.roads,
+            ..OverlayLayers::default()
+        }
     };
     let tz_stats = build_3dtiles_bundle_layers(
-        fused,
+        &drawn_buildings,
         &layers,
         resolved_bbox,
         &Tiles3dBuildConfig::default(),

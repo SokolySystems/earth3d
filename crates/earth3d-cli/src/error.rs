@@ -28,6 +28,9 @@ pub enum CliError {
     /// Project PLATEAU source error.
     #[error(transparent)]
     Plateau(#[from] earth3d_ingest::PlateauError),
+    /// Published city-model source error.
+    #[error(transparent)]
+    CityModel(#[from] earth3d_ingest::CityModelError),
     /// Geometry error.
     #[error(transparent)]
     Geom(#[from] earth3d_geom::GeomError),

@@ -27,6 +27,10 @@ pub use building::{
     BuildingClass, BuildingRecord, FootprintPolygon, GeoBbox, Lod2Mesh, LonLat, MeshSurfaceKind,
     RoofShape, SourceTier,
 };
+pub use coverage::city_model::{
+    CITY_MODEL_SOURCES, CityModelDelivery, CityModelLayer, CityModelRole, CityModelSource,
+    HeightReference, city_models_for_bbox,
+};
 pub use coverage::{
     CoverageRegion, GLOBAL_COVERAGE_CATALOG, IMAGERY_SOURCES, ImagerySource, ReadinessLevel,
     find_coverage_region, imagery_sources_for_bbox,
@@ -51,7 +55,7 @@ pub use style::{
 pub use tunnel::{ApproachLeg, TunnelBore, TunnelPortalSpec, TunnelStyle};
 pub use vector_layer::{VectorField, VectorFieldType, VectorGeometry, VectorLayerInfo};
 pub use viewer::{
-    CameraPreset, ImageryLayer, StreetLine, ViewerHints, build_viewer_hints,
+    CameraPreset, CityModelLayerHint, ImageryLayer, StreetLine, ViewerHints, build_viewer_hints,
     imagery_layers_for_bbox,
 };
 pub use water::{WaterClass, WaterPolygon};

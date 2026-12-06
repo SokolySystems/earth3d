@@ -30,6 +30,36 @@ pub struct ImageryLayer {
     pub attribution: String,
 }
 
+/// One mirrored city-model layer the viewer draws in place of generated geometry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CityModelLayerHint {
+    /// Registry id of the city model.
+    pub source: String,
+    /// What the layer shows (`buildings`, `bridges`, `trees`, `ground`, `mesh`).
+    pub role: String,
+    /// `mirror` when the tiles are published with the region, `upstream` when the tileset
+    /// only indexes tiles on the publisher's server.
+    pub delivery: String,
+    /// Path of the layer's `tileset.json`, relative to the manifest.
+    pub tileset: String,
+    /// The publisher's own tileset the layer was taken from.
+    pub upstream: String,
+    /// Region the layer is limited to, `[w, s, e, n]`.
+    pub bounds: [f64; 4],
+    /// Required attribution text.
+    pub attribution: String,
+    /// Terms the owner publishes the model under.
+    pub license: String,
+    /// Content tiles over the region.
+    pub tile_count: usize,
+    /// Bytes published with the region for the layer.
+    pub size_bytes: u64,
+    /// Lowest and highest height of the layer over the region, where it was measured. The
+    /// viewer bounds tile volumes with it, because publishers' own can be kilometres off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_range_m: Option<[f64; 2]>,
+}
+
 /// Named camera viewpoint; `target` and `camera` are `[lon, lat, height_m]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraPreset {
@@ -54,6 +84,9 @@ pub struct ViewerHints {
     pub imagery: Vec<ImageryLayer>,
     /// Camera presets; the first is the default view.
     pub presets: Vec<CameraPreset>,
+    /// Mirrored city-model layers; empty where no published model is used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub city_model: Vec<CityModelLayerHint>,
 }
 
 /// Fraction of the build span added on each side of the terrain extent.
@@ -135,6 +168,7 @@ pub fn build_viewer_hints(
         terrain_bounds: padded_terrain_bounds(bbox),
         imagery: imagery_layers_for_bbox(bbox),
         presets: auto_camera_presets(bbox, buildings, features),
+        city_model: Vec::new(),
     }
 }
 

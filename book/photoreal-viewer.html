@@ -104,7 +104,8 @@
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/",
+        "3d-tiles-renderer": "https://cdn.jsdelivr.net/npm/3d-tiles-renderer@0.5.4/build/index.three.js"
       }
     }
   </script>
@@ -122,6 +123,7 @@
     import * as THREE from "three";
     import { OrbitControls } from "three/addons/controls/OrbitControls.js";
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { TilesRenderer } from "3d-tiles-renderer";
 
     const params = new URLSearchParams(window.location.search);
     if (params.get("embed") === "1") {
@@ -532,7 +534,7 @@
 
     const occluderSize = new THREE.Vector2();
     function renderOccluderDepth() {
-      if (loadedTiles.building.size === 0) {
+      if (loadedTiles.building.size === 0 && !cityModelLayers.some((l) => l.role === "buildings")) {
         uOccOn.value = 0.0;
         return;
       }
@@ -764,6 +766,7 @@
       if (any) geo.setAttribute("roofEdge", new THREE.BufferAttribute(out, 3));
     }
 
+    const NEUTRAL_FACADE = new THREE.Color(0xb9b4aa);
     const cityMaterial = new THREE.MeshStandardMaterial({
       map: whitePixelTex,
       vertexColors: true,
@@ -3092,7 +3095,10 @@
       return "building";
     }
 
-    function updateStatusLine(phase = "Ready") {
+    let streamPhase = "Ready";
+    function updateStatusLine(phase = streamPhase) {
+      streamPhase = phase;
+      if (phase === "Ready" && cityModelLayers.some((l) => !l.settled)) phase = "Streaming city model";
       const b = loadedTiles.building.size;
       const layer = (k, label) => (totalLeaves[k] ? ` · ${label}: ${loadedTiles[k].size}/${totalLeaves[k]}` : "");
       const pinned = PINNED_KINDS.filter((k) => totalLeaves[k]).map((k) => `${k} ${pinnedCounts[k]}/${totalLeaves[k]}`).join(", ");
@@ -3102,7 +3108,8 @@
         ` (${mb(loadedBytes.building)} of ${mb(STREAMED_LAYERS.building.byteBudget)} MB)` +
         layer("roads", "Roads") + layer("bridges", "Bridges") +
         (pinned ? ` · Pinned: ${pinned}` : "") +
-        ` · Trees: ${loadedTreeCount.toLocaleString()}`
+        ` · Trees: ${loadedTreeCount.toLocaleString()}` +
+        cityModelStatus()
       );
     }
 
@@ -3430,6 +3437,268 @@
     });
 
     // ---------------------------------------------------------------------------------
+    // Published city-model layers (manifest "viewer.city_model"): tilesets a publisher made,
+    // mirrored beside the region or served by the publisher itself. They keep their own
+    // level-of-detail tree and materials, so they are refined by screen-space error with
+    // REPLACE semantics instead of going through the generated-tile stream below.
+    // ---------------------------------------------------------------------------------
+    // Screen-space error a tile may show before it is refined, in CSS pixels: a high-density
+    // display draws the same view, and should not ask for four times the tiles
+    const CITY_MODEL_ERROR_TARGET_PX = 12;
+    // Hard cap on decoded tile memory across every layer; a view that needs more stays coarser
+    const CITY_MODEL_CACHE_BYTES = 768 * 1024 * 1024;
+    // An upstream layer makes every viewer a client of the publisher's server
+    const CITY_MODEL_DOWNLOADS_PER_ORIGIN = 6;
+    const cityModelLayers = [];
+    // A "mesh" layer is the photographed surface of everything, ground included
+    let wholeSceneMesh = false;
+
+    function isLegacyGlb(data) {
+      if (!(data instanceof ArrayBuffer) || data.byteLength < 20) return false;
+      const dv = new DataView(data);
+      return dv.getUint32(0, true) === 0x46546c67 && dv.getUint32(4, true) === 1;
+    }
+
+    const LEGACY_COMPONENTS = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+    const LEGACY_ITEM_SIZES = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+    const GL_CULL_FACE = 2884;
+
+    // Binary glTF 1.0 (KHR_binary_glTF), which photomesh exporters still write and GLTFLoader
+    // does not read. Only what such tiles use is built: node matrices, indexed triangles with
+    // positions and one UV set, and the embedded diffuse texture. The surface is unlit because
+    // its texture is a photograph, light and shadow included.
+    async function parseLegacyGlb(data) {
+      const dv = new DataView(data);
+      const sceneLength = dv.getUint32(12, true);
+      const json = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, sceneLength)));
+      const bodyOffset = 20 + sceneLength;
+      const bytes = new Uint8Array(data);
+
+      const readAccessor = (id) => {
+        const acc = json.accessors[id];
+        const Ctor = LEGACY_COMPONENTS[acc.componentType];
+        const itemSize = LEGACY_ITEM_SIZES[acc.type];
+        if (!Ctor || !itemSize) throw new Error(`glTF 1.0 accessor ${id}: unsupported layout`);
+        const view = json.bufferViews[acc.bufferView];
+        const start = bodyOffset + (view.byteOffset || 0) + (acc.byteOffset || 0);
+        const elem = itemSize * Ctor.BYTES_PER_ELEMENT;
+        const stride = acc.byteStride || elem;
+        let packed;
+        if (stride === elem) {
+          packed = bytes.slice(start, start + acc.count * elem);
+        } else {
+          packed = new Uint8Array(acc.count * elem);
+          for (let i = 0; i < acc.count; i++) packed.set(bytes.subarray(start + i * stride, start + i * stride + elem), i * elem);
+        }
+        return new THREE.BufferAttribute(new Ctor(packed.buffer), itemSize);
+      };
+
+      const textures = new Map();
+      const textureOf = (id) => {
+        if (!textures.has(id)) {
+          textures.set(id, (async () => {
+            const image = json.images?.[json.textures?.[id]?.source];
+            const embedded = image?.extensions?.KHR_binary_glTF;
+            if (!embedded) return null;
+            const view = json.bufferViews[embedded.bufferView];
+            const begin = bodyOffset + (view.byteOffset || 0);
+            const blob = new Blob([bytes.subarray(begin, begin + view.byteLength)], { type: embedded.mimeType || "image/jpeg" });
+            const tex = new THREE.Texture(await createImageBitmap(blob, { colorSpaceConversion: "none" }));
+            // glTF puts the UV origin at the top-left, the way a bitmap is stored
+            tex.flipY = false;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = MAX_ANISO;
+            tex.needsUpdate = true;
+            return tex;
+          })());
+        }
+        return textures.get(id);
+      };
+
+      const materials = new Map();
+      const materialOf = (id) => {
+        if (!materials.has(id)) {
+          materials.set(id, (async () => {
+            const src = json.materials?.[id] || {};
+            const diffuse = src.values?.diffuse;
+            const culled = json.techniques?.[src.technique]?.states?.enable?.includes(GL_CULL_FACE);
+            const mat = new THREE.MeshBasicMaterial({ toneMapped: false, side: culled === false ? THREE.DoubleSide : THREE.FrontSide });
+            if (typeof diffuse === "string") mat.map = await textureOf(diffuse);
+            else if (Array.isArray(diffuse)) mat.color.setRGB(diffuse[0], diffuse[1], diffuse[2], THREE.SRGBColorSpace);
+            return mat;
+          })());
+        }
+        return materials.get(id);
+      };
+
+      const buildNode = async (id) => {
+        const node = json.nodes[id];
+        const obj = new THREE.Group();
+        if (Array.isArray(node.matrix)) {
+          obj.matrix.fromArray(node.matrix);
+          obj.matrix.decompose(obj.position, obj.quaternion, obj.scale);
+        }
+        for (const meshId of node.meshes || []) {
+          for (const prim of json.meshes[meshId].primitives || []) {
+            if ((prim.mode ?? 4) !== 4 || prim.attributes?.POSITION === undefined) continue;
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute("position", readAccessor(prim.attributes.POSITION));
+            if (prim.attributes.TEXCOORD_0 !== undefined) geo.setAttribute("uv", readAccessor(prim.attributes.TEXCOORD_0));
+            if (prim.indices !== undefined) geo.setIndex(readAccessor(prim.indices));
+            obj.add(new THREE.Mesh(geo, await materialOf(prim.material)));
+          }
+        }
+        for (const child of node.children || []) obj.add(await buildNode(child));
+        return obj;
+      };
+
+      const root = new THREE.Group();
+      for (const id of json.scenes?.[json.scene]?.nodes || []) root.add(await buildNode(id));
+      // Vertices are relative to this earth-centred point so they fit in 32-bit floats
+      const rtc = json.extensions?.CESIUM_RTC?.center;
+      if (Array.isArray(rtc)) root.position.fromArray(rtc);
+      return { scene: root, scenes: [root], animations: [], cameras: [], asset: json.asset || {}, userData: {} };
+    }
+
+    class PublishedTileLoader extends GLTFLoader {
+      parse(data, path, onLoad, onError) {
+        if (isLegacyGlb(data)) parseLegacyGlb(data).then(onLoad, onError);
+        else super.parse(data, path, onLoad, onError);
+      }
+    }
+
+    // Textures a tile refers to by URL instead of embedding, such as the handful of tree
+    // models an inventory instances in every tile: one copy serves every tile. The tile
+    // renderer frees a tile's textures when it evicts the tile, so a shared texture is kept
+    // off the material until the renderer has taken stock of the tile.
+    const sharedTextures = new Map();
+    function shareTileTextures(model) {
+      model.traverse((obj) => {
+        if (!obj.isMesh) return;
+        for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+          const map = mat?.map;
+          // GLTFLoader names a texture after its URL only when the file gave it no name; a
+          // path is what tells that apart from a publisher's label
+          if (!map || !map.name.includes("/")) continue;
+          const shared = sharedTextures.get(map.name) || map;
+          sharedTextures.set(map.name, shared);
+          if (shared !== map) {
+            if (map.image instanceof ImageBitmap) map.image.close();
+            map.dispose();
+          }
+          mat.userData.sharedMap = shared;
+          mat.map = null;
+        }
+      });
+    }
+
+    function styleCityModelTile(model, role) {
+      model.traverse((obj) => {
+        if (!obj.isMesh) return;
+        // A photomesh has its light baked in; lighting or shadowing it again would double both
+        const lit = role !== "mesh";
+        obj.castShadow = lit;
+        obj.receiveShadow = lit;
+        if (role === "buildings") obj.layers.enable(OCCLUDER_LAYER);
+        for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+          if (!mat) continue;
+          if (mat.userData.sharedMap) {
+            mat.map = mat.userData.sharedMap;
+            mat.needsUpdate = true;
+          }
+          if (role === "trees" && (mat.transparent || mat.alphaTest > 0)) {
+            // Crossed billboards blended without sorting cut holes in each other; a cutout
+            // writes depth and needs no order
+            mat.transparent = false;
+            mat.alphaTest = 0.5;
+            mat.depthWrite = true;
+            mat.side = THREE.DoubleSide;
+          }
+          if (role === "buildings" && !mat.map && mat.color) {
+            // Untextured surfaces are published white; the wall tone of the generated
+            // buildings keeps them from glaring beside textured neighbours
+            mat.color.copy(NEUTRAL_FACADE);
+            mat.roughness = cityMaterial.roughness;
+          }
+        }
+      });
+    }
+
+    function setupCityModelLayers(cfg, manifestUrl) {
+      const hints = Array.isArray(cfg.manifest?.viewer?.city_model) ? cfg.manifest.viewer.city_model : [];
+      for (const hint of hints) {
+        if (typeof hint?.tileset !== "string" || !manifestUrl) continue;
+        const role = String(hint.role || "");
+        const tiles = new TilesRenderer(new URL(hint.tileset, manifestUrl).href);
+        tiles.manager.addHandler(/\.gltf$/i, new PublishedTileLoader(tiles.manager));
+        const [low, high] = Array.isArray(hint.height_range_m) ? hint.height_range_m : [];
+        const boundHeights = Number.isFinite(low) && Number.isFinite(high);
+        tiles.registerPlugin({
+          processTileModel: shareTileTextures,
+          preprocessNode(tile) {
+            // A tile with children and no content of its own draws nothing, so stopping at it
+            // would leave a hole where the generated counterpart was dropped; it always refines
+            if (!tile.content && Array.isArray(tile.children) && tile.children.length > 0) {
+              tile.geometricError = Number.MAX_VALUE;
+            }
+            // Publishers' region volumes can span kilometres of height; taken at their word,
+            // every tile under the camera contains it and is refined to its finest level
+            const region = tile.boundingVolume?.region;
+            if (boundHeights && Array.isArray(region)) {
+              region[4] = THREE.MathUtils.clamp(region[4], low, high);
+              region[5] = THREE.MathUtils.clamp(region[5], low, high);
+            }
+          },
+        });
+        tiles.errorTarget = CITY_MODEL_ERROR_TARGET_PX * renderer.getPixelRatio();
+        tiles.lruCache.maxBytesSize = CITY_MODEL_CACHE_BYTES;
+        tiles.lruCache.minBytesSize = CITY_MODEL_CACHE_BYTES * 0.75;
+        tiles.downloadQueue.maxJobsPerOrigin = CITY_MODEL_DOWNLOADS_PER_ORIGIN;
+        tiles.setCamera(camera);
+        tiles.setResolutionFromRenderer(camera, renderer);
+        // Tiles are placed earth-centred; the group carries them into the scene frame
+        tiles.group.matrixAutoUpdate = false;
+        tiles.group.matrix.copy(sceneEcefToYup);
+        tiles.group.matrixWorldNeedsUpdate = true;
+        const layer = { tiles, role, settled: false, failed: 0 };
+        tiles.addEventListener("load-model", (ev) => styleCityModelTile(ev.scene, role));
+        tiles.addEventListener("tiles-load-start", () => { layer.settled = false; });
+        tiles.addEventListener("tiles-load-end", () => { layer.settled = true; updateStatusLine(); });
+        tiles.addEventListener("load-error", (ev) => {
+          layer.failed = layer.failed + 1;
+          if (!tiles.root) layer.settled = true;
+          console.warn("City-model tile load error:", ev.url, ev.error);
+          updateStatusLine();
+        });
+        scene.add(tiles.group);
+        cityModelLayers.push(layer);
+        if (role === "mesh") wholeSceneMesh = true;
+      }
+    }
+
+    function updateCityModelLayers() {
+      if (cityModelLayers.length === 0) return;
+      camera.updateMatrixWorld();
+      for (const layer of cityModelLayers) {
+        layer.tiles.setResolutionFromRenderer(camera, renderer);
+        layer.tiles.update();
+      }
+    }
+
+    function cityModelStatus() {
+      if (cityModelLayers.length === 0) return "";
+      let shown = 0;
+      let failed = 0;
+      for (const layer of cityModelLayers) {
+        shown += layer.tiles.visibleTiles.size;
+        failed += layer.failed;
+      }
+      const mb = Math.round(cityModelLayers[0].tiles.lruCache.cachedBytes / (1024 * 1024));
+      return ` · City model: ${shown} tiles (${mb} of ${Math.round(CITY_MODEL_CACHE_BYTES / (1024 * 1024))} MB)` +
+        (failed ? `, ${failed} failed` : "");
+    }
+
+    // ---------------------------------------------------------------------------------
     // Boot: manifest + tileset first, because every scene-space quantity depends on the origin
     // ---------------------------------------------------------------------------------
     async function boot() {
@@ -3440,9 +3709,10 @@
       }
       const tilesetAbsUrl = new URL(activeTilesetUrl, window.location.href).href;
       setStatsText("Fetching tileset.json & manifest.json");
+      const manifestUrl = new URL("../manifest.json", tilesetAbsUrl).href;
       const [tileset, manifest] = await Promise.all([
         fetchJsonOptional(tilesetAbsUrl),
-        fetchJsonOptional(new URL("../manifest.json", tilesetAbsUrl).href),
+        fetchJsonOptional(manifestUrl),
       ]);
       const cfg = buildRegionConfig(manifest, tileset, tilesetAbsUrl);
       if (!cfg) {
@@ -3450,6 +3720,7 @@
         return;
       }
       applyRegionConfig(cfg);
+      setupCityModelLayers(cfg, manifestUrl);
       // Leaves first: the landing view depends on how many building tiles the region has
       allLeaves = [];
       if (tileset?.root) collectTileLeaves(tileset.root, tilesetAbsUrl, null, allLeaves);
@@ -3464,13 +3735,17 @@
         applyPreset(params.get("view") || landingPresetId(cfg));
       }
 
-      buildApron();
-      buildTerrainChunks();
-      buildMaskAndGroundFrame();
-      if (cfg.imagery.length > 0) setupRoofAtlas();
-      setupDetailLevels();
-      void loadTerrariumDem();
-      void loadBaseImagery();
+      // A whole-scene mesh is its own ground, on its own height datum; terrain under it
+      // would only show through as a second, lower ground
+      if (!wholeSceneMesh) {
+        buildApron();
+        buildTerrainChunks();
+        buildMaskAndGroundFrame();
+        if (cfg.imagery.length > 0) setupRoofAtlas();
+        setupDetailLevels();
+        void loadTerrariumDem();
+        void loadBaseImagery();
+      }
       if (DEBUG_ROADS) void buildDebugRoads();
 
       if (tileset?.root) {
@@ -3503,6 +3778,7 @@
           updateRoofDetail();
         }
       }
+      updateCityModelLayers();
       renderOccluderDepth();
       renderer.render(scene, camera);
     }
