@@ -140,7 +140,7 @@ jobs:
       PREFIX: ${{ inputs.prefix || 'earth3d' }}
     steps:
       - name: Check out the pipeline
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ inputs.tool_repository || github.repository }}
           # Another repository's pipeline is built at its default branch unless tool_ref names a ref.
@@ -148,7 +148,7 @@ jobs:
 
       - name: Check out the calling repository's region list
         if: ${{ inputs.tool_repository != '' && inputs.tool_repository != github.repository }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: caller
 
@@ -161,7 +161,7 @@ jobs:
         run: cargo build --release -p earth3d-cli
 
       - name: Restore HTTP/Parquet/Raster cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: cache
           key: earth3d-open-data-${{ inputs.slug }}-${{ github.run_id }}
@@ -265,7 +265,7 @@ jobs:
           fi
 
       - name: Upload manifest & viewer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: earth3d-${{ inputs.slug }}-summary
           path: |

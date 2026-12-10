@@ -27,7 +27,7 @@ jobs:
     name: Build mdBook, API Docs & Site Data
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -48,14 +48,14 @@ jobs:
             cargo doc --workspace --all-features --no-deps
 
       - name: Restore open-data cache (used by the fallback build only)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: cache
           key: earth3d-pages-${{ github.run_id }}
           restore-keys: |
             earth3d-pages-
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         id: pages
 
       - name: Assemble site data (published store, or fallback build), catalog & engine
@@ -78,7 +78,7 @@ jobs:
           cp -r target/doc/. _site/api/
           touch _site/.nojekyll
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
@@ -92,4 +92,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
