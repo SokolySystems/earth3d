@@ -46,5 +46,5 @@
 
 ## 4. `earth3d` Copyleft License
 
-- **`earth3d` Source Code**: Licensed under **GNU AGPL-3.0-or-later** ([`LICENSE`](https://github.com/luofang34/earth3d/blob/main/LICENSE)).
-- **Machine-Readable Provenance**: Every generated region bundle embeds full source URLs, upstream licenses, feature counts, and SHA-256 checksums inside [`manifest.json`](https://github.com/luofang34/earth3d/blob/main/ATTRIBUTION.md).
+- **`earth3d` Source Code**: Licensed under **GNU AGPL-3.0-or-later** ([`LICENSE`](https://github.com/SokolySystems/earth3d/blob/main/LICENSE)).
+- **Machine-Readable Provenance**: Every generated region bundle embeds full source URLs, upstream licenses, feature counts, and SHA-256 checksums inside [`manifest.json`](https://github.com/SokolySystems/earth3d/blob/main/ATTRIBUTION.md).

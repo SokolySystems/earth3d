@@ -2,9 +2,9 @@
 
 Copyleft (`AGPL-3.0-or-later`), Rust-first open 3D building pipeline turning open geospatial data into dual-channel streaming assets (`PMTiles` v3 + `OGC 3D Tiles 1.1` `.glb`/`.3tz`) and structured ML / distillation ground truth.
 
-- **Live mdBook & Interactive NYC Showcase:** https://luofang34.github.io/earth3d/
-- **Live `maplibre-rs-experimental` WASM 3D Map:** [Built regions with generated styles](https://luofang34.github.io/earth3d/engine/index.html?example=../region-map.js)
-- **Rust API Docs:** https://luofang34.github.io/earth3d/api/earth3d/
+- **Live mdBook & Interactive NYC Showcase:** https://sokolysystems.github.io/earth3d/
+- **Live `maplibre-rs-experimental` WASM 3D Map:** [Built regions with generated styles](https://sokolysystems.github.io/earth3d/engine/index.html?example=../region-map.js)
+- **Rust API Docs:** https://sokolysystems.github.io/earth3d/api/earth3d/
 
 ## Architecture
 
