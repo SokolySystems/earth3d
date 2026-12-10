@@ -1,8 +1,8 @@
 # Copyleft Licensing & Attribution
 
-`earth3d` is free software licensed under **GNU AGPL-3.0-or-later** (see [`LICENSE`](https://github.com/luofang34/earth3d/blob/main/LICENSE)).
+`earth3d` is free software licensed under **GNU AGPL-3.0-or-later** (see [`LICENSE`](https://github.com/SokolySystems/earth3d/blob/main/LICENSE)).
 
-Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML ground-truth datasets, and live visualizations incorporate open geospatial data under the following upstream licenses and attributions (also documented in [`ATTRIBUTION.md`](https://github.com/luofang34/earth3d/blob/main/ATTRIBUTION.md)):
+Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML ground-truth datasets, and live visualizations incorporate open geospatial data under the following upstream licenses and attributions (also documented in [`ATTRIBUTION.md`](https://github.com/SokolySystems/earth3d/blob/main/ATTRIBUTION.md)):
 
 | Upstream Source | License | Scope |
 |---|---|---|

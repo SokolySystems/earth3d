@@ -47,7 +47,7 @@ impl HttpCache {
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(60))
             .max_idle_connections_per_host(IDLE_CONNECTIONS_PER_HOST)
-            .user_agent("earth3d/0.1 (+https://github.com/luofang34/earth3d)")
+            .user_agent("earth3d/0.1 (+https://github.com/SokolySystems/earth3d)")
             .build();
         Ok(Self {
             root: root.to_path_buf(),

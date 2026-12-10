@@ -15,7 +15,7 @@ edition = "2024"
 version = "0.1.0"
 rust-version = "1.88"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/luofang34/earth3d"
+repository = "https://github.com/SokolySystems/earth3d"
 
 [workspace.dependencies]
 earth3d-core = { path = "crates/earth3d-core" }

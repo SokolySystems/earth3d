@@ -4,7 +4,7 @@ Regions are built in GitHub Actions and served from Cloudflare R2 (or any S3-com
 
 ## The region list
 
-[`regions.json`](https://github.com/luofang34/earth3d/blob/main/regions.json) declares every published place. An entry is a `slug`, either a preset `region` or a `bbox` (`[west, south, east, north]`), its `sources`, and optionally `clip_polygon`, `min_zoom` / `max_zoom` and `serve`:
+[`regions.json`](https://github.com/SokolySystems/earth3d/blob/main/regions.json) declares every published place. An entry is a `slug`, either a preset `region` or a `bbox` (`[west, south, east, north]`), its `sources`, and optionally `clip_polygon`, `min_zoom` / `max_zoom` and `serve`:
 
 - `serve: "full"` (default) publishes vector tiles, 3D Tiles, the `.3tz` archive, trees, the viewer page and the manifest;
 - `serve: "streaming"` leaves out the `.3tz` archive, the ML export and the viewer page;
@@ -14,10 +14,10 @@ Adding a place is adding an entry. `earth3d regions-plan` validates the list and
 
 ## Workflows
 
-- **CI Gate ([`ci.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/ci.yml))**: runs `./scripts/ci.sh` on every push to `main` and every pull request (the `scripts/check-*.sh` guards, `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc -D missing_docs`, and `#![no_std]` cross-compiles for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`).
-- **One region ([`region.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/region.yml))**: builds one region (an entry of the list, or an ad-hoc `bbox` + `slug` + `sources`), verifies it (`earth3d inspect`), estimates its storage cost, copies the tiles of its rehosted city-model layers into the store (`earth3d rehost-city-models`) and publishes it under `<prefix>/<slug>/`. Inputs: `slug`, `bbox`, `sources`, `clip_polygon`, `serve`, `prefix`, `dry_run`. It runs on `workflow_dispatch` and as a reusable workflow (`workflow_call`).
-- **All regions ([`build-publish.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/build-publish.yml))**: reads the matrix from the region list, runs `region.yml` per region, then one serialised job runs `earth3d publish-catalog`. It runs on pushes to `main` that change `crates/**`, `regions.json`, `Cargo.toml` or these two workflows, and on dispatch with `slugs` (a subset; empty for all), `prefix` and `dry_run`.
-- **Site ([`pages.yml`](https://github.com/luofang34/earth3d/blob/main/.github/workflows/pages.yml))**: `scripts/build-site-data.sh` copies the published catalog (URLs made absolute) into the site and writes the coverage tables; then the workflow fetches the pinned `maplibre-rs-experimental` bundle into `engine/`, compiles the Rust API docs, builds this book and deploys. It runs on pushes to `main`, on dispatch, and after every run of the all-regions workflow on `main`.
+- **CI Gate ([`ci.yml`](https://github.com/SokolySystems/earth3d/blob/main/.github/workflows/ci.yml))**: runs `./scripts/ci.sh` on every push to `main` and every pull request (the `scripts/check-*.sh` guards, `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc -D missing_docs`, and `#![no_std]` cross-compiles for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`).
+- **One region ([`region.yml`](https://github.com/SokolySystems/earth3d/blob/main/.github/workflows/region.yml))**: builds one region (an entry of the list, or an ad-hoc `bbox` + `slug` + `sources`), verifies it (`earth3d inspect`), estimates its storage cost, copies the tiles of its rehosted city-model layers into the store (`earth3d rehost-city-models`) and publishes it under `<prefix>/<slug>/`. Inputs: `slug`, `bbox`, `sources`, `clip_polygon`, `serve`, `prefix`, `dry_run`. It runs on `workflow_dispatch` and as a reusable workflow (`workflow_call`).
+- **All regions ([`build-publish.yml`](https://github.com/SokolySystems/earth3d/blob/main/.github/workflows/build-publish.yml))**: reads the matrix from the region list, runs `region.yml` per region, then one serialised job runs `earth3d publish-catalog`. It runs on pushes to `main` that change `crates/**`, `regions.json`, `Cargo.toml` or these two workflows, and on dispatch with `slugs` (a subset; empty for all), `prefix` and `dry_run`.
+- **Site ([`pages.yml`](https://github.com/SokolySystems/earth3d/blob/main/.github/workflows/pages.yml))**: `scripts/build-site-data.sh` copies the published catalog (URLs made absolute) into the site and writes the coverage tables; then the workflow fetches the pinned `maplibre-rs-experimental` bundle into `engine/`, compiles the Rust API docs, builds this book and deploys. It runs on pushes to `main`, on dispatch, and after every run of the all-regions workflow on `main`.
 
 ## What a publish does
 
@@ -76,9 +76,9 @@ Another repository publishes its own regions to its own bucket by calling `regio
 ```yaml
 jobs:
   region:
-    uses: luofang34/earth3d/.github/workflows/region.yml@main
+    uses: SokolySystems/earth3d/.github/workflows/region.yml@main
     with:
-      tool_repository: luofang34/earth3d
+      tool_repository: SokolySystems/earth3d
       tool_ref: main
       slug: my-town
       bbox: "4.465,51.903,4.500,51.925"

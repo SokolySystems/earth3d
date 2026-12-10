@@ -34,9 +34,9 @@ Candidate presets, whose open sources are known but which the site does not buil
 - **3D Tiles viewer (OGC 3D Tiles 1.1):** [photoreal-viewer.html](./photoreal-viewer.html)
 - **Global Rollout Workflow:** [Expanding Worldwide](./global-workflow.md)
 - **`maplibre-rs-experimental` Engineering Audit:** [Shadows, Textures & PBR Audit](./maplibre-rs-audit.md)
-- **Rust API Documentation:** [`earth3d` Crate Docs](https://luofang34.github.io/earth3d/api/earth3d/index.html)
+- **Rust API Documentation:** [`earth3d` Crate Docs](https://sokolysystems.github.io/earth3d/api/earth3d/index.html)
 - **Credits & Open Data Attribution:** [Credits & Attribution](./credits.md)
-- **Source Repository:** [`luofang34/earth3d`](https://github.com/luofang34/earth3d)
+- **Source Repository:** [`SokolySystems/earth3d`](https://github.com/SokolySystems/earth3d)
 
 ## Quickstart
 
