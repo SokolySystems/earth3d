@@ -346,19 +346,21 @@ fn an_upstream_mesh_passes_when_served_openly_and_placed_as_declared() {
 }
 
 #[test]
-fn a_rehosted_mesh_is_not_asked_for_cross_origin_access() {
+fn a_rehosted_mesh_is_told_of_missing_cross_origin_access_without_failing() {
     let offline = Offline::new("check_rehost");
     seed_tree(&offline, &mesh_at(200.0));
     let declared = CityModelSource {
         coverage: &COVERAGE,
         ..source(HeightReference::Ellipsoidal)
     };
-    // Browsers read the store's copy, so a publisher that admits no other origin passes.
+    // Browsers read the store's copy once it is whole and the publisher's server until then,
+    // so a publisher that admits no other origin is reported and does not fail the entry.
     let closed = |_: &str| None;
     let check = run(&offline, &declared, CityModelDelivery::Rehost, &closed);
     assert_eq!(check.failures(), 0, "{check:#?}");
-    let names: Vec<&str> = check.lines.iter().map(|line| line.name).collect();
-    assert_eq!(names, ["tileset", "coverage", "content", "height"]);
+    let cors = check.lines.iter().filter(|line| line.name == "cors");
+    let cors: Vec<_> = cors.map(|line| line.status).collect();
+    assert_eq!(cors, [CheckStatus::NotJudged, CheckStatus::NotJudged]);
 }
 
 #[test]

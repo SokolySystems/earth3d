@@ -129,9 +129,10 @@ pub(super) fn check_layer(
 ) -> LayerCheck {
     let mut out = LayerCheck::default();
     let url = layer.tileset_url;
-    // Only an upstream layer has browsers read the publisher's server; a rehosted one is
-    // read there by the build alone.
-    let upstream = layer.delivery == CityModelDelivery::Upstream;
+    // Browsers read the publisher's server for an upstream layer always, and for a rehosted
+    // one until its copy is whole; only the first cannot do without it.
+    let upstream = layer.delivery != CityModelDelivery::Mirror;
+    let cors_required = layer.delivery == CityModelDelivery::Upstream;
     let converted = layer.delivery == CityModelDelivery::Mirror;
     let mesh = layer.role == CityModelRole::Mesh;
     let root = match root_summary(probes.cache, url) {
@@ -158,7 +159,7 @@ pub(super) fn check_layer(
     out.push("tileset", status, detail);
     if upstream {
         out.lines
-            .push(cors_line(probes, "cors", "root tileset", url));
+            .push(cors_line(probes, cors_required, "root tileset", url));
     }
     let coverage = judge_coverage(source.coverage, &root.extent);
 
@@ -177,7 +178,7 @@ pub(super) fn check_layer(
     let leaf_url = leaf.content_url.as_deref().unwrap_or_default();
     if upstream {
         out.lines
-            .push(cors_line(probes, "cors", "leaf tile", leaf_url));
+            .push(cors_line(probes, cors_required, "leaf tile", leaf_url));
     }
     out.push("coverage", coverage.0, coverage.1);
     out.lines
@@ -218,7 +219,7 @@ fn tileset_verdict(
     }
 }
 
-fn cors_line(probes: &Probes<'_>, name: &'static str, what: &str, url: &str) -> CheckLine {
+fn cors_line(probes: &Probes<'_>, required: bool, what: &str, url: &str) -> CheckLine {
     let (status, detail) = match (probes.allow_origin)(url) {
         Err(err) => (CheckStatus::Fail, format!("{what}: {err}")),
         Ok(header) if cors_allows(header.as_deref(), CHECK_ORIGIN) => (
@@ -242,8 +243,18 @@ fn cors_line(probes: &Probes<'_>, name: &'static str, what: &str, url: &str) -> 
             ),
         ),
     };
+    let (status, detail) = match status {
+        CheckStatus::Fail if !required => (
+            CheckStatus::NotJudged,
+            format!(
+                "{detail}. A `Rehost` layer does without it once copied; until then its \
+                 regions show nothing of it"
+            ),
+        ),
+        other => (other, detail),
+    };
     CheckLine {
-        name,
+        name: "cors",
         status,
         detail,
     }
