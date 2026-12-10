@@ -293,6 +293,30 @@ pub const HONG_KONG_3D_MESH: CityModelSource = CityModelSource {
     }],
 };
 
+/// The Eurométropole de Strasbourg's photomesh from its June and August 2022 flights, published
+/// under the Licence Ouverte with a mandatory credit line. Heights are ellipsoidal: the ground
+/// lies a geoid's height, about 47 m, above the sea-level terrain. The coverage box is the
+/// extent of the service's root tile.
+pub const STRASBOURG_PHOTOMESH_2022: CityModelSource = CityModelSource {
+    id: "strasbourg-photomesh-2022",
+    coverage: &[GeoBbox {
+        min_lon: 7.522,
+        min_lat: 48.430,
+        max_lon: 7.900,
+        max_lat: 48.710,
+    }],
+    license: "Licence Ouverte v2.0 (Etalab)",
+    attribution: "Ville et Eurométropole de Strasbourg - Données produites avec le soutien du FEDER et de DataGrandEst, Photomaillage 3D 2022 (Licence Ouverte v2.0)",
+    reference: "https://data.strasbourg.eu/explore/dataset/pm3d_2022/information/",
+    height_reference: HeightReference::Ellipsoidal,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Rehost,
+        tileset_url: "https://s3.eu-west-2.wasabisys.com/ems-sgct-photomaillage/ODACIT/EMS_PM2022/tileset.json",
+        error_scale: 2.0,
+    }],
+};
+
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
@@ -300,6 +324,7 @@ pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     HELSINKI_3D_MESH_2024,
     HAMBURG_3D_MESH_2022,
     HONG_KONG_3D_MESH,
+    STRASBOURG_PHOTOMESH_2022,
 ];
 
 /// City models published for an area intersecting `bbox`.
