@@ -111,6 +111,25 @@ fn hong_kong_resolves_to_the_lands_department_mesh_with_its_ownership_notice() {
 }
 
 #[test]
+fn strasbourg_resolves_to_the_metropolitan_photomesh_with_its_mandatory_credit() {
+    assert_eq!(
+        ids(7.735, 48.572, 7.765, 48.590),
+        ["strasbourg-photomesh-2022"]
+    );
+    let mesh = STRASBOURG_PHOTOMESH_2022.layer(CityModelRole::Mesh);
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
+    assert_eq!(
+        STRASBOURG_PHOTOMESH_2022.height_reference,
+        HeightReference::Ellipsoidal
+    );
+    // The dataset page makes this sentence mandatory wherever the data is shown.
+    assert!(STRASBOURG_PHOTOMESH_2022.attribution.contains(
+        "Ville et Eurométropole de Strasbourg - Données produites avec le soutien du FEDER et de DataGrandEst"
+    ));
+    assert!(ids(7.30, 48.05, 7.40, 48.10).is_empty(), "Colmar");
+}
+
+#[test]
 fn every_registered_layer_fits_the_scene_without_a_vertical_correction() {
     // A layer drawn beside generated terrain must share its sea-level convention; only a
     // whole-scene mesh may carry true ellipsoidal heights.
