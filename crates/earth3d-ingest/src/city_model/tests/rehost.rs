@@ -171,11 +171,68 @@ fn signed_grid_numbers_in_file_names_keep_their_plus_signs() {
 }
 
 #[test]
+fn a_query_stays_out_of_the_copied_path_and_cannot_tell_two_files_apart() {
+    let model = b3dm(
+        &json!({ "BATCH_LENGTH": 0 }),
+        &Value::Null,
+        &legacy_glb(ecef(4.48, 51.91, 200.0)),
+    );
+    let seed = |name: &str, uris: [&str; 2]| {
+        let offline = Offline::new(name);
+        for uri in uris {
+            offline.seed(&format!("{BASE}/{uri}"), &model);
+        }
+        offline.seed(
+            &format!("{BASE}/tileset.json"),
+            &document(&json!({
+                "boundingVolume": inside(), "geometricError": 32.0,
+                "content": { "uri": uris[0] },
+                "children": [{
+                    "boundingVolume": inside(), "geometricError": 0.0,
+                    "content": { "uri": uris[1] }
+                }]
+            })),
+        );
+        plan_rehost(&offline.cache, &mesh_layer(), area())
+    };
+
+    let plan = seed(
+        "rehost_query",
+        ["mesh_21.b3dm?id=21&x=4.5", "1505/mesh_7.b3dm?id=7"],
+    )
+    .expect("plan")
+    .expect("tiles over the area");
+    let kept: Vec<(&str, &str)> = plan
+        .objects
+        .iter()
+        .map(|o| (o.rel.as_str(), o.url.as_str()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (
+                "1505/mesh_7.b3dm",
+                "https://tiles.example.test/model/1505/mesh_7.b3dm?id=7"
+            ),
+            (
+                "mesh_21.b3dm",
+                "https://tiles.example.test/model/mesh_21.b3dm?id=21&x=4.5"
+            ),
+        ]
+    );
+
+    let clash = seed("rehost_query_clash", ["a.b3dm?lod=1", "a.b3dm?lod=2"]);
+    assert!(
+        matches!(clash, Err(CityModelError::Unsupported { .. })),
+        "{clash:?}"
+    );
+}
+
+#[test]
 fn a_file_outside_the_tileset_directory_is_refused_instead_of_renamed() {
     for uri in [
         "https://cdn.example.test/elsewhere/a.b3dm",
         "../sibling/a.b3dm",
-        "a.b3dm?token=1",
         "odd%20name.b3dm",
     ] {
         let offline = Offline::new("rehost_outside");

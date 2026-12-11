@@ -52,6 +52,36 @@ fn path_below<'a>(tileset_url: &str, url: &'a str) -> Option<&'a str> {
     url.strip_prefix(dir)?.strip_prefix('/')
 }
 
+/// `url` up to its query or fragment.
+fn without_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
+/// Records that the copy holds the file at `url` under `rel`.
+///
+/// # Errors
+///
+/// [`CityModelError::Unsupported`] when another address with the same path and a different
+/// query is already recorded: the copy would hold one of two files that may differ.
+fn record(
+    files: &mut BTreeMap<String, String>,
+    rel: String,
+    url: &str,
+) -> Result<(), CityModelError> {
+    match files.get(&rel) {
+        Some(known) if known != url => Err(CityModelError::unsupported(
+            url,
+            format!(
+                "a file that differs from {known} only in its query, which a rehosted copy cannot tell apart"
+            ),
+        )),
+        _ => {
+            files.insert(rel, url.to_string());
+            Ok(())
+        }
+    }
+}
+
 /// A path the copy can keep as an object key and a relative URL at once: plain segments of
 /// characters that mean the same in both. A plus sign is one of them, since a URL path, unlike
 /// a query, reads it literally, and mesh exporters write signed grid numbers into file names.
@@ -72,11 +102,12 @@ fn is_plain_path(rel: &str) -> bool {
 /// # Errors
 ///
 /// [`CityModelError::Unsupported`] for a file outside the root tileset's directory, or whose
-/// path carries a query or a character that an object key and a relative URL read
-/// differently. Such a file is never renamed: the documents copied beside it name it by its
-/// published path.
+/// path carries a character that an object key and a relative URL read differently. Such a
+/// file is never renamed: the documents copied beside it name it by its published path. A
+/// query is left out of the path: a store of plain objects answers a request for the path
+/// whatever query follows it, so the documents' references still reach the file.
 fn rel_path(tileset_url: &str, url: &str) -> Result<String, CityModelError> {
-    path_below(tileset_url, url)
+    path_below(tileset_url, without_query(url))
         .filter(|rel| is_plain_path(rel))
         .map(str::to_string)
         .ok_or_else(|| {
@@ -97,12 +128,12 @@ fn collect(
     (tiles, documents): (&mut BTreeMap<String, String>, &mut BTreeMap<String, String>),
 ) -> Result<(), CityModelError> {
     if let Some(url) = &tile.content_url {
-        tiles.insert(rel_path(tileset_url, url)?, url.clone());
+        record(tiles, rel_path(tileset_url, url)?, url)?;
     }
     // A document above every model is written into the region's index instead of being
     // referenced, so no viewer asks for it.
     if let Some(url) = tile.grafted_url.as_ref().filter(|_| model_above) {
-        documents.insert(rel_path(tileset_url, url)?, url.clone());
+        record(documents, rel_path(tileset_url, url)?, url)?;
     }
     let below = model_above || tile.content_url.is_some();
     for child in &tile.children {
@@ -155,7 +186,7 @@ fn point_tile(
     named: &mut Vec<String>,
 ) -> Result<(), CityModelError> {
     if let Some(content) = &mut tile.content
-        && path_below(tileset_url, &content.uri).is_some()
+        && path_below(tileset_url, without_query(&content.uri)).is_some()
     {
         let rel = rel_path(tileset_url, &content.uri)?;
         content.uri = format!("{}/{rel}", copy_base.trim_end_matches('/'));
