@@ -6,6 +6,7 @@
 mod check;
 mod container;
 mod convert;
+mod documents;
 mod error;
 mod features;
 mod footprint;
@@ -38,6 +39,7 @@ use rayon::prelude::*;
 
 pub use self::check::{CHECK_ORIGIN, CheckLine, CheckStatus, LayerCheck, check_city_model_layer};
 use self::convert::{ConvertContext, ConvertedTile, convert_tile};
+use self::documents::{MAX_DOCUMENT_TILES, split_documents};
 pub use self::error::CityModelError;
 use self::error::{io_error, reset_dir};
 pub use self::footprint::{
@@ -387,20 +389,48 @@ fn write_tileset(
     // The root's refinement must be stated; published roots that leave it out mean the
     // specification's default.
     root.refine.get_or_insert_with(|| "REPLACE".to_string());
+    let parts = split_documents(&mut root, MAX_DOCUMENT_TILES);
+    let mut bytes = write_document(
+        source,
+        layer_dir,
+        "tileset.json",
+        plan.geometric_error,
+        root,
+    )?;
+    for part in parts {
+        let part_bytes = write_document(
+            source,
+            layer_dir,
+            &part.name,
+            part.geometric_error,
+            part.root,
+        )?;
+        bytes = bytes.saturating_add(part_bytes);
+    }
+    Ok(bytes)
+}
+
+fn write_document(
+    source: &CityModelSource,
+    layer_dir: &Path,
+    name: &str,
+    geometric_error: f64,
+    root: TilesetTile,
+) -> Result<u64, CityModelError> {
     let tileset = TilesetJson {
         asset: TilesetAsset {
             version: "1.1".to_string(),
             tileset_version: Some(source.id.to_string()),
             gltf_up_axis: None,
         },
-        geometric_error: plan.geometric_error,
+        geometric_error,
         root,
     };
     let bytes = serde_json::to_vec(&tileset).map_err(|err| CityModelError::Tileset {
         url: source.id.to_string(),
         reason: err.to_string(),
     })?;
-    let path = layer_dir.join("tileset.json");
+    let path = layer_dir.join(name);
     std::fs::write(&path, &bytes).map_err(io_error(&path))?;
     Ok(bytes.len() as u64)
 }
