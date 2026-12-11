@@ -59,6 +59,14 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8(out).expect("utf-8 key")
 }
 
+fn md5_hex(body: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -100,9 +108,10 @@ fn list_response(shared: &Shared, query: &str) -> String {
     });
     for (key, body) in matching.iter().skip(start).take(PAGE) {
         xml += &format!(
-            "<Contents><Key>{}</Key><Size>{}</Size></Contents>",
+            "<Contents><Key>{}</Key><Size>{}</Size><ETag>&quot;{}&quot;</ETag></Contents>",
             xml_escape(key),
-            body.len()
+            body.len(),
+            md5_hex(body)
         );
     }
     let next = start + PAGE;
@@ -393,8 +402,9 @@ fn publish_uploads_the_manifest_last_and_removes_only_its_own_orphans() {
         last_put < first_delete,
         "nothing is deleted before every upload landed"
     );
-    // Seven objects under the prefix at two per page: the listing took four signed pages.
-    assert_eq!(log.iter().filter(|l| l.contains("list-type=2")).count(), 4);
+    // Four objects under the prefix when the publish starts, at two per page: the listing
+    // took two signed pages.
+    assert_eq!(log.iter().filter(|l| l.contains("list-type=2")).count(), 2);
     assert_eq!(
         store
             .client(SECRET)

@@ -138,18 +138,22 @@ fn listing_keys_become_files_of_exactly_their_region_directory() {
         StoredObject {
             key: "earth3d/nyc/manifest.json".into(),
             size_bytes: 3,
+            etag: None,
         },
         StoredObject {
             key: "earth3d/nyc/3dtiles/tiles/0.glb".into(),
             size_bytes: 9,
+            etag: None,
         },
         StoredObject {
             key: "earth3d/nyc/".into(),
             size_bytes: 0,
+            etag: None,
         },
         StoredObject {
             key: "earth3d/nyc-harbor/manifest.json".into(),
             size_bytes: 4,
+            etag: None,
         },
     ];
     let files = pack_files(&objects, "earth3d/nyc/");

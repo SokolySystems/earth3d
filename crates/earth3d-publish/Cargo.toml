@@ -10,6 +10,7 @@ description = "Schema-v2 manifest verification, deterministic IPFS CID pinning, 
 [dependencies]
 earth3d-core.workspace = true
 hmac.workspace = true
+md-5.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
