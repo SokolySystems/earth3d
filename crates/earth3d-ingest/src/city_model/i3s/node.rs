@@ -126,7 +126,7 @@ fn bounds(positions: &[f32]) -> (Value, Value) {
 }
 
 fn fetch_jpeg(cache: &HttpCache, url: &str) -> Result<Vec<u8>, CityModelError> {
-    let bytes = cache.get_bytes(url)?;
+    let bytes = cache.get_bytes_unkept(url)?;
     if !bytes.starts_with(&JPEG_MAGIC) {
         return Err(CityModelError::unsupported(
             url,
@@ -204,7 +204,7 @@ pub(in crate::city_model) fn node_vertices(
     cache: &HttpCache,
     node: &NodeContent,
 ) -> Result<Vec<(f64, f64, f64)>, CityModelError> {
-    let bytes = cache.get_bytes(&node.geometry_url)?;
+    let bytes = cache.get_bytes_unkept(&node.geometry_url)?;
     let (positions, _) = corner_runs(&bytes, node.layout, &node.geometry_url)?;
     let [lon, lat, height] = node.center;
     Ok(positions
@@ -230,7 +230,7 @@ pub(in crate::city_model) fn convert_node(
     copyright: &str,
     want_triangles: bool,
 ) -> Result<ConvertedTile, CityModelError> {
-    let bytes = cache.get_bytes(&node.geometry_url)?;
+    let bytes = cache.get_bytes_unkept(&node.geometry_url)?;
     let (positions, uvs) = corner_runs(&bytes, node.layout, &node.geometry_url)?;
     let mesh = weld(positions, uvs, node.center);
     let jpeg = match &node.texture_url {

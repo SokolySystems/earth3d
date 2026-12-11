@@ -98,6 +98,20 @@ impl HttpCache {
         Ok(bytes)
     }
 
+    /// Fetches `url` without keeping it, for files read once and too many to keep. A copy
+    /// already in the cache is used.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IngestError::Http`] on transport or status failure.
+    pub fn get_bytes_unkept(&self, url: &str) -> Result<Vec<u8>, IngestError> {
+        let key = sha256_hex(url.as_bytes());
+        match fs::read(self.root.join("http").join(format!("{key}.bin"))) {
+            Ok(bytes) => Ok(bytes),
+            Err(_) => fetch_with_retry(&self.agent, url, None),
+        }
+    }
+
     /// Asks for `url` with one extra request header and returns the named response header.
     /// The answer is not cached: what a server says to a given request header is a fact about
     /// the server now. Its body is read and dropped so the connection serves the next request;

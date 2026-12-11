@@ -128,3 +128,28 @@ fn header_probes_in_a_row_share_one_connection() {
     assert_eq!(server.join().expect("server"), 1);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn an_unkept_fetch_leaves_nothing_in_the_cache() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/node", listener.local_addr().expect("address"));
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("connection");
+        read_request(&mut stream);
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            BODY.len()
+        );
+        stream.write_all(head.as_bytes()).expect("head");
+        stream.write_all(BODY).expect("body");
+    });
+    let root = std::env::temp_dir().join(format!("earth3d_http_unkept_{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    let cache = HttpCache::new(&root).expect("cache");
+
+    assert_eq!(cache.get_bytes_unkept(&url).expect("fetch"), BODY);
+    server.join().expect("server");
+    let kept = std::fs::read_dir(root.join("http")).map_or(0, Iterator::count);
+    assert_eq!(kept, 0, "the body was written to the cache");
+    std::fs::remove_dir_all(&root).ok();
+}
