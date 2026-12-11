@@ -1,4 +1,5 @@
 mod check;
+mod documents;
 mod fixtures;
 mod i3s;
 mod rehost;
