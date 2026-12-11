@@ -59,7 +59,7 @@
     },
     {
       "slug": "melbourne-cbd",
-      "bbox": [144.960, -37.819, 144.9715, -37.810],
+      "bbox": [144.962, -37.819, 144.9715, -37.8108],
       "sources": ["overture", "city-model", "water", "roads"]
     },
     {
