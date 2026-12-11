@@ -14,7 +14,7 @@ use crate::region_list::ServeScope;
 
 pub use client::{StoreClient, StoreCredentials};
 pub use listing::StoredObject;
-pub use sync::{SyncReport, sync_to_store};
+pub use sync::{SyncReport, sync_to_store, sync_to_store_reporting};
 
 #[cfg(test)]
 pub(crate) mod tests;

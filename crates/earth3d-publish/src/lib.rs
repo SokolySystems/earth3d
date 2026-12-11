@@ -28,7 +28,7 @@ pub use ipfs::{compute_or_pin_cid, verify_gateway_range};
 pub use manifest::{hash_file_sha256, verify_dist_manifest, write_manifest_and_sidecars};
 pub use r2::{
     R2Config, R2UploadItem, StoreClient, StoreCredentials, SyncReport, plan_directory_uploads,
-    plan_r2_uploads, sync_to_store,
+    plan_r2_uploads, sync_to_store, sync_to_store_reporting,
 };
 pub use region_list::{RegionList, RegionSpec, ServeScope, github_matrix, load_region_list};
 pub use rehost::{
