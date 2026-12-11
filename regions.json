@@ -49,7 +49,7 @@
     },
     {
       "slug": "vichy-centre",
-      "bbox": [3.419, 46.122, 3.431, 46.130],
+      "bbox": [3.417, 46.121, 3.433, 46.131],
       "sources": ["overture", "city-model", "water", "roads"]
     },
     {

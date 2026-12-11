@@ -138,7 +138,7 @@ fn craig_towns_each_resolve_to_their_own_photomesh_under_the_regional_credit() {
             HeightReference::Ellipsoidal,
         ),
         (
-            [3.419, 46.122, 3.431, 46.130],
+            [3.417, 46.121, 3.433, 46.131],
             &craig::CRAIG_VICHY_PHOTOMESH_2021,
             HeightReference::SeaLevelOnEllipsoid,
         ),
