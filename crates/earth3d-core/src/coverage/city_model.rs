@@ -317,6 +317,30 @@ pub const STRASBOURG_PHOTOMESH_2022: CityModelSource = CityModelSource {
     }],
 };
 
+/// Brandenburg's state survey (LGB) serves one mesh per town from a single service whose root
+/// spans far more than the state. The coverage lists the towns regions are built for, each as
+/// the extent of its own tileset under the root: Potsdam. The meshes are computed from nadir
+/// flights, so roofs are sharp and facades are not.
+pub const BRANDENBURG_3D_MESHES: CityModelSource = CityModelSource {
+    id: "brandenburg-3d-meshes",
+    coverage: &[GeoBbox {
+        min_lon: 12.732,
+        min_lat: 52.264,
+        max_lon: 13.285,
+        max_lat: 52.614,
+    }],
+    license: "Datenlizenz Deutschland Namensnennung 2.0",
+    attribution: "GeoBasis-DE/LGB, 3D-Meshes Brandenburg (dl-de/by-2-0)",
+    reference: "https://geobroker.geobasis-bb.de/gbss.php?MODE=GetProductInformation&PRODUCTID=44533546-9fa8-4425-950c-abb52ed1c30a",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Rehost,
+        tileset_url: "https://isk.geobasis-bb.de/geodienste/lgb/3d_sentinel/3dmeshes/tileset.json",
+        error_scale: 1.0,
+    }],
+};
+
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
@@ -325,6 +349,7 @@ pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     HAMBURG_3D_MESH_2022,
     HONG_KONG_3D_MESH,
     STRASBOURG_PHOTOMESH_2022,
+    BRANDENBURG_3D_MESHES,
 ];
 
 /// City models published for an area intersecting `bbox`.
