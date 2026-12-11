@@ -153,3 +153,29 @@ fn an_unkept_fetch_leaves_nothing_in_the_cache() {
     assert_eq!(kept, 0, "the body was written to the cache");
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn a_body_cut_short_is_asked_for_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/tile", listener.local_addr().expect("address"));
+    let server = thread::spawn(move || {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            BODY.len()
+        );
+        // The first answer promises the whole body and closes after half of it.
+        for sent in [BODY.len() / 2, BODY.len()] {
+            let (mut stream, _) = listener.accept().expect("connection");
+            read_request(&mut stream);
+            stream.write_all(head.as_bytes()).expect("head");
+            stream.write_all(&BODY[..sent]).expect("body");
+        }
+    });
+    let root = std::env::temp_dir().join(format!("earth3d_http_cut_{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    let cache = HttpCache::new(&root).expect("cache");
+
+    assert_eq!(cache.get_bytes_unkept(&url).expect("second answer"), BODY);
+    server.join().expect("server");
+    std::fs::remove_dir_all(&root).ok();
+}

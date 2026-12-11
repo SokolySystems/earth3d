@@ -458,19 +458,16 @@ fn fetch_with_retry(
             Some(r) => agent.get(url).set("Range", r),
             None => agent.get(url),
         };
-        match req.call() {
-            Ok(resp) => {
-                let mut buf = Vec::new();
-                resp.into_reader()
-                    .read_to_end(&mut buf)
-                    .map_err(|err| IngestError::Http {
-                        url: url.to_string(),
-                        reason: err.to_string(),
-                    })?;
-                return Ok(buf);
-            }
+        // A body that breaks off is as passing a fault as a refused request.
+        let fetched = req.call().map_err(|err| err.to_string()).and_then(|resp| {
+            let mut buf = Vec::new();
+            let read = resp.into_reader().read_to_end(&mut buf);
+            read.map(|_| buf).map_err(|err| err.to_string())
+        });
+        match fetched {
+            Ok(buf) => return Ok(buf),
             Err(err) => {
-                last_err = err.to_string();
+                last_err = err;
                 if attempt < 2 {
                     std::thread::sleep(Duration::from_millis(
                         300_u64 * u64::from(attempt.wrapping_add(1)),
