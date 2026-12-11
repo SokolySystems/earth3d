@@ -69,3 +69,59 @@ fn a_failing_tile_keeps_every_document_and_every_deletion_back() {
     assert!(!keys.contains(&"earth3d/big/manifest.json".to_string()));
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn a_publish_cut_short_goes_on_with_only_what_the_store_lacks_or_holds_stale() {
+    let store = StubStore::start();
+    let dir = scratch("stub_resume");
+    let scope = ["earth3d/big/".to_string()];
+    let mut items = vec![
+        planned(&dir, "earth3d/big/manifest.json", b"{}"),
+        planned(&dir, "earth3d/big/tiles/tileset.json", b"{}"),
+    ];
+    for n in 0..6 {
+        let key = format!("earth3d/big/tiles/{n}.glb");
+        items.push(planned(&dir, &key, key.as_bytes()));
+    }
+    // What an interrupted run left: three tiles whole, one from an older build of the same
+    // length, and the documents of the publish before it.
+    for n in 0..3 {
+        let key = format!("earth3d/big/tiles/{n}.glb");
+        store.put(&key, key.as_bytes());
+    }
+    store.put("earth3d/big/tiles/3.glb", b"earth3d/big/tiles/X.glb");
+    store.put("earth3d/big/manifest.json", b"{}");
+    store.put("earth3d/big/tiles/tileset.json", b"{}");
+
+    let report = sync_to_store(&store.client(SECRET), &items, &scope).expect("sync");
+
+    assert_eq!((report.uploaded, report.unchanged), (5, 3));
+    let mut puts: Vec<String> = store
+        .log()
+        .iter()
+        .filter_map(|l| l.strip_prefix("PUT ").map(str::to_string))
+        .collect();
+    puts[..3].sort();
+    assert_eq!(
+        puts,
+        [
+            "earth3d/big/tiles/3.glb",
+            "earth3d/big/tiles/4.glb",
+            "earth3d/big/tiles/5.glb",
+            "earth3d/big/tiles/tileset.json",
+            "earth3d/big/manifest.json",
+        ],
+        "stale and missing tiles, then every document again"
+    );
+    assert_eq!(
+        store
+            .client(SECRET)
+            .get_object("earth3d/big/tiles/3.glb")
+            .expect("get"),
+        b"earth3d/big/tiles/3.glb"
+    );
+
+    let again = sync_to_store(&store.client(SECRET), &items, &scope).expect("sync");
+    assert_eq!((again.uploaded, again.unchanged), (2, 6));
+    drop(std::fs::remove_dir_all(&dir));
+}

@@ -34,6 +34,7 @@ fn stored(key: &str) -> StoredObject {
     StoredObject {
         key: key.to_string(),
         size_bytes: 1,
+        etag: None,
     }
 }
 
@@ -237,11 +238,13 @@ fn listing_pages_yield_objects_prefixes_and_the_continuation_token() {
         [
             StoredObject {
                 key: "earth3d/a/manifest.json".into(),
-                size_bytes: 120
+                size_bytes: 120,
+                etag: Some("x".into()),
             },
             StoredObject {
                 key: "earth3d/a/R&D <1>.glb".into(),
-                size_bytes: 7
+                size_bytes: 7,
+                etag: None,
             },
         ]
     );

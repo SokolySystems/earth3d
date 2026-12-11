@@ -1,7 +1,9 @@
 //! Publishing a planned set of objects so readers never see a half-published prefix: data
 //! first, the documents that point at it last, objects no longer planned removed at the end.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use md5::{Digest, Md5};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -15,6 +17,8 @@ use crate::error::PublishError;
 pub struct SyncReport {
     /// Objects uploaded.
     pub uploaded: usize,
+    /// Objects left alone because the store already holds the same bytes under their key.
+    pub unchanged: usize,
     /// Keys deleted because the publish no longer contains them.
     pub deleted: Vec<String>,
 }
@@ -85,6 +89,26 @@ fn upload_batch(
     }
 }
 
+/// Whether the store already holds the bytes of `item` under its key. Sizes are compared first
+/// so only a likely match costs reading the file; a tag that is not a plain MD5, as a
+/// multipart upload leaves, never matches and the object is uploaded again.
+fn stored_unchanged(item: &R2UploadItem, stored: &HashMap<&str, &StoredObject>) -> bool {
+    let Some(object) = stored.get(item.key.as_str()) else {
+        return false;
+    };
+    let Some(etag) = object.etag.as_deref() else {
+        return false;
+    };
+    object.size_bytes == item.size_bytes
+        && std::fs::read(&item.local_path).is_ok_and(|body| {
+            let digest: String = Md5::digest(&body)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            digest == etag
+        })
+}
+
 /// A prune scope is a key prefix ending in `/` that names at least one path segment, so a
 /// publish can only ever delete below a directory it owns.
 pub(super) fn check_prune_scope(scope: &str) -> Result<(), PublishError> {
@@ -119,7 +143,9 @@ pub(super) fn orphan_keys(
 }
 
 /// Uploads `items` (tiles before `tileset.json`, `manifest.json` and `catalog.json` last), then
-/// deletes every object under each of `prune_scopes` that is not among them.
+/// deletes every object under each of `prune_scopes` that is not among them. Data the store
+/// already holds unchanged under a prune scope is not sent again, so a publish that was cut
+/// short goes on where it stopped.
 ///
 /// # Errors
 ///
@@ -149,18 +175,37 @@ pub fn sync_to_store_reporting(
     for scope in prune_scopes {
         check_prune_scope(scope)?;
     }
+    let mut listed = Vec::new();
+    for scope in prune_scopes {
+        listed.push((scope, client.list_objects(scope)?));
+    }
+    let stored: HashMap<&str, &StoredObject> = listed
+        .iter()
+        .flat_map(|(_, objects)| objects)
+        .map(|object| (object.key.as_str(), object))
+        .collect();
     let done = AtomicUsize::new(0);
+    let mut unchanged = 0_usize;
     let ordered = upload_order(items);
-    for batch in ordered.chunk_by(|a, b| upload_tier(&a.key) == upload_tier(&b.key)) {
-        upload_batch(client, batch, &done, on_upload)?;
+    for tier in ordered.chunk_by(|a, b| upload_tier(&a.key) == upload_tier(&b.key)) {
+        // Only data is skipped: a document is small, and sending it again is what makes a
+        // reader see the publish as one whole.
+        let is_data = tier.first().is_some_and(|item| upload_tier(&item.key) == 0);
+        let batch: Vec<&R2UploadItem> = tier
+            .iter()
+            .copied()
+            .filter(|item| !(is_data && stored_unchanged(item, &stored)))
+            .collect();
+        unchanged = unchanged.saturating_add(tier.len().saturating_sub(batch.len()));
+        upload_batch(client, &batch, &done, on_upload)?;
     }
     let mut report = SyncReport {
         uploaded: done.into_inner(),
+        unchanged,
         deleted: Vec::new(),
     };
-    for scope in prune_scopes {
-        let listed = client.list_objects(scope)?;
-        for key in orphan_keys(&listed, items, scope) {
+    for (scope, objects) in &listed {
+        for key in orphan_keys(objects, items, scope) {
             client.delete_object(&key)?;
             report.deleted.push(key);
         }

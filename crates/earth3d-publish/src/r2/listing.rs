@@ -7,6 +7,9 @@ pub struct StoredObject {
     pub key: String,
     /// Size in bytes.
     pub size_bytes: u64,
+    /// The store's entity tag without its quotes: the lowercase hex MD5 of the body for an
+    /// object stored by a single upload.
+    pub etag: Option<String>,
 }
 
 /// One page of a listing.
@@ -62,7 +65,12 @@ pub(super) fn parse_list_page(xml: &str) -> Result<ListPage, String> {
         let size_bytes = element(body, "Size")
             .and_then(|size| size.trim().parse::<u64>().ok())
             .ok_or_else(|| format!("object '{key}' without a numeric Size"))?;
-        page.objects.push(StoredObject { key, size_bytes });
+        let etag = element(body, "ETag").map(|tag| tag.trim().trim_matches('"').to_string());
+        page.objects.push(StoredObject {
+            key,
+            size_bytes,
+            etag,
+        });
     }
     for body in blocks(xml, "CommonPrefixes") {
         if let Some(prefix) = element(body, "Prefix") {

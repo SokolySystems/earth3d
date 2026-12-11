@@ -104,8 +104,9 @@ pub(crate) fn print_plan(bucket: &str, items: &[R2UploadItem], prune_scopes: &[S
 
 pub(crate) fn print_sync_report(bucket: &str, report: &SyncReport) {
     println!(
-        "uploaded {} objects to bucket '{bucket}', removed {} orphaned",
+        "uploaded {} objects to bucket '{bucket}', left {} unchanged, removed {} orphaned",
         report.uploaded,
+        report.unchanged,
         report.deleted.len()
     );
     for key in &report.deleted {
