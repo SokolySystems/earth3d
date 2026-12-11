@@ -274,6 +274,7 @@ fn mirror_converts(
         layer_dir: &dir,
         copyright: source.attribution,
         choice: &FeatureChoice::default(),
+        i3s: None,
     };
     let converted = convert_tile(&ctx, url, "tiles/leaf.glb", false);
     std::fs::remove_dir_all(&dir).ok();

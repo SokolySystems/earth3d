@@ -278,3 +278,18 @@ fn error_scales_only_ever_tighten_the_viewers_budget() {
         }
     }
 }
+
+#[test]
+fn a_layer_streamed_as_i3s_is_always_rewritten_for_viewers() {
+    // Viewers read 3D Tiles only, so an index of, or a verbatim copy of, an I3S service
+    // would show nothing.
+    for source in CITY_MODEL_SOURCES {
+        for layer in source.layers {
+            assert!(
+                layer.format != CityModelFormat::I3s || layer.delivery == CityModelDelivery::Mirror,
+                "{}",
+                source.id
+            );
+        }
+    }
+}

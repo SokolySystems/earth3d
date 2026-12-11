@@ -5,7 +5,8 @@
 //! its service's root tile.
 
 use super::{
-    CityModelDelivery, CityModelLayer, CityModelRole, CityModelSource, GeoBbox, HeightReference,
+    CityModelDelivery, CityModelFormat, CityModelLayer, CityModelRole, CityModelSource, GeoBbox,
+    HeightReference,
 };
 
 const fn bbox(min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64) -> GeoBbox {
@@ -21,6 +22,7 @@ const fn mesh(tileset_url: &'static str, error_scale: f64) -> CityModelLayer {
     CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url,
         error_scale,
     }

@@ -28,8 +28,8 @@ pub use building::{
     RoofShape, SourceTier,
 };
 pub use coverage::city_model::{
-    CITY_MODEL_SOURCES, CityModelDelivery, CityModelLayer, CityModelRole, CityModelSource,
-    HeightReference, city_models_for_bbox,
+    CITY_MODEL_SOURCES, CityModelDelivery, CityModelFormat, CityModelLayer, CityModelRole,
+    CityModelSource, HeightReference, city_models_for_bbox,
 };
 pub use coverage::{
     CoverageRegion, GLOBAL_COVERAGE_CATALOG, IMAGERY_SOURCES, ImagerySource, ReadinessLevel,
