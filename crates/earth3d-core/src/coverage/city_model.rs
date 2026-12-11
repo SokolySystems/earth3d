@@ -341,72 +341,6 @@ pub const BRANDENBURG_3D_MESHES: CityModelSource = CityModelSource {
     }],
 };
 
-/// CRAIG, the regional geographic information centre of Auvergne-Rhône-Alpes, publishes one
-/// photomesh per town under the Licence Ouverte with a mandatory credit. Clermont-Ferrand's
-/// comes from nadir flights: roofs are sharp and facades are not. The coverage box of each
-/// CRAIG entry is the extent of its service's root tile.
-pub const CRAIG_CLERMONT_PHOTOMESH_2021: CityModelSource = CityModelSource {
-    id: "craig-clermont-photomesh-2021",
-    coverage: &[GeoBbox {
-        min_lon: 3.041,
-        min_lat: 45.704,
-        max_lon: 3.294,
-        max_lat: 45.885,
-    }],
-    license: "Licence Ouverte v2.0",
-    attribution: "CRAIG - FEDER Auvergne-Rhône-Alpes - 2021 (Licence Ouverte v2.0)",
-    reference: "https://ids.craig.fr/geocat/srv/api/records/60eabec9-6780-4dae-acb7-a211f195188b",
-    height_reference: HeightReference::SeaLevelOnEllipsoid,
-    layers: &[CityModelLayer {
-        role: CityModelRole::Mesh,
-        delivery: CityModelDelivery::Rehost,
-        tileset_url: "https://3d.craig.fr/datasets/Clermont/3dtiles/tileset.json",
-        error_scale: 2.0,
-    }],
-};
-
-/// CRAIG's photomesh of central Saint-Étienne from oblique flights, with ellipsoidal heights.
-pub const CRAIG_SAINT_ETIENNE_PHOTOMESH_2021: CityModelSource = CityModelSource {
-    id: "craig-saint-etienne-photomesh-2021",
-    coverage: &[GeoBbox {
-        min_lon: 4.377,
-        min_lat: 45.425,
-        max_lon: 4.425,
-        max_lat: 45.460,
-    }],
-    license: "Licence Ouverte v2.0",
-    attribution: "CRAIG - FEDER Auvergne-Rhône-Alpes - 2021 (Licence Ouverte v2.0)",
-    reference: "https://ids.craig.fr/geocat/srv/api/records/60eabec9-6780-4dae-acb7-a211f195188b",
-    height_reference: HeightReference::Ellipsoidal,
-    layers: &[CityModelLayer {
-        role: CityModelRole::Mesh,
-        delivery: CityModelDelivery::Rehost,
-        tileset_url: "https://3d.craig.fr/datasets/St-Etienne_oblique/3dtiles/tileset.json",
-        error_scale: 2.0,
-    }],
-};
-
-/// CRAIG's photomesh of Vichy from oblique flights.
-pub const CRAIG_VICHY_PHOTOMESH_2021: CityModelSource = CityModelSource {
-    id: "craig-vichy-photomesh-2021",
-    coverage: &[GeoBbox {
-        min_lon: 3.398,
-        min_lat: 46.110,
-        max_lon: 3.457,
-        max_lat: 46.159,
-    }],
-    license: "Licence Ouverte v2.0",
-    attribution: "CRAIG - FEDER Auvergne-Rhône-Alpes - 2021 (Licence Ouverte v2.0)",
-    reference: "https://ids.craig.fr/geocat/srv/api/records/60eabec9-6780-4dae-acb7-a211f195188b",
-    height_reference: HeightReference::SeaLevelOnEllipsoid,
-    layers: &[CityModelLayer {
-        role: CityModelRole::Mesh,
-        delivery: CityModelDelivery::Rehost,
-        tileset_url: "https://3d.craig.fr/datasets/Vichy/3dtiles/tileset.json",
-        error_scale: 4.0,
-    }],
-};
-
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
@@ -416,9 +350,19 @@ pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     HONG_KONG_3D_MESH,
     STRASBOURG_PHOTOMESH_2022,
     BRANDENBURG_3D_MESHES,
-    CRAIG_CLERMONT_PHOTOMESH_2021,
-    CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
-    CRAIG_VICHY_PHOTOMESH_2021,
+    craig::CRAIG_CLERMONT_PHOTOMESH_2021,
+    craig::CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
+    craig::CRAIG_VICHY_PHOTOMESH_2021,
+    craig::CRAIG_AURILLAC_PHOTOMESH_2021,
+    craig::CRAIG_BOURGOIN_PHOTOMESH_2021,
+    craig::CRAIG_GEX_PHOTOMESH_2021,
+    craig::CRAIG_ISSOIRE_PHOTOMESH_2021,
+    craig::CRAIG_MONTLUCON_PHOTOMESH_2021,
+    craig::CRAIG_MOULINS_PHOTOMESH_2021,
+    craig::CRAIG_RIOM_PHOTOMESH_2021,
+    craig::CRAIG_VALENCE_PHOTOMESH_2021,
+    craig::CRAIG_VIENNE_PHOTOMESH_2021,
+    craig::CRAIG_VOIRON_PHOTOMESH_2021,
 ];
 
 /// City models published for an area intersecting `bbox`.
@@ -429,6 +373,8 @@ pub fn city_models_for_bbox(bbox: &GeoBbox) -> Vec<&'static CityModelSource> {
         .filter(|s| s.covers(bbox))
         .collect()
 }
+
+pub mod craig;
 
 #[cfg(test)]
 mod tests;

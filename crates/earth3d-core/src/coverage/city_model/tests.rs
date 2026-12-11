@@ -134,17 +134,17 @@ fn craig_towns_each_resolve_to_their_own_photomesh_under_the_regional_credit() {
     let towns = [
         (
             [4.380, 45.432, 4.400, 45.446],
-            &CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
+            &craig::CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
             HeightReference::Ellipsoidal,
         ),
         (
             [3.419, 46.122, 3.431, 46.130],
-            &CRAIG_VICHY_PHOTOMESH_2021,
+            &craig::CRAIG_VICHY_PHOTOMESH_2021,
             HeightReference::SeaLevelOnEllipsoid,
         ),
         (
             [3.075, 45.770, 3.100, 45.785],
-            &CRAIG_CLERMONT_PHOTOMESH_2021,
+            &craig::CRAIG_CLERMONT_PHOTOMESH_2021,
             HeightReference::SeaLevelOnEllipsoid,
         ),
     ];
@@ -160,7 +160,21 @@ fn craig_towns_each_resolve_to_their_own_photomesh_under_the_regional_credit() {
                 .contains("CRAIG - FEDER Auvergne-Rhône-Alpes - 2021")
         );
     }
-    assert!(ids(3.33, 46.55, 3.35, 46.57).is_empty(), "Moulins");
+    // Towns of the same record that no region of this repository covers still resolve.
+    assert_eq!(
+        ids(3.33, 46.55, 3.35, 46.57),
+        ["craig-moulins-photomesh-2021"]
+    );
+    assert_eq!(
+        ids(4.88, 44.92, 4.90, 44.94),
+        ["craig-valence-photomesh-2021"]
+    );
+    let craig = CITY_MODEL_SOURCES
+        .iter()
+        .filter(|s| s.id.starts_with("craig-"))
+        .count();
+    assert_eq!(craig, 13);
+    assert!(ids(3.88, 45.03, 3.90, 45.05).is_empty(), "Le Puy-en-Velay");
 }
 
 #[test]
