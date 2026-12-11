@@ -6,8 +6,8 @@ use std::path::Path;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use earth3d_publish::{
     R2Config, R2UploadItem, ServeScope, StoreClient, StoreCredentials, SyncReport,
-    compute_or_pin_cid, plan_r2_uploads, sync_to_store, verify_dist_manifest, verify_gateway_range,
-    write_manifest_and_sidecars,
+    compute_or_pin_cid, plan_r2_uploads, sync_to_store_reporting, verify_dist_manifest,
+    verify_gateway_range, write_manifest_and_sidecars,
 };
 
 use earth3d_publish::region_list::RESERVED_SLUGS;
@@ -15,6 +15,10 @@ use earth3d_publish::region_list::RESERVED_SLUGS;
 use crate::error::CliError;
 
 /// `earth3d publish` definition.
+/// Uploads between two progress lines: a publish of tens of thousands of objects runs for
+/// many minutes, and a job that ends early should show how far it got.
+const PROGRESS_EVERY: usize = 2000;
+
 pub(crate) fn cmd_publish_def() -> Command {
     Command::new("publish")
         .about(
@@ -208,7 +212,14 @@ pub(crate) fn run_publish(dist_dir: &Path, m: &ArgMatches) -> Result<(), CliErro
         print_plan(&cfg.bucket, &items, &prune_scopes);
         return Ok(());
     }
-    let report = sync_to_store(&store_client_from_env(&cfg)?, &items, &prune_scopes)?;
+    let total = items.len();
+    let on_upload = |done: usize| {
+        if done.is_multiple_of(PROGRESS_EVERY) {
+            println!("uploaded {done} of {total} objects");
+        }
+    };
+    let client = store_client_from_env(&cfg)?;
+    let report = sync_to_store_reporting(&client, &items, &prune_scopes, &on_upload)?;
     print_sync_report(&cfg.bucket, &report);
     if let Ok(base) = std::env::var("R2_PUBLIC_BASE_URL")
         && !base.trim().is_empty()

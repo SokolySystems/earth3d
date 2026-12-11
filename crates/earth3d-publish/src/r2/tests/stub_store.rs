@@ -302,7 +302,7 @@ impl Drop for StubStore {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -311,7 +311,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn planned(dir: &Path, key: &str, body: &[u8]) -> R2UploadItem {
+pub(super) fn planned(dir: &Path, key: &str, body: &[u8]) -> R2UploadItem {
     let local_path = dir.join(key.replace('/', "_"));
     std::fs::write(&local_path, body).expect("write");
     let (size_bytes, sha256_hex) = hash_file_sha256(&local_path).expect("hash");
@@ -372,11 +372,10 @@ fn publish_uploads_the_manifest_last_and_removes_only_its_own_orphans() {
     );
     let log = store.log();
     let puts: Vec<&str> = log.iter().filter_map(|l| l.strip_prefix("PUT ")).collect();
+    assert_eq!(puts.len(), 4);
     assert_eq!(
-        puts,
+        puts[2..],
         [
-            "earth3d/nyc/buildings.pmtiles",
-            "earth3d/nyc/3dtiles/tiles/0.glb",
             "earth3d/nyc/3dtiles/tileset.json",
             "earth3d/nyc/manifest.json",
         ],

@@ -1,3 +1,4 @@
+mod batches;
 pub(crate) mod stub_store;
 
 use std::path::PathBuf;
@@ -269,6 +270,7 @@ fn pointer_documents_are_uploaded_after_the_data_they_name() {
         item("earth3d/x/buildings.pmtiles"),
         item("earth3d/data/catalog.json"),
         item("earth3d/x/3dtiles/tileset.json"),
+        item("earth3d/x/citymodel/mesh/part-0.json"),
         item("earth3d/styles/x.json"),
         item("earth3d/x/3dtiles/tiles/0.glb"),
     ];
@@ -282,6 +284,7 @@ fn pointer_documents_are_uploaded_after_the_data_they_name() {
             "earth3d/x/buildings.pmtiles",
             "earth3d/styles/x.json",
             "earth3d/x/3dtiles/tiles/0.glb",
+            "earth3d/x/citymodel/mesh/part-0.json",
             "earth3d/x/3dtiles/tileset.json",
             "earth3d/x/manifest.json",
             "earth3d/data/catalog.json",
