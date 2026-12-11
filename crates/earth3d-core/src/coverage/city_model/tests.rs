@@ -130,6 +130,40 @@ fn strasbourg_resolves_to_the_metropolitan_photomesh_with_its_mandatory_credit()
 }
 
 #[test]
+fn craig_towns_each_resolve_to_their_own_photomesh_under_the_regional_credit() {
+    let towns = [
+        (
+            [4.380, 45.432, 4.400, 45.446],
+            &CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
+            HeightReference::Ellipsoidal,
+        ),
+        (
+            [3.419, 46.122, 3.431, 46.130],
+            &CRAIG_VICHY_PHOTOMESH_2021,
+            HeightReference::SeaLevelOnEllipsoid,
+        ),
+        (
+            [3.075, 45.770, 3.100, 45.785],
+            &CRAIG_CLERMONT_PHOTOMESH_2021,
+            HeightReference::SeaLevelOnEllipsoid,
+        ),
+    ];
+    for ([w, s, e, n], source, heights) in towns {
+        assert_eq!(ids(w, s, e, n), [source.id]);
+        let mesh = source.layer(CityModelRole::Mesh);
+        assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
+        assert_eq!(source.height_reference, heights, "{}", source.id);
+        // The metadata record makes this credit mandatory.
+        assert!(
+            source
+                .attribution
+                .contains("CRAIG - FEDER Auvergne-Rhône-Alpes - 2021")
+        );
+    }
+    assert!(ids(3.33, 46.55, 3.35, 46.57).is_empty(), "Moulins");
+}
+
+#[test]
 fn potsdam_resolves_to_the_brandenburg_survey_meshes_under_their_credit() {
     assert_eq!(
         ids(13.040, 52.392, 13.075, 52.410),
