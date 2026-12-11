@@ -18,6 +18,7 @@ Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML g
 | **Freie und Hansestadt Hamburg (3D-Mesh 2022)** | Datenlizenz Deutschland Namensnennung 2.0 | Whole-scene photomesh at reduced resolution, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **Ville et Eurométropole de Strasbourg (Photomaillage 3D 2022)** | Licence Ouverte v2.0 (Etalab) | Whole-scene photomesh, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **GeoBasis-DE/LGB (3D-Meshes Brandenburg)** | Datenlizenz Deutschland Namensnennung 2.0 | Whole-scene mesh of Potsdam, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
+| **CRAIG (Photomaillage 3D - Auvergne-Rhône-Alpes - 2021)** | Licence Ouverte v2.0 (Etalab) | Whole-scene photomeshes of Saint-Étienne, Vichy and Clermont-Ferrand, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **Lands Department, Hong Kong SAR Government (3D Visualisation Map)** | DATA.GOV.HK Terms and Conditions (reuse and redistribution with attribution and an ownership notice) | Whole-scene photomesh, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, FlightGear Scenery Models |
 

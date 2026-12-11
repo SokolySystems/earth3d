@@ -43,6 +43,21 @@
       "sources": ["overture", "city-model", "water", "roads"]
     },
     {
+      "slug": "saint-etienne-centre",
+      "bbox": [4.380, 45.432, 4.400, 45.446],
+      "sources": ["overture", "city-model", "water", "roads"]
+    },
+    {
+      "slug": "vichy-centre",
+      "bbox": [3.419, 46.122, 3.431, 46.130],
+      "sources": ["overture", "city-model", "water", "roads"]
+    },
+    {
+      "slug": "clermont-centre",
+      "bbox": [3.075, 45.770, 3.100, 45.785],
+      "sources": ["overture", "city-model", "water", "roads"]
+    },
+    {
       "slug": "tokyo-edobashi",
       "bbox": [139.765, 35.676, 139.792, 35.694],
       "sources": ["overture", "plateau", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]
