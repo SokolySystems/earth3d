@@ -44,7 +44,7 @@ pub use self::footprint::{
     FootprintRaster, drop_replaced_bridges, drop_replaced_buildings, drop_replaced_trees,
 };
 use self::frame::translation_matrix;
-use self::i3s::{I3sNodes, convert_node, plan_i3s};
+use self::i3s::{I3sNodes, convert_node, plan_i3s, scene_ground};
 use self::plan::{PlannedTile, TilesetPlan, plan_mirror};
 pub use self::rehost::{RehostObject, RehostPlan, plan_rehost, point_index_at_copy, rehost_index};
 pub use self::untextured::UntexturedFeatures;
@@ -75,6 +75,8 @@ pub struct MirroredLayer {
     pub tile_extents: Vec<GeoBbox>,
     /// Features without photo texture, and how many generated buildings stand in for.
     pub untextured: UntexturedFeatures,
+    /// Height of the ground of a whole-scene layer, where the mirror measured it.
+    pub ground_height_m: Option<f64>,
 }
 
 /// Per-tile result kept after its bytes are on disk.
@@ -197,6 +199,10 @@ pub fn mirror_city_model_layer(
         footprint,
         tile_extents: finest().map(|t| t.extent).collect(),
         untextured: choice.untextured,
+        ground_height_m: match &i3s {
+            Some(nodes) => scene_ground(cache, &plan, nodes)?,
+            None => None,
+        },
     }))
 }
 

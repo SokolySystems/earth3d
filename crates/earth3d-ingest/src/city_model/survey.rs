@@ -126,7 +126,7 @@ const MAX_SURVEY_TILES: usize = 4;
 
 /// Model tiles of the deepest level that covers the region with at most
 /// [`MAX_SURVEY_TILES`] models.
-fn survey_level(root: &PlannedTile) -> Vec<&PlannedTile> {
+pub(super) fn survey_level(root: &PlannedTile) -> Vec<&PlannedTile> {
     let mut best = Vec::new();
     let mut level = vec![root];
     while !level.is_empty() {

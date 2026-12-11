@@ -58,6 +58,11 @@
       "sources": ["overture", "city-model", "water", "roads"]
     },
     {
+      "slug": "melbourne-cbd",
+      "bbox": [144.960, -37.819, 144.9715, -37.810],
+      "sources": ["overture", "city-model", "water", "roads"]
+    },
+    {
       "slug": "tokyo-edobashi",
       "bbox": [139.765, 35.676, 139.792, 35.694],
       "sources": ["overture", "plateau", "water", "trees", "bridges", "tunnels", "roads", "dem", "imagery"]

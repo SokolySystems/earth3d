@@ -16,6 +16,7 @@ use self::document::{LayerShape, Node, read_layer, read_page};
 use super::error::CityModelError;
 use super::frame::translation_matrix;
 use super::plan::{PlannedTile, TilesetPlan, UpAxis};
+use super::survey::{ground_of, survey_level};
 use crate::http_cache::HttpCache;
 
 pub(super) use self::node::{NodeContent, convert_node, node_vertices};
@@ -147,6 +148,26 @@ impl Walk<'_> {
             children,
         }))
     }
+}
+
+/// Ground height of the planned scene, measured as the build's height survey measures a
+/// tileset: on the few nodes of the deepest level that covers the region with a handful.
+///
+/// # Errors
+///
+/// [`CityModelError`] when one of those nodes cannot be fetched or read.
+pub(super) fn scene_ground(
+    cache: &HttpCache,
+    plan: &TilesetPlan,
+    nodes: &I3sNodes,
+) -> Result<Option<f64>, CityModelError> {
+    let mut vertices = Vec::new();
+    for tile in survey_level(&plan.root) {
+        if let Some(node) = tile.content_url.as_deref().and_then(|url| nodes.get(url)) {
+            vertices.extend(node_vertices(cache, node)?);
+        }
+    }
+    Ok(ground_of(&vertices))
 }
 
 /// One node with a model, reached from the root of a scene layer.
