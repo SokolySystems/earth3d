@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - crates/earth3d-core/src/coverage/city_model.rs
+      - crates/earth3d-core/src/coverage/city_model/**
       - .github/workflows/city-models.yml
   workflow_dispatch:
 
