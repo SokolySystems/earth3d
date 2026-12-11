@@ -130,6 +130,24 @@ fn strasbourg_resolves_to_the_metropolitan_photomesh_with_its_mandatory_credit()
 }
 
 #[test]
+fn potsdam_resolves_to_the_brandenburg_survey_meshes_under_their_credit() {
+    assert_eq!(
+        ids(13.040, 52.392, 13.075, 52.410),
+        ["brandenburg-3d-meshes"]
+    );
+    let mesh = BRANDENBURG_3D_MESHES.layer(CityModelRole::Mesh);
+    assert_eq!(mesh.map(|l| l.delivery), Some(CityModelDelivery::Rehost));
+    assert!(
+        BRANDENBURG_3D_MESHES
+            .attribution
+            .contains("GeoBasis-DE/LGB")
+    );
+    assert!(BRANDENBURG_3D_MESHES.attribution.contains("dl-de/by-2-0"));
+    // Berlin lies inside the service's root and outside what it holds.
+    assert!(ids(13.38, 52.50, 13.42, 52.53).is_empty(), "Berlin");
+}
+
+#[test]
 fn every_registered_layer_fits_the_scene_without_a_vertical_correction() {
     // A layer drawn beside generated terrain must share its sea-level convention; only a
     // whole-scene mesh may carry true ellipsoidal heights.
