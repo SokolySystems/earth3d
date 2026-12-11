@@ -8,7 +8,8 @@ use super::HttpCache;
 const CALLERS: usize = 16;
 const BODY: &[u8] = b"one body for every caller";
 
-fn read_request(stream: &mut TcpStream) {
+/// Whether a whole request head arrived before the client closed the connection.
+fn read_request(stream: &mut TcpStream) -> bool {
     let mut seen = Vec::new();
     let mut byte = [0_u8; 1];
     while !seen.ends_with(b"\r\n\r\n") {
@@ -17,6 +18,7 @@ fn read_request(stream: &mut TcpStream) {
             _ => break,
         }
     }
+    seen.ends_with(b"\r\n\r\n")
 }
 
 /// Answers `CALLERS` requests only once every one of them has arrived, so all callers miss
@@ -82,5 +84,47 @@ fn callers_missing_on_one_url_together_all_get_the_body() {
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(left[0].ends_with(".bin"), "{left:?}");
     assert_eq!(cache.get_bytes(&url).expect("cached"), BODY);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Answers two requests, keeping each connection open for the next one, and returns how many
+/// connections the client needed for them.
+fn serve_two_keeping_alive(listener: &TcpListener) -> usize {
+    let (mut connections, mut served) = (0_usize, 0_usize);
+    while served < 2 {
+        let (mut stream, _) = listener.accept().expect("connection");
+        connections += 1;
+        while served < 2 && read_request(&mut stream) {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\n\r\n",
+                BODY.len()
+            );
+            stream.write_all(head.as_bytes()).expect("head");
+            stream.write_all(BODY).expect("body");
+            served += 1;
+        }
+    }
+    connections
+}
+
+#[test]
+fn header_probes_in_a_row_share_one_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/tile.bin", listener.local_addr().expect("addr"));
+    let server = thread::spawn(move || serve_two_keeping_alive(&listener));
+
+    let dir = std::env::temp_dir().join(format!("earth3d_http_probe_{}", std::process::id()));
+    let cache = HttpCache::new(&dir).expect("cache");
+    for _ in 0..2 {
+        let allowed = cache
+            .response_header(
+                &url,
+                ("Origin", "https://viewer.example.test"),
+                "Access-Control-Allow-Origin",
+            )
+            .expect("probe");
+        assert_eq!(allowed.as_deref(), Some("*"));
+    }
+    assert_eq!(server.join().expect("server"), 1);
     std::fs::remove_dir_all(&dir).ok();
 }

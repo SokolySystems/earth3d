@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,6 +21,8 @@ mod direct;
 
 const RANGE_BLOCK_SIZE: u64 = 262_144;
 const FETCH_ATTEMPTS: u32 = 3;
+/// The most of a probe's body read to free its connection; a larger one closes it instead.
+const PROBE_BODY_LIMIT: u64 = 16 * 1024 * 1024;
 /// Connections kept open to one host between requests. A crawl of one publisher from
 /// several threads would otherwise open a new TLS connection for most of its requests.
 const IDLE_CONNECTIONS_PER_HOST: usize = 8;
@@ -97,8 +99,9 @@ impl HttpCache {
     }
 
     /// Asks for `url` with one extra request header and returns the named response header.
-    /// The answer is neither cached nor read past its headers: what a server says to a given
-    /// request header is a fact about the server now, and bodies are wanted from the cache.
+    /// The answer is not cached: what a server says to a given request header is a fact about
+    /// the server now. Its body is read and dropped so the connection serves the next request;
+    /// a server that limits new connections otherwise refuses a run of these.
     ///
     /// # Errors
     ///
@@ -118,7 +121,13 @@ impl HttpCache {
                 url: url.to_string(),
                 reason: err.to_string(),
             })?;
-        Ok(answer.header(response).map(str::to_string))
+        let header = answer.header(response).map(str::to_string);
+        io::copy(
+            &mut answer.into_reader().take(PROBE_BODY_LIMIT),
+            &mut io::sink(),
+        )
+        .ok();
+        Ok(header)
     }
 
     /// Fetches `url` and parses UTF-8 text.
