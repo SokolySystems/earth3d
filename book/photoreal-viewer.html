@@ -3590,7 +3590,8 @@
         .setDRACOLoader(tileDecoders.draco)
         .setKTX2Loader(tileDecoders.ktx2)
         .setMeshoptDecoder(MeshoptDecoder)
-        .register(bareKtx2Textures);
+        .register(bareKtx2Textures)
+        .register(undeclaredUnlitMaterials);
     }
 
     // Some publishers point a texture straight at a KTX2 image without the KHR_texture_basisu
@@ -3606,6 +3607,18 @@
           return parser.loadTextureImage(index, texture.source, tileDecoders.ktx2);
         },
       };
+    }
+
+    // Some exporters mark materials KHR_materials_unlit without listing the extension in
+    // extensionsUsed; the stock loader then looks up a handler it never created and the tile
+    // fails. The mark is dropped where it is undeclared, before the loader reads the materials.
+    function undeclaredUnlitMaterials(parser) {
+      if (!parser.json.extensionsUsed?.includes("KHR_materials_unlit")) {
+        for (const material of parser.json.materials || []) {
+          if (material.extensions) delete material.extensions.KHR_materials_unlit;
+        }
+      }
+      return { name: "EARTH3D_undeclared_unlit_material" };
     }
 
     // A photomesh's texture is a photograph, light and shadow included, so it is drawn as
