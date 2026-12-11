@@ -12,6 +12,7 @@ use super::footprint::FootprintRaster;
 use super::frame::triangles_lon_lat;
 use super::frame::vec3;
 use super::glb::Gltf;
+use super::i3s::I3sNodes;
 use super::instances::{
     attach_instances, instance_transforms, instances_extent, instances_origin, read_instances,
 };
@@ -30,6 +31,8 @@ pub(super) struct ConvertContext<'a> {
     pub copyright: &'a str,
     /// The features left out of every tile, whole or in part.
     pub choice: &'a FeatureChoice,
+    /// The models of a scene layer's nodes, when the layer is published as I3S.
+    pub i3s: Option<&'a I3sNodes>,
 }
 
 /// A tile ready to write.

@@ -97,14 +97,27 @@ impl CityModelDelivery {
     }
 }
 
-/// One published 3D Tiles layer of a city model.
+/// The service format a publisher streams a layer in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CityModelFormat {
+    /// OGC 3D Tiles: `tileset_url` is the root `tileset.json`.
+    Tiles3d,
+    /// An OGC I3S scene layer of an integrated mesh: `tileset_url` is the layer's address
+    /// (`…/SceneServer/layers/0`). Viewers read 3D Tiles, so such a layer is always
+    /// rewritten ([`CityModelDelivery::Mirror`]).
+    I3s,
+}
+
+/// One published layer of a city model.
 #[derive(Clone, Copy, Debug)]
 pub struct CityModelLayer {
     /// What the layer shows.
     pub role: CityModelRole,
     /// How the layer reaches viewers.
     pub delivery: CityModelDelivery,
-    /// URL of the layer's root `tileset.json`.
+    /// The format the publisher streams.
+    pub format: CityModelFormat,
+    /// Address of the layer: its root `tileset.json`, or its I3S scene layer.
     pub tileset_url: &'static str,
     /// How many times coarser the tiles look than the geometric errors their publisher
     /// states: viewers divide their screen-error budget by it. `1.0` takes the publisher at
@@ -168,24 +181,28 @@ pub const ROTTERDAM_3D: CityModelSource = CityModelSource {
         CityModelLayer {
             role: CityModelRole::Buildings,
             delivery: CityModelDelivery::Mirror,
+            format: CityModelFormat::Tiles3d,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/a6aee273-9406-41c4-a504-de2a59f7d514/tileset.json",
             error_scale: 1.0,
         },
         CityModelLayer {
             role: CityModelRole::Bridges,
             delivery: CityModelDelivery::Mirror,
+            format: CityModelFormat::Tiles3d,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/69926a30-444d-46bb-995e-bb14b151d3ab/tileset.json",
             error_scale: 1.0,
         },
         CityModelLayer {
             role: CityModelRole::Trees,
             delivery: CityModelDelivery::Mirror,
+            format: CityModelFormat::Tiles3d,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/77256bbf-f240-45ac-8114-04d40d654431/tileset.json",
             error_scale: 1.0,
         },
         CityModelLayer {
             role: CityModelRole::Ground,
             delivery: CityModelDelivery::Mirror,
+            format: CityModelFormat::Tiles3d,
             tileset_url: "https://www.3drotterdam.nl/datasource-data/0025cb58-e0f5-4169-bb4c-5339a3bc2a7e/tileset.json",
             error_scale: 1.0,
         },
@@ -213,6 +230,7 @@ pub const GRAND_LYON_PHOTOMESH_2023: CityModelSource = CityModelSource {
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://data.grandlyon.com/files/grandlyon/2023/mesh/tileset.json",
         error_scale: 1.0,
     }],
@@ -241,6 +259,7 @@ pub const HELSINKI_3D_MESH_2024: CityModelSource = CityModelSource {
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://kartta.hel.fi/3d/mesh/Helsinki_2024/tileset.json",
         error_scale: 4.0,
     }],
@@ -263,6 +282,7 @@ pub const HAMBURG_3D_MESH_2022: CityModelSource = CityModelSource {
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://www.daten-hamburg.de/gdi3d/datasource-data/3D_Mesh_Cesium_2022/3Dtiles_reduziert-aufgeloest/tileset.json",
         error_scale: 1.0,
     }],
@@ -288,6 +308,7 @@ pub const HONG_KONG_3D_MESH: CityModelSource = CityModelSource {
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://data.map.gov.hk/api/3d-data/3dtiles/f2/tileset.json",
         error_scale: 4.0,
     }],
@@ -312,6 +333,7 @@ pub const STRASBOURG_PHOTOMESH_2022: CityModelSource = CityModelSource {
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://s3.eu-west-2.wasabisys.com/ems-sgct-photomaillage/ODACIT/EMS_PM2022/tileset.json",
         error_scale: 2.0,
     }],
@@ -336,6 +358,7 @@ pub const BRANDENBURG_3D_MESHES: CityModelSource = CityModelSource {
     layers: &[CityModelLayer {
         role: CityModelRole::Mesh,
         delivery: CityModelDelivery::Rehost,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://isk.geobasis-bb.de/geodienste/lgb/3d_sentinel/3dmeshes/tileset.json",
         error_scale: 1.0,
     }],

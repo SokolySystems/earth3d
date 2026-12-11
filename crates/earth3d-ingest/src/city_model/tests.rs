@@ -1,12 +1,13 @@
 mod check;
 mod fixtures;
+mod i3s;
 mod rehost;
 mod untextured;
 mod volumes;
 
 use earth3d_core::{
-    BuildingClass, BuildingRecord, CityModelDelivery, CityModelLayer, CityModelRole,
-    CityModelSource, GeoBbox, HeightReference, RoofShape, SourceTier,
+    BuildingClass, BuildingRecord, CityModelDelivery, CityModelFormat, CityModelLayer,
+    CityModelRole, CityModelSource, GeoBbox, HeightReference, RoofShape, SourceTier,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +44,7 @@ fn layer(role: CityModelRole, delivery: CityModelDelivery) -> CityModelLayer {
     CityModelLayer {
         role,
         delivery,
+        format: CityModelFormat::Tiles3d,
         tileset_url: "https://tiles.example.test/model/tileset.json",
         error_scale: 1.0,
     }

@@ -11,6 +11,7 @@ mod features;
 mod footprint;
 mod frame;
 mod glb;
+mod i3s;
 mod instances;
 mod legacy_gltf;
 mod merge;
@@ -30,8 +31,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use earth3d_core::{
-    BoundingVolume, BuildingRecord, CityModelLayer, CityModelRole, CityModelSource, GeoBbox,
-    TileContent, TilesetAsset, TilesetJson, TilesetTile,
+    BoundingVolume, BuildingRecord, CityModelFormat, CityModelLayer, CityModelRole,
+    CityModelSource, GeoBbox, TileContent, TilesetAsset, TilesetJson, TilesetTile,
 };
 use rayon::prelude::*;
 
@@ -43,6 +44,7 @@ pub use self::footprint::{
     FootprintRaster, drop_replaced_bridges, drop_replaced_buildings, drop_replaced_trees,
 };
 use self::frame::translation_matrix;
+use self::i3s::{I3sNodes, convert_node, plan_i3s};
 use self::plan::{PlannedTile, TilesetPlan, plan_mirror};
 pub use self::rehost::{RehostObject, RehostPlan, plan_rehost, point_index_at_copy, rehost_index};
 pub use self::untextured::UntexturedFeatures;
@@ -156,7 +158,7 @@ pub fn mirror_city_model_layer(
             ),
         ));
     }
-    let Some(plan) = plan_mirror(cache, layer.tileset_url, bbox)? else {
+    let Some((plan, i3s)) = planned(cache, layer, bbox)? else {
         return Ok(None);
     };
     reset_dir(layer_dir)?;
@@ -169,8 +171,13 @@ pub fn mirror_city_model_layer(
         layer_dir,
         copyright: source.attribution,
         choice: &FeatureChoice::default(),
+        i3s: i3s.as_ref(),
     };
-    let choice = pool.install(|| choose_for_layer(&survey_ctx, &contents, generated, ground))?;
+    // A scene layer's nodes are one surface with no features to choose among.
+    let choice = match i3s {
+        Some(_) => FeatureChoice::default(),
+        None => pool.install(|| choose_for_layer(&survey_ctx, &contents, generated, ground))?,
+    };
     let ctx = ConvertContext {
         choice: &choice,
         ..survey_ctx
@@ -193,6 +200,23 @@ pub fn mirror_city_model_layer(
     }))
 }
 
+/// The kept tree of `layer` over `bbox`, and the models of its nodes when the publisher
+/// streams I3S.
+fn planned(
+    cache: &HttpCache,
+    layer: &CityModelLayer,
+    bbox: GeoBbox,
+) -> Result<Option<(TilesetPlan, Option<I3sNodes>)>, CityModelError> {
+    Ok(match layer.format {
+        CityModelFormat::Tiles3d => {
+            plan_mirror(cache, layer.tileset_url, bbox)?.map(|plan| (plan, None))
+        }
+        CityModelFormat::I3s => {
+            plan_i3s(cache, layer.tileset_url, bbox)?.map(|p| (p.plan, Some(p.nodes)))
+        }
+    })
+}
+
 /// Converts and writes every tile in `contents`, returning what was written by content URL
 /// and the ground under the finest tiles' triangles, measured over `ground`.
 fn convert_tiles<'a>(
@@ -206,7 +230,11 @@ fn convert_tiles<'a>(
         .par_iter()
         .map(|&(url, finest, extent)| {
             let rel = tile_rel_path(tileset_url, url);
-            let Some(tile) = convert_tile(ctx, url, &rel, finest)? else {
+            let converted = match ctx.i3s.and_then(|nodes| nodes.get(url)) {
+                Some(node) => Some(convert_node(ctx.cache, node, ctx.copyright, finest)?),
+                None => convert_tile(ctx, url, &rel, finest)?,
+            };
+            let Some(tile) = converted else {
                 return Ok((url, None));
             };
             if let Ok(mut raster) = footprint.lock() {
