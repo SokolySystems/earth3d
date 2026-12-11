@@ -5,8 +5,11 @@
 
 pub(super) mod format;
 pub(super) mod rules;
+mod scene;
 
-use earth3d_core::{CityModelDelivery, CityModelLayer, CityModelRole, CityModelSource};
+use earth3d_core::{
+    CityModelDelivery, CityModelFormat, CityModelLayer, CityModelRole, CityModelSource,
+};
 
 use self::format::tile_format;
 use self::rules::{cors_allows, judge_coverage, judge_height, terrain_offset, viewer_reads};
@@ -127,6 +130,9 @@ pub(super) fn check_layer(
     source: &CityModelSource,
     layer: &CityModelLayer,
 ) -> LayerCheck {
+    if layer.format == CityModelFormat::I3s {
+        return scene::check_scene_layer(probes, source, layer);
+    }
     let mut out = LayerCheck::default();
     let url = layer.tileset_url;
     // Browsers read the publisher's server for an upstream layer always, and for a rehosted

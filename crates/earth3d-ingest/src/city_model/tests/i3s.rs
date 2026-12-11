@@ -7,12 +7,14 @@ use serde_json::{Value, json};
 
 use super::fixtures::{Offline, ecef, read_json};
 use super::{area, source};
+use crate::city_model::check::{CheckStatus, Probes, check_layer};
 use crate::city_model::error::CityModelError;
 use crate::city_model::frame::y_up_to_z_up;
 use crate::city_model::glb::Gltf;
 use crate::city_model::mirror_city_model_layer;
 use earth3d_core::{
-    CityModelDelivery, CityModelFormat, CityModelLayer, CityModelRole, HeightReference,
+    CityModelDelivery, CityModelFormat, CityModelLayer, CityModelRole, CityModelSource, GeoBbox,
+    HeightReference,
 };
 
 const LAYER: &str = "https://scene.example.test/rest/services/City/SceneServer/layers/0";
@@ -216,5 +218,64 @@ fn a_scene_layer_the_mirror_cannot_read_whole_is_refused() {
     assert!(
         matches!(refused, Err(CityModelError::Content { .. })),
         "{refused:?}"
+    );
+}
+
+const COVERAGE: [GeoBbox; 1] = [GeoBbox {
+    min_lon: 4.47,
+    min_lat: 51.90,
+    max_lon: 4.49,
+    max_lat: 51.92,
+}];
+
+fn checked(offline: &Offline, terrain_m: f64) -> Vec<(&'static str, CheckStatus)> {
+    let declared = CityModelSource {
+        coverage: &COVERAGE,
+        ..source(HeightReference::SeaLevelOnEllipsoid)
+    };
+    let check = check_layer(
+        &Probes {
+            cache: &offline.cache,
+            allow_origin: &|_| Ok(None),
+            terrain_m: &|_, _| Some(terrain_m),
+        },
+        &declared,
+        &scene_layer(),
+    );
+    check
+        .lines
+        .iter()
+        .map(|line| (line.name, line.status))
+        .collect()
+}
+
+#[test]
+fn the_registry_check_reads_a_scene_layer_as_a_build_would() {
+    use CheckStatus::{Fail, Pass, Skipped};
+    let offline = Offline::new("i3s_check");
+    seed(&offline, &layer_doc(4326, true), 6);
+    // The leaf's ground is at 12 m; no cross-origin question is asked of a mirrored layer.
+    assert_eq!(
+        checked(&offline, 11.0),
+        [
+            ("tileset", Pass),
+            ("coverage", Pass),
+            ("content", Pass),
+            ("height", Pass)
+        ]
+    );
+    // Sea-level heights are declared, yet the mesh stands 72 m above the terrain.
+    assert_eq!(checked(&offline, -60.0).last(), Some(&("height", Fail)));
+
+    let projected = Offline::new("i3s_check_projected");
+    seed(&projected, &layer_doc(3857, true), 6);
+    assert_eq!(
+        checked(&projected, 11.0),
+        [
+            ("tileset", Fail),
+            ("coverage", Skipped),
+            ("content", Skipped),
+            ("height", Skipped)
+        ]
     );
 }

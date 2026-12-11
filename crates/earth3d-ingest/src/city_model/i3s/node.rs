@@ -195,6 +195,29 @@ fn build_gltf(mesh: &Welded, jpeg: Option<&[u8]>, copyright: &str) -> Gltf {
     gltf
 }
 
+/// Every corner of the node as `(lon°, lat°, height)`.
+///
+/// # Errors
+///
+/// [`CityModelError`] when the geometry cannot be fetched or is shorter than it says.
+pub(in crate::city_model) fn node_vertices(
+    cache: &HttpCache,
+    node: &NodeContent,
+) -> Result<Vec<(f64, f64, f64)>, CityModelError> {
+    let bytes = cache.get_bytes(&node.geometry_url)?;
+    let (positions, _) = corner_runs(&bytes, node.layout, &node.geometry_url)?;
+    let [lon, lat, height] = node.center;
+    Ok(positions
+        .as_chunks::<POSITION_BYTES>()
+        .0
+        .iter()
+        .map(|position| {
+            let [x, y, z] = [0, 4, 8].map(|at| f64::from(f32_at(position, at).unwrap_or(0.0)));
+            (lon + x, lat + y, height + z)
+        })
+        .collect())
+}
+
 /// Converts the node described by `node`. `want_triangles` asks for its plan-view triangles.
 ///
 /// # Errors

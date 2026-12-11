@@ -18,7 +18,7 @@ use super::frame::translation_matrix;
 use super::plan::{PlannedTile, TilesetPlan, UpAxis};
 use crate::http_cache::HttpCache;
 
-pub(super) use self::node::{NodeContent, convert_node};
+pub(super) use self::node::{NodeContent, convert_node, node_vertices};
 
 /// The screen error, in pixels, at which 3D Tiles viewers replace a tile with its children.
 /// I3S states when to replace a node as a size on screen; the two meet at this figure.
@@ -146,6 +146,103 @@ impl Walk<'_> {
             grafted_url: None,
             children,
         }))
+    }
+}
+
+/// One node with a model, reached from the root of a scene layer.
+pub(super) struct SceneLeaf {
+    /// The extent the layer states, or the root node's when it states none.
+    pub extent: GeoBbox,
+    /// Nodes between the root and this one.
+    pub depth: usize,
+    pub url: String,
+    pub content: NodeContent,
+}
+
+fn metres_between(a: [f64; 3], (lon, lat): (f64, f64)) -> f64 {
+    let east = (a[0] - lon).to_radians() * a[1].to_radians().cos();
+    let north = (a[1] - lat).to_radians();
+    EQUATORIAL_RADIUS_M * east.hypot(north)
+}
+
+/// Walks the scene layer at `layer_url` from its root toward the centre of its extent and
+/// returns the last node with a model on the way. Below each node the walk takes the
+/// largest child whose sphere holds the centre, or the nearest when none does, so it ends
+/// on a node of ordinary size and not on a sliver.
+///
+/// # Errors
+///
+/// As [`plan_i3s`], and [`CityModelError::Unsupported`] when no node on the way has a model.
+pub(super) fn descend_scene(
+    cache: &HttpCache,
+    layer_url: &str,
+) -> Result<SceneLeaf, CityModelError> {
+    let layer_url = layer_url.trim_end_matches('/');
+    let world = GeoBbox {
+        min_lon: -180.0,
+        min_lat: -90.0,
+        max_lon: 180.0,
+        max_lat: 90.0,
+    };
+    let mut walk = Walk {
+        cache,
+        layer_url,
+        bbox: world,
+        shape: read_layer(cache, layer_url)?,
+        pages: HashMap::new(),
+        nodes: HashMap::new(),
+    };
+    let root = walk.node(0)?;
+    let extent = walk
+        .shape
+        .extent
+        .unwrap_or_else(|| region_extent(sphere_region(root.obb.center, root.obb.radius())));
+    let centre = extent.center();
+    let target = (centre.lon, centre.lat);
+    let (mut index, mut node, mut depth) = (0, root, 0_usize);
+    let mut found = None;
+    loop {
+        if let Some(mesh) = &node.mesh {
+            let content = walk.shape.content(layer_url, node.obb.center, mesh)?;
+            found = Some((depth, format!("{layer_url}/nodes/{index}"), content));
+        }
+        let mut next: Option<(usize, Node, (bool, f64))> = None;
+        for child in &node.children {
+            let candidate = walk.node(*child)?;
+            let away = metres_between(candidate.obb.center, target);
+            let radius = candidate.obb.radius();
+            // Holding the centre beats not holding it; then the larger sphere, or the nearer.
+            let rank = if away <= radius {
+                (true, radius)
+            } else {
+                (false, -away)
+            };
+            if next.as_ref().is_none_or(|(_, _, best)| rank > *best) {
+                next = Some((*child, candidate, rank));
+            }
+        }
+        let Some((child, candidate, _)) = next else {
+            break;
+        };
+        (index, node, depth) = (child, candidate, depth.wrapping_add(1));
+    }
+    let (depth, url, content) = found.ok_or_else(|| {
+        CityModelError::unsupported(layer_url, "a scene layer with no model toward its centre")
+    })?;
+    Ok(SceneLeaf {
+        extent,
+        depth,
+        url,
+        content,
+    })
+}
+
+fn region_extent(region: [f64; 6]) -> GeoBbox {
+    GeoBbox {
+        min_lon: region[0].to_degrees(),
+        min_lat: region[1].to_degrees(),
+        max_lon: region[2].to_degrees(),
+        max_lat: region[3].to_degrees(),
     }
 }
 

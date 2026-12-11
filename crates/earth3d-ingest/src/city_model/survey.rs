@@ -92,16 +92,19 @@ pub(super) fn ground_height(
     tile: &PlannedTile,
     up_axis: UpAxis,
 ) -> Result<Option<f64>, CityModelError> {
-    let mut heights: Vec<f64> = tile_vertices(cache, tile, up_axis)?
-        .iter()
-        .map(|v| v.2)
-        .collect();
-    if heights.is_empty() {
-        return Ok(None);
-    }
+    Ok(ground_of(&tile_vertices(cache, tile, up_axis)?))
+}
+
+/// The height taken as ground among `vertices` `(lon°, lat°, height)`: a low percentile, so
+/// roofs and canopy above it and stray points below it do not move it. `None` without
+/// vertices.
+pub(super) fn ground_of(vertices: &[(f64, f64, f64)]) -> Option<f64> {
+    let mut heights: Vec<f64> = vertices.iter().map(|v| v.2).collect();
     heights.sort_by(f64::total_cmp);
     let rank = (heights.len() as f64 * GROUND_PERCENTILE) as usize;
-    Ok(heights.get(rank.min(heights.len() - 1)).copied())
+    heights
+        .get(rank.min(heights.len().saturating_sub(1)))
+        .copied()
 }
 
 /// Ellipsoidal height of the ground at `(lon, lat)`, measured on the layer's finest planned

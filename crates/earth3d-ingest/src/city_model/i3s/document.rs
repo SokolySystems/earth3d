@@ -1,6 +1,7 @@
 //! The scene-layer and node-page documents of an I3S service, and what of them a mirror
 //! supports.
 
+use earth3d_core::GeoBbox;
 use serde::Deserialize;
 
 use super::node::{Layout, NodeContent};
@@ -24,6 +25,16 @@ struct LayerDoc {
     material_definitions: Vec<MaterialDefinition>,
     #[serde(rename = "textureSetDefinitions", default)]
     texture_set_definitions: Vec<TextureSet>,
+    #[serde(rename = "fullExtent")]
+    full_extent: Option<FullExtent>,
+}
+
+#[derive(Deserialize)]
+struct FullExtent {
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
 }
 
 #[derive(Deserialize)]
@@ -156,6 +167,8 @@ struct Geometry {
 /// What a layer's definitions say about every node's files.
 pub(super) struct LayerShape {
     pub nodes_per_page: usize,
+    /// The extent the layer states for itself, in degrees.
+    pub extent: Option<GeoBbox>,
     /// Per geometry definition, the layout of its uncompressed buffer when it has one.
     layouts: Vec<Option<Layout>>,
     /// Per material definition, the name of its JPEG texture when it has one.
@@ -266,6 +279,9 @@ pub(super) fn read_layer(cache: &HttpCache, layer_url: &str) -> Result<LayerShap
     }
     Ok(LayerShape {
         nodes_per_page: pages.nodes_per_page,
+        extent: doc
+            .full_extent
+            .and_then(|e| GeoBbox::new(e.xmin, e.ymin, e.xmax, e.ymax)),
         layouts: doc.geometry_definitions.iter().map(layout_of).collect(),
         textures,
     })
