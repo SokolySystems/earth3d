@@ -147,6 +147,7 @@ fn a_scene_layer_is_mirrored_as_tiles_standing_where_its_nodes_do() {
         .expect("nodes over the area");
 
     assert_eq!(mirrored.tile_count, 2);
+    assert_eq!(mirrored.ground_height_m, Some(LEAF[2]));
     assert!(mirrored.footprint.covers(LEAF[0] + 3e-5, LEAF[1] + 3e-5));
     assert!(!mirrored.footprint.covers(4.4850, 51.9150));
 

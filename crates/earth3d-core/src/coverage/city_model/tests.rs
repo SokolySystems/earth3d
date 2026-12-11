@@ -29,7 +29,11 @@ fn every_source_names_its_terms_and_serves_https_tilesets_once_per_role() {
         assert!(!source.coverage.is_empty(), "{}", source.id);
         for (i, layer) in source.layers.iter().enumerate() {
             assert!(layer.tileset_url.starts_with("https://"), "{}", source.id);
-            assert!(layer.tileset_url.ends_with(".json"), "{}", source.id);
+            let address = match layer.format {
+                CityModelFormat::Tiles3d => ".json",
+                CityModelFormat::I3s => "/SceneServer/layers/0",
+            };
+            assert!(layer.tileset_url.ends_with(address), "{}", source.id);
             let same_role = source
                 .layers
                 .iter()
@@ -238,15 +242,20 @@ fn object_layers_are_mirrored_and_whole_scene_meshes_are_not() {
     // Dropping the generated buildings, bridges and trees a layer covers needs the layer's
     // triangles, which only a converted layer has; an object layer delivered any other way
     // would be drawn on top of the generated one. A mesh is published as the viewer reads
-    // it, and the converter places nothing on true ellipsoidal heights.
+    // it, and the converter places nothing on true ellipsoidal heights; only a mesh in a
+    // format the viewer does not read is converted.
     for source in CITY_MODEL_SOURCES {
         for layer in source.layers {
             let whole_scene = layer.role == CityModelRole::Mesh;
             let converted = layer.delivery == CityModelDelivery::Mirror;
+            let unread_by_viewers = layer.format == CityModelFormat::I3s;
             assert_eq!(
-                converted, !whole_scene,
+                converted,
+                !whole_scene || unread_by_viewers,
                 "{}: {:?} layer delivered as {:?}",
-                source.id, layer.role, layer.delivery
+                source.id,
+                layer.role,
+                layer.delivery
             );
         }
     }
@@ -292,4 +301,27 @@ fn a_layer_streamed_as_i3s_is_always_rewritten_for_viewers() {
             );
         }
     }
+}
+
+#[test]
+fn central_melbourne_resolves_to_the_citys_scene_layer_under_its_credit() {
+    assert_eq!(
+        ids(144.960, -37.819, 144.9715, -37.810),
+        [MELBOURNE_CBD_PHOTOMESH_2020.id]
+    );
+    let mesh = MELBOURNE_CBD_PHOTOMESH_2020
+        .layer(CityModelRole::Mesh)
+        .expect("mesh");
+    assert_eq!(mesh.format, CityModelFormat::I3s);
+    assert_eq!(mesh.delivery, CityModelDelivery::Mirror);
+    // CC BY asks that the creator be named.
+    assert!(
+        MELBOURNE_CBD_PHOTOMESH_2020
+            .attribution
+            .contains("City of Melbourne")
+    );
+    assert!(
+        ids(144.99, -37.80, 145.00, -37.79).is_empty(),
+        "east of the layer"
+    );
 }

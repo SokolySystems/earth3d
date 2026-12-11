@@ -20,6 +20,7 @@ Generated 3D building archives (`PMTiles`, `OGC 3D Tiles`, `.3tz`, `.glb`), ML g
 | **GeoBasis-DE/LGB (3D-Meshes Brandenburg)** | Datenlizenz Deutschland Namensnennung 2.0 | Whole-scene mesh of Potsdam, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **CRAIG (Photomaillage 3D - Auvergne-Rhône-Alpes - 2021)** | Licence Ouverte v2.0 (Etalab) | Whole-scene photomeshes of Saint-Étienne, Vichy, Clermont-Ferrand and ten further towns, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
 | **Lands Department, Hong Kong SAR Government (3D Visualisation Map)** | DATA.GOV.HK Terms and Conditions (reuse and redistribution with attribution and an ownership notice) | Whole-scene photomesh, the publisher's 3D Tiles files copied unchanged (`--sources city-model`) |
+| **City of Melbourne (3D Textured Mesh (Photomesh) 2020)** | CC BY 4.0 | Whole-scene photomesh of the central business district, the publisher's I3S scene layer rewritten as glTF tiles (`--sources city-model`) |
 | **Future Tier 0–2 Sources** | `CC BY 4.0` / `GPL-2.0-or-later` | TU Delft `roofer`, 3DBAG, FlightGear Scenery Models |
 
 For complete credits covering upstream datasets, rendering engines (`maplibre-rs-experimental`, MapLibre GL JS), open specifications (`PMTiles`, MVT 2.1, OGC 3D Tiles 1.1), and Rust crates, see [Credits & Attribution](./credits.md).

@@ -364,6 +364,30 @@ pub const BRANDENBURG_3D_MESHES: CityModelSource = CityModelSource {
     }],
 };
 
+/// The City of Melbourne's photomesh of its central business district, flown in May 2020
+/// at 2 cm and streamed as an I3S scene layer with heights on the Australian Height Datum.
+/// The coverage box is the extent the layer states.
+pub const MELBOURNE_CBD_PHOTOMESH_2020: CityModelSource = CityModelSource {
+    id: "melbourne-cbd-photomesh-2020",
+    coverage: &[GeoBbox {
+        min_lon: 144.944,
+        min_lat: -37.819,
+        max_lon: 144.982,
+        max_lat: -37.807,
+    }],
+    license: "CC BY 4.0",
+    attribution: "City of Melbourne, 3D Textured Mesh (Photomesh) 2020 (CC BY 4.0)",
+    reference: "https://data.melbourne.vic.gov.au/explore/dataset/city-of-melbourne-3d-textured-mesh-photomesh-2020/information/",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Mirror,
+        format: CityModelFormat::I3s,
+        tileset_url: "https://tiles.arcgis.com/tiles/KGdHCCUjGBpOPPac/arcgis/rest/services/CBD_WGS84/SceneServer/layers/0",
+        error_scale: 1.0,
+    }],
+};
+
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
@@ -373,6 +397,7 @@ pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     HONG_KONG_3D_MESH,
     STRASBOURG_PHOTOMESH_2022,
     BRANDENBURG_3D_MESHES,
+    MELBOURNE_CBD_PHOTOMESH_2020,
     craig::CRAIG_CLERMONT_PHOTOMESH_2021,
     craig::CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
     craig::CRAIG_VICHY_PHOTOMESH_2021,

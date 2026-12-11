@@ -103,7 +103,8 @@ pub(super) fn take_mirrored(
         CityModelRole::Buildings => out.replaced.buildings = Some(mirrored.footprint),
         CityModelRole::Bridges => out.replaced.bridges = Some(mirrored.footprint),
         CityModelRole::Trees => out.replaced.tree_tiles = mirrored.tile_extents,
-        CityModelRole::Ground | CityModelRole::Mesh => {}
+        CityModelRole::Mesh => out.mesh_ground_m = mirrored.ground_height_m,
+        CityModelRole::Ground => {}
     }
     Ok(())
 }
