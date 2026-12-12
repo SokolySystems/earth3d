@@ -1,6 +1,8 @@
 // Example module for the vendored map engine: engine/index.html?example=../region-map.js
 // Shows one built region from data/catalog.json with its generated style and adds a region
-// switcher listing every built region. Query: region=<id>, theme=facade|height|tier.
+// switcher listing every built region. Query: region=<id>, theme=facade|height|tier,
+// buildings=mesh to draw the region's building meshes, which needs an engine build that
+// decodes MapLibre Tiles; without it the footprints are extruded.
 
 const SITE_ROOT = new URL("./", import.meta.url);
 const params = new URLSearchParams(location.search);
@@ -39,13 +41,32 @@ function resolveStyleUrls(style, styleUrl) {
   return style;
 }
 
+// Mesh tiles carry each building's own roof shape, which an extrusion flattens. Their
+// features repeat the height and colours of the `buildings` layer but not the source tier,
+// so that theme keeps the extrusions.
+function meshLayer(base, theme) {
+  return {
+    id: "buildings-meshes",
+    type: "mesh",
+    source: "building-meshes",
+    "source-layer": "landmarks",
+    minzoom: base.minzoom ?? 0,
+    paint: { "mesh-color": ["match", ["get", "part"], "roof", theme.roof ?? theme.wall, theme.wall] },
+  };
+}
+
 // The engine shades walls and roofs as separate parts of an extrusion; the generated style
-// carries one standard fill-extrusion layer, split here.
-function applyTheme(style, themeId) {
+// carries one standard fill-extrusion layer, split here, or replaced by the region's meshes.
+function applyTheme(style, themeId, meshUrl) {
   const theme = THEMES[themeId] ?? THEMES.facade;
   const at = style.layers.findIndex((layer) => layer.id === "buildings");
   if (at < 0) return style;
   const base = style.layers[at];
+  if (meshUrl && theme !== THEMES.tier && params.get("buildings") === "mesh") {
+    style.sources["building-meshes"] = { type: "vector", url: "pmtiles://" + meshUrl };
+    style.layers.splice(at, 1, meshLayer(base, theme));
+    return style;
+  }
   const part = (id, name, colour) => ({
     ...base,
     id,
@@ -72,7 +93,8 @@ async function loadBuiltRegions() {
 
 async function loadRegionStyle(entry, themeId) {
   const styleUrl = absolute(entry.urls.style, SITE_ROOT);
-  return applyTheme(resolveStyleUrls(await fetchJson(styleUrl), styleUrl), themeId);
+  const meshUrl = entry.urls.mesh_pmtiles && absolute(entry.urls.mesh_pmtiles, SITE_ROOT);
+  return applyTheme(resolveStyleUrls(await fetchJson(styleUrl), styleUrl), themeId, meshUrl);
 }
 
 const EMPTY_STYLE = {
