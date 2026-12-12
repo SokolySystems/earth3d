@@ -8,6 +8,7 @@ mod container;
 mod convert;
 mod documents;
 mod error;
+mod estimate;
 mod features;
 mod footprint;
 mod frame;
@@ -42,6 +43,7 @@ use self::convert::{ConvertContext, ConvertedTile, convert_tile};
 use self::documents::{MAX_DOCUMENT_TILES, split_documents};
 pub use self::error::CityModelError;
 use self::error::{io_error, reset_dir};
+pub use self::estimate::{SceneEstimate, estimate_scene_layer};
 pub use self::footprint::{
     FootprintRaster, drop_replaced_bridges, drop_replaced_buildings, drop_replaced_trees,
 };

@@ -1,12 +1,15 @@
 //! `city-models-check`: asks the publishers of the registered city models whether their
 //! services are still what the registry says, before a region build is the one to find out.
 
+mod estimate;
+
 use std::path::{Path, PathBuf};
 
 use clap::{Arg, ArgMatches, Command};
 use earth3d_core::{CITY_MODEL_SOURCES, CityModelLayer, CityModelSource};
 use earth3d_ingest::{CheckStatus, HttpCache, LayerCheck, check_city_model_layer};
 
+pub(crate) use self::estimate::{cmd_scene_layer_estimate_def, run_scene_layer_estimate};
 use crate::cmd_build::adopts_city_model_role;
 use crate::error::CliError;
 

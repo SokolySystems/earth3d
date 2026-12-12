@@ -267,6 +267,19 @@ fn region_extent(region: [f64; 6]) -> GeoBbox {
     }
 }
 
+/// The extent the scene layer at `layer_url` states for itself, in degrees.
+///
+/// # Errors
+///
+/// [`CityModelError`] when the layer cannot be fetched, and [`CityModelError::Unsupported`]
+/// for a layer the mirror does not read.
+pub(super) fn scene_extent(
+    cache: &HttpCache,
+    layer_url: &str,
+) -> Result<Option<GeoBbox>, CityModelError> {
+    Ok(read_layer(cache, layer_url.trim_end_matches('/'))?.extent)
+}
+
 /// Plans the nodes of the scene layer at `layer_url` that lie over `bbox`. Returns `None`
 /// when no node with a model does.
 ///
