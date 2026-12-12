@@ -11,7 +11,34 @@ use crate::http_cache::HttpCache;
 const WGS84_WKID: u32 = 4326;
 /// Web Mercator, under its current code and the one older services still state.
 const WEB_MERCATOR_WKIDS: [u32; 2] = [3857, 102_100];
-const LOD_METRIC: &str = "maxScreenThresholdSQ";
+
+/// What a node's `lodThreshold` says about its bounding sphere on screen at the moment the
+/// node gives way to its children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LodMeasure {
+    /// The sphere's area, in square pixels (`maxScreenThresholdSQ`).
+    Area,
+    /// The sphere's diameter, in pixels (`maxScreenThreshold`).
+    Diameter,
+}
+
+impl LodMeasure {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "maxScreenThresholdSQ" => Some(Self::Area),
+            "maxScreenThreshold" => Some(Self::Diameter),
+            _ => None,
+        }
+    }
+
+    /// The sphere's diameter on screen, in pixels, for a node stating `threshold`.
+    pub(super) fn diameter_pixels(self, threshold: f64) -> f64 {
+        match self {
+            Self::Area => (threshold / (std::f64::consts::PI * 0.25)).sqrt(),
+            Self::Diameter => threshold,
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct LayerDoc {
@@ -209,6 +236,8 @@ struct Geometry {
 /// What a layer's definitions say about every node's files.
 pub(super) struct LayerShape {
     pub nodes_per_page: usize,
+    /// What the layer's nodes state as their threshold.
+    pub lod: LodMeasure,
     /// The coordinates the layer's boxes and positions are written in.
     pub frame: Frame,
     /// The extent the layer states for itself, in degrees.
@@ -309,9 +338,9 @@ pub(super) fn read_layer(cache: &HttpCache, layer_url: &str) -> Result<LayerShap
     let Some(pages) = doc.node_pages else {
         return refuse("a scene layer without node pages");
     };
-    if pages.lod_metric != LOD_METRIC {
-        return refuse("a level-of-detail measure other than maxScreenThresholdSQ");
-    }
+    let Some(lod) = LodMeasure::named(&pages.lod_metric) else {
+        return refuse("a level-of-detail measure that is not a screen size of the node's sphere");
+    };
     let has_texture = doc
         .material_definitions
         .iter()
@@ -326,6 +355,7 @@ pub(super) fn read_layer(cache: &HttpCache, layer_url: &str) -> Result<LayerShap
     }
     Ok(LayerShape {
         nodes_per_page: pages.nodes_per_page,
+        lod,
         frame,
         extent: doc.full_extent.and_then(|e| {
             let [west, south, _] = frame.place([e.xmin, e.ymin, 0.0], [0.0; 3]);
