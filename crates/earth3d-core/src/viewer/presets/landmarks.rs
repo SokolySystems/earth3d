@@ -185,6 +185,10 @@ fn farthest_pair(pts: &[LonLat]) -> Option<(LonLat, LonLat)> {
     Some((a, far(a)?))
 }
 
+/// Smallest water body that makes a waterfront (square metres). A fountain or an ornamental
+/// pond is lost among the buildings at the distance the view is taken from.
+const MIN_WATERFRONT_AREA_M2: f64 = 5_000.0;
+
 /// Least distance a waterfront view's shore keeps from the region's edge (metres). A shore
 /// nearer than this has its water outside the region, and the view frames the region's rim.
 const MIN_SHORE_INSET_M: f64 = 60.0;
@@ -215,6 +219,7 @@ pub(super) fn waterfront(
     let mut candidates: Vec<&WaterPolygon> = waters
         .iter()
         .filter(|w| w.polygon.bbox().is_some_and(|b| b.intersects(&bbox)))
+        .filter(|w| w.polygon.area_m2() >= MIN_WATERFRONT_AREA_M2)
         .collect();
     candidates.sort_by(|a, b| b.polygon.area_m2().total_cmp(&a.polygon.area_m2()));
     // Large water bodies often reach the region only via a far-away edge; take the largest

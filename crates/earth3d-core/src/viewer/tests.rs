@@ -312,3 +312,22 @@ fn a_river_that_only_grazes_the_region_edge_gets_no_waterfront_view() {
     let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["overview"]);
 }
+
+#[test]
+fn a_fountain_in_the_middle_of_the_region_is_no_waterfront() {
+    let mut fountain = seine();
+    // About 22 m by 22 m, at the centre of the region.
+    fountain.polygon.exterior = vec![
+        ll(2.3450, 48.8590),
+        ll(2.3453, 48.8590),
+        ll(2.3453, 48.8592),
+        ll(2.3450, 48.8592),
+    ];
+    let features = PresetFeatures {
+        waters: core::slice::from_ref(&fountain),
+        ..PresetFeatures::default()
+    };
+    let presets = auto_camera_presets(paris(), &[], features);
+    let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["overview"]);
+}
