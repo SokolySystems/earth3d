@@ -388,6 +388,32 @@ pub const MELBOURNE_CBD_PHOTOMESH_2020: CityModelSource = CityModelSource {
     }],
 };
 
+/// Riga's reality model of its historic centre, flown in August and September 2022 at 2 cm
+/// and streamed by the municipality as I3S scene layers in Web Mercator, one per part of the
+/// centre. This is the part south-east of the old town, around the railway station and the
+/// central market; the coverage box is the extent the layer states, which the mesh fills
+/// only south-east of a diagonal edge. The same model is offered for download as open data.
+pub const RIGA_REALITY_MODEL_2022: CityModelSource = CityModelSource {
+    id: "riga-reality-model-2022",
+    coverage: &[GeoBbox {
+        min_lon: 24.109,
+        min_lat: 56.936,
+        max_lon: 24.130,
+        max_lat: 56.951,
+    }],
+    license: "CC BY 4.0",
+    attribution: "Rīgas valstspilsētas pašvaldība, Rīgas realitātes modelis 2022 (CC BY 4.0)",
+    reference: "https://georiga.eu/atvertie-dati/lidar-punktu-makonis/",
+    height_reference: HeightReference::SeaLevelOnEllipsoid,
+    layers: &[CityModelLayer {
+        role: CityModelRole::Mesh,
+        delivery: CityModelDelivery::Mirror,
+        format: CityModelFormat::I3s,
+        tileset_url: "https://tiles-eu1.arcgis.com/JzVauvrMa89dBJ9D/arcgis/rest/services/region_4_11122023_WGS/SceneServer/layers/0",
+        error_scale: 1.0,
+    }],
+};
+
 /// All registered city models.
 pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     ROTTERDAM_3D,
@@ -398,6 +424,7 @@ pub const CITY_MODEL_SOURCES: &[CityModelSource] = &[
     STRASBOURG_PHOTOMESH_2022,
     BRANDENBURG_3D_MESHES,
     MELBOURNE_CBD_PHOTOMESH_2020,
+    RIGA_REALITY_MODEL_2022,
     craig::CRAIG_CLERMONT_PHOTOMESH_2021,
     craig::CRAIG_SAINT_ETIENNE_PHOTOMESH_2021,
     craig::CRAIG_VICHY_PHOTOMESH_2021,
