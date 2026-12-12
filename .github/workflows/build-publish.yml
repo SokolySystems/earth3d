@@ -2,8 +2,9 @@ name: Build & Publish 3D Tiles
 
 # Fans out over the region list (regions.json): one region.yml run per region, then one
 # serialised job that recompiles the catalog, styles and TileJSON from the manifests found in
-# the store. Dispatch with `slugs` to publish a subset, or with `bbox` + one new slug for an
-# ad-hoc region.
+# the store. A push that changes only the region list rebuilds the entries it added or edited;
+# any other push rebuilds every region. Dispatch with `slugs` to publish a subset, or with
+# `bbox` + one new slug for an ad-hoc region.
 
 on:
   workflow_dispatch:
@@ -58,6 +59,9 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The commit before the push is read to tell which regions it changed.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -69,8 +73,15 @@ jobs:
         env:
           SLUGS: ${{ inputs.slugs }}
           BBOX: ${{ inputs.bbox }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git show "$BEFORE:regions.json" > "$RUNNER_TEMP/regions-before.json" 2>/dev/null || true
+            SLUGS="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" \
+              | ./scripts/regions-to-rebuild.sh "$RUNNER_TEMP/regions-before.json" regions.json)"
+            echo "Regions this push changed: \`${SLUGS:-all}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -n "$BBOX" ]; then
             if ! printf '%s' "$SLUGS" | grep -Eq '^[a-z0-9][a-z0-9-]{0,63}$'; then
               echo "::error::an ad-hoc bbox build needs exactly one slug of lowercase letters, digits and '-'"
