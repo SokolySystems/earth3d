@@ -132,3 +132,19 @@ fn vector_scope_serves_only_the_archive_and_the_manifest() {
         Some(ServeScope::Vector)
     );
 }
+
+#[test]
+fn building_meshes_are_written_only_for_an_entry_that_asks() {
+    let plain =
+        list_of(r#"{"slug": "a", "bbox": [4.47, 51.91, 4.49, 51.92], "sources": ["overture"]}"#)
+            .expect("list");
+    assert!(!plain.regions[0].building_meshes);
+    let json = serde_json::to_string(&plain.regions[0]).expect("json");
+    assert!(!json.contains("building_meshes"), "{json}");
+
+    let asked = list_of(
+        r#"{"slug": "a", "bbox": [4.47, 51.91, 4.49, 51.92], "sources": ["overture"], "building_meshes": true}"#,
+    )
+    .expect("list");
+    assert!(asked.regions[0].building_meshes);
+}

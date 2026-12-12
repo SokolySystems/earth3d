@@ -4,11 +4,13 @@ Regions are built in GitHub Actions and served from Cloudflare R2 (or any S3-com
 
 ## The region list
 
-[`regions.json`](https://github.com/SokolySystems/earth3d/blob/main/regions.json) declares every published place. An entry is a `slug`, either a preset `region` or a `bbox` (`[west, south, east, north]`), its `sources`, and optionally `clip_polygon`, `min_zoom` / `max_zoom` and `serve`:
+[`regions.json`](https://github.com/SokolySystems/earth3d/blob/main/regions.json) declares every published place. An entry is a `slug`, either a preset `region` or a `bbox` (`[west, south, east, north]`), its `sources`, and optionally `clip_polygon`, `min_zoom` / `max_zoom`, `building_meshes` and `serve`:
 
 - `serve: "full"` (default) publishes vector tiles, 3D Tiles, the `.3tz` archive, trees, the viewer page and the manifest;
 - `serve: "streaming"` leaves out the `.3tz` archive, the ML export and the viewer page;
 - `serve: "vector"` publishes the vector tile archive and the manifest only, for a context region shown on the 2D map.
+
+`building_meshes: true` also writes `landmarks.pmtiles` (`--building-meshes` on a direct build); it adds roughly a kilobyte per building.
 
 Adding a place is adding an entry. `earth3d regions-plan` validates the list and prints the job matrix; `earth3d build-region --from regions.json --slug <slug>` builds an entry with the flags it records. `scripts/check-book-generated.sh` fails if a workflow carries region flags of its own.
 
@@ -37,7 +39,7 @@ Everything a client needs is under `<prefix>/` and described by standard formats
 | `data/coverage_regions.geojson` | Region footprints and centre points as GeoJSON |
 | `<slug>/manifest.json` | Bounds, sources and licences, artifacts with SHA-256, `vector_layers` with their attributes, viewer hints |
 | `<slug>/buildings.pmtiles` | PMTiles v3 archive of Mapbox Vector Tiles, read with HTTP range requests |
-| `<slug>/landmarks.pmtiles` | PMTiles v3 archive of MapLibre Tiles (MLT v2) with one `landmarks` mesh layer: each building as triangles with its roof, heights relative to the ground, for a map engine with a `mesh` layer |
+| `<slug>/landmarks.pmtiles` | For a region with `building_meshes`: PMTiles v3 archive of MapLibre Tiles (MLT v2) with one `landmarks` mesh layer, each building as triangles with its roof, heights relative to the ground, for a map engine with a `mesh` layer |
 | `tilejson/<slug>.json` | TileJSON 3.0.0 of that archive (`vector_layers`, bounds, zooms) |
 | `styles/<slug>.json` | MapLibre Style Specification document drawing the region |
 | `<slug>/3dtiles/tileset.json` | OGC 3D Tiles 1.1 with glTF 2.0 binary content (`KHR_mesh_quantization`) |

@@ -133,5 +133,6 @@ pub(crate) fn run_build_from_list(
         exclude_bbox_csv: None,
         min_height_m: 0.0,
         clip_polygon: spec.clip_polygon.as_deref(),
+        building_meshes: spec.building_meshes || m.get_flag("building-meshes"),
     })
 }

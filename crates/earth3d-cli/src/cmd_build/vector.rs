@@ -108,16 +108,16 @@ pub(super) fn build_region_pmtiles(
 /// File name of a region's archive of building mesh tiles.
 pub(super) const MESH_ARCHIVE: &str = "landmarks.pmtiles";
 
-/// Writes the region's two tile archives: the vector tiles of every layer, and the buildings
-/// as MLT v2 mesh tiles for a map engine that draws roofs and solids rather than extruded
-/// footprints.
+/// Writes the region's tile archives: the vector tiles of every layer and, when `meshes` is
+/// set, the buildings as MLT v2 mesh tiles for a map engine that draws roofs and solids
+/// rather than extruded footprints.
 pub(super) fn build_region_archives(
     (region_id, attribution): (&str, &str),
     bbox: GeoBbox,
     zoom: (u8, u8),
     (fused, overlays): (&[BuildingRecord], &RegionOverlays),
-    out_dir: &Path,
-) -> Result<(PmtilesBuildStats, PmtilesBuildStats), CliError> {
+    (out_dir, meshes): (&Path, bool),
+) -> Result<(PmtilesBuildStats, Option<PmtilesBuildStats>), CliError> {
     let vector = build_region_pmtiles(
         (region_id, attribution),
         bbox,
@@ -126,10 +126,13 @@ pub(super) fn build_region_archives(
         overlays,
         &out_dir.join("buildings.pmtiles"),
     )?;
+    if !meshes {
+        return Ok((vector, None));
+    }
     let cfg = MeshTilesConfig::new(
         format!("earth3d {region_id} building meshes"),
         attribution.to_string(),
     );
     let meshes = build_mesh_archive(fused, bbox, &cfg, &out_dir.join(MESH_ARCHIVE))?;
-    Ok((vector, meshes))
+    Ok((vector, Some(meshes)))
 }

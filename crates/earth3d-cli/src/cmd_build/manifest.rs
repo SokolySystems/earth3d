@@ -21,7 +21,7 @@ pub(super) struct ManifestInputs<'a> {
     pub airport_clipped: usize,
     pub network: NetworkStats,
     pub pm_stats: &'a PmtilesBuildStats,
-    pub mesh_stats: &'a PmtilesBuildStats,
+    pub mesh_stats: Option<&'a PmtilesBuildStats>,
     pub tz_stats: &'a Tiles3dBuildStats,
     pub ml_size: u64,
     pub ml_sha: String,
@@ -123,6 +123,14 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string());
     let max_height_m = inp.fused.iter().map(|b| b.height_m).fold(0.0_f32, f32::max);
     let bbox = inp.bbox;
+    let mesh_artifact = inp.mesh_stats.map(|stats| {
+        artifact(
+            ArtifactKind::MeshPmtiles,
+            MESH_ARCHIVE,
+            stats.size_bytes,
+            stats.sha256_hex.clone(),
+        )
+    });
     RegionManifest {
         schema_version: 2,
         region_id: inp.region_id.to_string(),
@@ -138,12 +146,6 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
                 "buildings.pmtiles",
                 inp.pm_stats.size_bytes,
                 inp.pm_stats.sha256_hex.clone(),
-            ),
-            artifact(
-                ArtifactKind::MeshPmtiles,
-                MESH_ARCHIVE,
-                inp.mesh_stats.size_bytes,
-                inp.mesh_stats.sha256_hex.clone(),
             ),
             artifact(
                 ArtifactKind::Tileset3tz,
@@ -163,7 +165,10 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
                 inp.ml_size,
                 inp.ml_sha,
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(mesh_artifact)
+        .collect(),
         stats: RegionStats {
             building_count: inp.fused.len(),
             building_part_count: inp.fused.iter().filter(|b| b.is_part).count(),
