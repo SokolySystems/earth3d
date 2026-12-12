@@ -36,6 +36,7 @@
       "properties": {
         "manifest": { "type": "string", "description": "Region manifest.json: bounds, sources, artifacts with SHA-256, vector_layers, viewer hints." },
         "pmtiles": { "type": "string", "description": "PMTiles v3 archive of Mapbox Vector Tiles, read with HTTP range requests." },
+        "mesh_pmtiles": { "type": "string", "description": "PMTiles v3 archive of MapLibre Tiles (MLT v2) with a `landmarks` mesh layer: the buildings as triangles, heights relative to the ground." },
         "tileset_3d": { "type": "string", "description": "OGC 3D Tiles 1.1 tileset.json with glTF 2.0 binary content." },
         "archive_3tz": { "type": "string", "description": "The same tileset as one .3tz archive." },
         "trees": { "type": "string", "description": "trees.json canopy instances." },

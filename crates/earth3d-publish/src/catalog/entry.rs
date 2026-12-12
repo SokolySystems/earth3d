@@ -27,6 +27,7 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, derived: DerivedUrls) -> Ser
         urls: PackUrls {
             manifest: join_url(prefix, "manifest.json"),
             pmtiles: None,
+            mesh_pmtiles: None,
             tileset_3d: present("3dtiles/tileset.json"),
             archive_3tz: None,
             trees: present("trees.json"),
@@ -57,6 +58,7 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, derived: DerivedUrls) -> Ser
                 served.archive = (art.size_bytes, Some(art.sha256_hex.clone()));
                 served.urls.archive_3tz = Some(url);
             }
+            ArtifactKind::MeshPmtiles => served.urls.mesh_pmtiles = Some(url),
             ArtifactKind::TilesetJson | ArtifactKind::MlGroundTruth => {}
         }
     }

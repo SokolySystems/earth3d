@@ -41,6 +41,13 @@ fn manifest(region_id: &str, bounds: [f64; 4]) -> RegionManifest {
                 ipfs_cid: None,
             },
             ArtifactRecord {
+                kind: ArtifactKind::MeshPmtiles,
+                path: "landmarks.pmtiles".to_string(),
+                size_bytes: 5,
+                sha256_hex: "cafe".to_string(),
+                ipfs_cid: None,
+            },
+            ArtifactRecord {
                 kind: ArtifactKind::Tileset3tz,
                 path: "buildings.3tz".to_string(),
                 size_bytes: 999,
@@ -88,6 +95,7 @@ fn write_pack(dir: &Path, manifest: &RegionManifest) {
     fs::write(dir.join("3dtiles/tiles/0.glb"), b"glb-bytes").expect("glb");
     fs::write(dir.join("3dtiles/tileset.json"), b"{}").expect("tileset");
     fs::write(dir.join("buildings.pmtiles"), b"PMTiles").expect("pmtiles");
+    fs::write(dir.join("landmarks.pmtiles"), b"PMTiles").expect("mesh tiles");
     fs::write(dir.join("trees.json"), b"[]").expect("trees");
     let json = serde_json::to_vec_pretty(manifest).expect("manifest json");
     fs::write(dir.join("manifest.json"), json).expect("manifest");
@@ -136,6 +144,10 @@ fn built_packs_and_candidate_presets_are_separate_states() {
     assert_eq!(
         urls.pmtiles.as_deref(),
         Some("./data/nyc-manhattan/buildings.pmtiles")
+    );
+    assert_eq!(
+        urls.mesh_pmtiles.as_deref(),
+        Some("./data/nyc-manhattan/landmarks.pmtiles")
     );
     assert_eq!(
         urls.trees.as_deref(),

@@ -304,7 +304,7 @@ fn the_published_json_schema_names_every_field_the_catalog_emits() {
             );
         }
     }
-    assert_eq!(keys(&built["urls"]).len(), 7, "every URL kind is exercised");
+    assert_eq!(keys(&built["urls"]).len(), 8, "every URL kind is exercised");
     let levels = defs["candidate"]["properties"]["level"]["enum"]
         .as_array()
         .expect("levels");

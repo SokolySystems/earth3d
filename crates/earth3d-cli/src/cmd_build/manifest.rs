@@ -5,6 +5,8 @@ use earth3d_core::{
     RegionStats, SourceProvenance, ViewerHints,
 };
 use earth3d_pack::{PmtilesBuildStats, Tiles3dBuildStats};
+
+use super::vector::MESH_ARCHIVE;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -19,6 +21,7 @@ pub(super) struct ManifestInputs<'a> {
     pub airport_clipped: usize,
     pub network: NetworkStats,
     pub pm_stats: &'a PmtilesBuildStats,
+    pub mesh_stats: &'a PmtilesBuildStats,
     pub tz_stats: &'a Tiles3dBuildStats,
     pub ml_size: u64,
     pub ml_sha: String,
@@ -135,6 +138,12 @@ pub(super) fn build_region_manifest(inp: ManifestInputs<'_>) -> RegionManifest {
                 "buildings.pmtiles",
                 inp.pm_stats.size_bytes,
                 inp.pm_stats.sha256_hex.clone(),
+            ),
+            artifact(
+                ArtifactKind::MeshPmtiles,
+                MESH_ARCHIVE,
+                inp.mesh_stats.size_bytes,
+                inp.mesh_stats.sha256_hex.clone(),
             ),
             artifact(
                 ArtifactKind::Tileset3tz,

@@ -139,6 +139,8 @@ pub enum ArtifactKind {
     TilesetJson,
     /// Structured ML / distillation semantic ground-truth JSONL.
     MlGroundTruth,
+    /// `PMTiles` v3 archive of MLT v2 tiles holding the buildings as triangle meshes.
+    MeshPmtiles,
 }
 
 /// Provenance record for one upstream open dataset consumed during build.

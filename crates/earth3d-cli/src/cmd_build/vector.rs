@@ -8,7 +8,8 @@ use earth3d_core::viewer::PresetFeatures;
 use earth3d_core::{BuildingRecord, GeoBbox, NetworkStats, ViewerHints, build_viewer_hints};
 use earth3d_ingest::PortionKind;
 use earth3d_pack::{
-    PmtilesBuildConfig, PmtilesBuildStats, TunnelWay, VectorOverlays, build_pmtiles_archive_layers,
+    MeshTilesConfig, PmtilesBuildConfig, PmtilesBuildStats, TunnelWay, VectorOverlays,
+    build_mesh_archive, build_pmtiles_archive_layers,
 };
 
 use super::overlays::RegionOverlays;
@@ -102,4 +103,33 @@ pub(super) fn build_region_pmtiles(
     Ok(build_pmtiles_archive_layers(
         fused, &layers, bbox, &cfg, out_path,
     )?)
+}
+
+/// File name of a region's archive of building mesh tiles.
+pub(super) const MESH_ARCHIVE: &str = "landmarks.pmtiles";
+
+/// Writes the region's two tile archives: the vector tiles of every layer, and the buildings
+/// as MLT v2 mesh tiles for a map engine that draws roofs and solids rather than extruded
+/// footprints.
+pub(super) fn build_region_archives(
+    (region_id, attribution): (&str, &str),
+    bbox: GeoBbox,
+    zoom: (u8, u8),
+    (fused, overlays): (&[BuildingRecord], &RegionOverlays),
+    out_dir: &Path,
+) -> Result<(PmtilesBuildStats, PmtilesBuildStats), CliError> {
+    let vector = build_region_pmtiles(
+        (region_id, attribution),
+        bbox,
+        zoom,
+        fused,
+        overlays,
+        &out_dir.join("buildings.pmtiles"),
+    )?;
+    let cfg = MeshTilesConfig::new(
+        format!("earth3d {region_id} building meshes"),
+        attribution.to_string(),
+    );
+    let meshes = build_mesh_archive(fused, bbox, &cfg, &out_dir.join(MESH_ARCHIVE))?;
+    Ok((vector, meshes))
 }

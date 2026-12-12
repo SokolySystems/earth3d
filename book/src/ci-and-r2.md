@@ -37,6 +37,7 @@ Everything a client needs is under `<prefix>/` and described by standard formats
 | `data/coverage_regions.geojson` | Region footprints and centre points as GeoJSON |
 | `<slug>/manifest.json` | Bounds, sources and licences, artifacts with SHA-256, `vector_layers` with their attributes, viewer hints |
 | `<slug>/buildings.pmtiles` | PMTiles v3 archive of Mapbox Vector Tiles, read with HTTP range requests |
+| `<slug>/landmarks.pmtiles` | PMTiles v3 archive of MapLibre Tiles (MLT v2) with one `landmarks` mesh layer: each building as triangles with its roof, heights relative to the ground, for a map engine with a `mesh` layer |
 | `tilejson/<slug>.json` | TileJSON 3.0.0 of that archive (`vector_layers`, bounds, zooms) |
 | `styles/<slug>.json` | MapLibre Style Specification document drawing the region |
 | `<slug>/3dtiles/tileset.json` | OGC 3D Tiles 1.1 with glTF 2.0 binary content (`KHR_mesh_quantization`) |

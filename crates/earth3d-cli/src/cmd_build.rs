@@ -29,7 +29,7 @@ use filters::{
 };
 use manifest::{ManifestInputs, attribution_for, build_region_manifest};
 use overlays::{RegionOverlays, fetch_region_overlays, overture_runway_exclusions};
-use vector::build_region_pmtiles;
+use vector::build_region_archives;
 
 /// Builds a `PMTiles` archive from an ingested dataset directory.
 pub fn run_build_pmtiles(
@@ -223,13 +223,12 @@ fn compile_region_artifacts(
     let (region_id, resolved_bbox, out_dir) = (region.id, region.bbox, args.out_dir);
     let mut viewer = overlays.viewer_hints(resolved_bbox, fused);
     city_model.apply_to_hints(&mut viewer);
-    let pm_stats = build_region_pmtiles(
+    let (pm_stats, mesh_stats) = build_region_archives(
         (region_id, &attribution_for(&sources, &viewer)),
         resolved_bbox,
         args.zoom,
-        fused,
-        overlays,
-        &out_dir.join("buildings.pmtiles"),
+        (fused, overlays),
+        out_dir,
     )?;
     let water_grid = if resolved_bbox.max_lat - resolved_bbox.min_lat > 0.06 {
         (2, 4)
@@ -273,6 +272,7 @@ fn compile_region_artifacts(
         airport_clipped,
         network: overlays.network_stats(),
         pm_stats: &pm_stats,
+        mesh_stats: &mesh_stats,
         tz_stats: &tz_stats,
         ml_size,
         ml_sha,

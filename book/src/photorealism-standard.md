@@ -67,6 +67,7 @@ bucket/
 │   └── nyc-manhattan/
 │       ├── manifest.json         # Schema-v2 SHA-256 provenance
 │       ├── buildings.pmtiles     # Hilbert-ordered MVT v2.1 vector archive
+│       ├── landmarks.pmtiles     # MLT v2 building meshes for map engines
 │       ├── trees.json            # Overture canopy [lon,lat,elev,rad,seed]
 │       └── 3dtiles/
 │           ├── tileset.json      # Bounding-region quadtree index
