@@ -139,6 +139,9 @@ pub(super) struct Obb {
     pub center: [f64; 3],
     #[serde(rename = "halfSize")]
     half_size: [f64; 3],
+    /// `[x, y, z, w]` turning the box's own axes into the layer's; none leaves them as they are.
+    #[serde(default)]
+    quaternion: Option<[f64; 4]>,
     /// The centre as the layer writes it, which the node's positions are offsets from.
     #[serde(skip)]
     native: [f64; 3],
@@ -150,12 +153,32 @@ impl Obb {
         let center = frame.place(self.center, [0.0; 3]);
         let [_, lat, _] = center;
         let scale = frame.ground_scale(lat);
-        let [east, north, up] = self.half_size;
+        // Only the level part of each axis is in the frame's horizontal units; a turned box
+        // may stand any of its axes upright.
+        let upright = self.upright_parts();
+        let half_size = [0, 1, 2].map(|axis: usize| {
+            let half = self.half_size.get(axis).copied().unwrap_or(0.0);
+            let up = upright.get(axis).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
+            half * (scale * scale * (1.0 - up * up) + up * up).sqrt()
+        });
         Self {
             center,
-            half_size: [east * scale, north * scale, up],
+            half_size,
+            quaternion: self.quaternion,
             native: self.center,
         }
+    }
+
+    /// How much of each of the box's axes points up once the box is turned.
+    fn upright_parts(&self) -> [f64; 3] {
+        let Some([x, y, z, w]) = self.quaternion else {
+            return [0.0, 0.0, 1.0];
+        };
+        [
+            2.0 * (x * z - w * y),
+            2.0 * (y * z + w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ]
     }
 
     /// Radius of the sphere around the box, the size I3S measures on screen.

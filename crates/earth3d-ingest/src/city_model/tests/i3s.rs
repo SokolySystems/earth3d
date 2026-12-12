@@ -226,6 +226,29 @@ fn a_scene_layer_the_mirror_cannot_read_whole_is_refused() {
     );
 }
 
+#[test]
+fn a_buffer_written_without_the_normals_it_declares_is_read_as_written() {
+    let offline = Offline::new("i3s_no_normals");
+    seed(&offline, &layer_doc(4326, true), 6);
+    // The leaf's buffer as `geometry` writes it, less its run of normals.
+    let whole = geometry(6);
+    let (head, rest) = whole.split_at(8 + 6 * 12);
+    let bare = [head, &rest[6 * 12..]].concat();
+    offline.seed(&format!("{LAYER}/nodes/20/geometries/0"), &bare);
+    mirror(&offline)
+        .expect("mirror")
+        .expect("nodes over the area");
+
+    let declared = Offline::new("i3s_with_normals");
+    seed(&declared, &layer_doc(4326, true), 6);
+    mirror(&declared)
+        .expect("mirror")
+        .expect("nodes over the area");
+    let tile =
+        |run: &Offline| std::fs::read(run.out_dir().join("tiles/0/nodes/2.glb")).expect("tile");
+    assert_eq!(tile(&offline), tile(&declared));
+}
+
 const COVERAGE: [GeoBbox; 1] = [GeoBbox {
     min_lon: 4.47,
     min_lat: 51.90,
@@ -330,8 +353,12 @@ fn a_web_mercator_scene_layer_stands_where_its_metres_say() {
     let obb = |center: [f64; 3], half: [f64; 3]| json!({ "center": center, "halfSize": half });
     let page = json!({ "nodes": [
         { "index": 0, "obb": obb(at(4.48, 51.91), [800.0, 800.0, 100.0]), "children": [1] },
+        // Turned a quarter about its first axis, so its second axis stands upright and the
+        // third lies level.
         { "index": 1, "lodThreshold": 2000.0, "children": [2, 3],
-          "obb": obb(at(4.48, 51.91), [300.0, 400.0, 0.0]), "mesh": mesh(10, (0, -1)) },
+          "obb": { "center": at(4.48, 51.91), "halfSize": [300.0, 0.0, 400.0],
+                   "quaternion": [0.5_f64.sqrt(), 0.0, 0.0, 0.5_f64.sqrt()] },
+          "mesh": mesh(10, (0, -1)) },
         { "index": 2, "lodThreshold": 90000.0,
           "obb": obb(at(LEAF[0], LEAF[1]), [30.0, 40.0, 0.0]), "mesh": mesh(20, (1, 20)) },
         { "index": 3, "lodThreshold": 90000.0,
