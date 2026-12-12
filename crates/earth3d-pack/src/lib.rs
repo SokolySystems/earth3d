@@ -3,6 +3,7 @@
 pub mod error;
 pub mod glb;
 mod hash;
+pub mod mesh_tiles;
 pub mod ml_export;
 pub mod mvt;
 pub mod pmtiles_out;
@@ -11,6 +12,9 @@ pub mod tiles3d;
 
 pub use error::PackError;
 pub use glb::{QuantizedGlbStats, encode_glb_quantized};
+pub use mesh_tiles::{
+    MESH_LAYER, MeshTileKey, MeshTilesConfig, build_mesh_archive, encode_mesh_tiles,
+};
 pub use ml_export::{MlGroundTruthRow, export_ml_ground_truth};
 pub use mvt::{
     AttributeValue, EncodedFeature, FeatureGeometry, MvtLayerInput, TilePolygon, encode_tile,

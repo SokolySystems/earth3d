@@ -42,6 +42,16 @@ pub enum PackError {
         /// Underlying ZIP error.
         reason: String,
     },
+    /// A tile of building meshes could not be encoded.
+    #[error("mesh tile {x}/{y} could not be encoded: {reason}")]
+    MeshTile {
+        /// Tile column.
+        x: u32,
+        /// Tile row.
+        y: u32,
+        /// Explanation.
+        reason: String,
+    },
     /// JSON serialization error.
     #[error("JSON serialization failed: {0}")]
     Json(String),
