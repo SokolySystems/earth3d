@@ -293,3 +293,22 @@ fn street_level_looks_down_a_street_at_a_low_angle() {
     assert!((street.target[0] - 2.345).abs() < 2e-5, "looking along it");
     assert!(!inside_any(&buildings, street));
 }
+
+#[test]
+fn a_river_that_only_grazes_the_region_edge_gets_no_waterfront_view() {
+    let mut river = seine();
+    // The bank lies eleven metres inside the southern edge; the water itself is outside.
+    river.polygon.exterior = vec![
+        ll(2.320, 48.8490),
+        ll(2.370, 48.8490),
+        ll(2.370, 48.8501),
+        ll(2.320, 48.8501),
+    ];
+    let features = PresetFeatures {
+        waters: core::slice::from_ref(&river),
+        ..PresetFeatures::default()
+    };
+    let presets = auto_camera_presets(paris(), &[], features);
+    let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["overview"]);
+}
