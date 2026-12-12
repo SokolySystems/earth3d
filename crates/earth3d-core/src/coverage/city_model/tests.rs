@@ -325,3 +325,26 @@ fn central_melbourne_resolves_to_the_citys_scene_layer_under_its_credit() {
         "east of the layer"
     );
 }
+
+#[test]
+fn central_riga_resolves_to_the_municipalitys_scene_layer_under_its_credit() {
+    assert_eq!(
+        ids(24.111, 56.9455, 24.119, 56.950),
+        [RIGA_REALITY_MODEL_2022.id]
+    );
+    let mesh = RIGA_REALITY_MODEL_2022
+        .layer(CityModelRole::Mesh)
+        .expect("mesh");
+    assert_eq!(mesh.format, CityModelFormat::I3s);
+    assert_eq!(mesh.delivery, CityModelDelivery::Mirror);
+    // CC BY asks that the creator be named.
+    assert!(
+        RIGA_REALITY_MODEL_2022
+            .attribution
+            .contains("Rīgas valstspilsētas pašvaldība")
+    );
+    assert!(
+        ids(24.09, 56.95, 24.10, 56.96).is_empty(),
+        "the old town lies west of this layer"
+    );
+}
