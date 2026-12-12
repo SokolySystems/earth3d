@@ -1,8 +1,8 @@
 //! Rewrites one I3S node as a glTF tile.
 //!
 //! A node's uncompressed buffer lists every triangle corner on its own: positions as
-//! offsets from the node's centre (degrees east and north, metres up), then optional
-//! normals, then texture coordinates. The tile keeps each distinct corner once.
+//! offsets from the node's centre in the layer's own coordinates (east, north, metres up),
+//! then optional normals, then texture coordinates. The tile keeps each distinct corner once.
 
 use std::collections::HashMap;
 
@@ -31,11 +31,51 @@ pub(in crate::city_model) struct Layout {
     pub normal: bool,
 }
 
+const EQUATORIAL_RADIUS_M: f64 = 6_378_137.0;
+
+/// The horizontal coordinates a scene layer is written in. Heights are metres in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::city_model) enum Frame {
+    /// WGS 84 longitude and latitude in degrees.
+    Degrees,
+    /// Web Mercator metres on the WGS 84 sphere.
+    WebMercator,
+}
+
+impl Frame {
+    /// `[lon°, lat°, height]` of the point `offset` away from `center`, both in this frame.
+    pub(in crate::city_model) fn place(self, center: [f64; 3], offset: [f64; 3]) -> [f64; 3] {
+        let [x, y, height] = [0, 1, 2].map(|axis| {
+            center.get(axis).copied().unwrap_or(0.0) + offset.get(axis).copied().unwrap_or(0.0)
+        });
+        match self {
+            Self::Degrees => [x, y, height],
+            Self::WebMercator => {
+                let lon = (x / EQUATORIAL_RADIUS_M).to_degrees();
+                let lat = (2.0 * (y / EQUATORIAL_RADIUS_M).exp().atan()
+                    - std::f64::consts::FRAC_PI_2)
+                    .to_degrees();
+                [lon, lat, height]
+            }
+        }
+    }
+
+    /// Metres on the ground per horizontal unit of a length written at latitude `lat°`, for
+    /// lengths the layer states in metres: a Mercator metre shrinks toward the poles.
+    pub(in crate::city_model) fn ground_scale(self, lat: f64) -> f64 {
+        match self {
+            Self::Degrees => 1.0,
+            Self::WebMercator => lat.to_radians().cos(),
+        }
+    }
+}
+
 /// Where one node's model is read from.
 #[derive(Clone, Debug)]
 pub(in crate::city_model) struct NodeContent {
-    /// `[lon°, lat°, height]` the node's positions are offsets from.
+    /// The point the node's positions are offsets from, in the layer's frame.
     pub center: [f64; 3],
+    pub frame: Frame,
     pub geometry_url: String,
     pub texture_url: Option<String>,
     pub layout: Layout,
@@ -87,8 +127,9 @@ struct Welded {
     lon_lat: Vec<(f64, f64)>,
 }
 
-fn weld(positions: &[u8], uvs: &[u8], center: [f64; 3]) -> Welded {
-    let origin = geodetic_to_ecef(center[0], center[1], center[2]);
+fn weld(positions: &[u8], uvs: &[u8], node: &NodeContent) -> Welded {
+    let [lon, lat, height] = node.frame.place(node.center, [0.0; 3]);
+    let origin = geodetic_to_ecef(lon, lat, height);
     let mut seen: HashMap<(&[u8; POSITION_BYTES], &[u8; UV_BYTES]), u32> = HashMap::new();
     let mut out = Welded::default();
     let (positions, uvs) = (
@@ -103,8 +144,8 @@ fn weld(positions: &[u8], uvs: &[u8], center: [f64; 3]) -> Welded {
             continue;
         }
         let offset = [0, 4, 8].map(|at| f64::from(f32_at(position, at).unwrap_or(0.0)));
-        let (lon, lat) = (center[0] + offset[0], center[1] + offset[1]);
-        let local = sub3(geodetic_to_ecef(lon, lat, center[2] + offset[2]), origin);
+        let [lon, lat, height] = node.frame.place(node.center, offset);
+        let local = sub3(geodetic_to_ecef(lon, lat, height), origin);
         out.positions.extend(z_up_to_y_up(local).map(|v| v as f32));
         out.uvs
             .extend([0, 4].map(|at| f32_at(uv, at).unwrap_or(0.0)));
@@ -206,14 +247,14 @@ pub(in crate::city_model) fn node_vertices(
 ) -> Result<Vec<(f64, f64, f64)>, CityModelError> {
     let bytes = cache.get_bytes_unkept(&node.geometry_url)?;
     let (positions, _) = corner_runs(&bytes, node.layout, &node.geometry_url)?;
-    let [lon, lat, height] = node.center;
     Ok(positions
         .as_chunks::<POSITION_BYTES>()
         .0
         .iter()
         .map(|position| {
-            let [x, y, z] = [0, 4, 8].map(|at| f64::from(f32_at(position, at).unwrap_or(0.0)));
-            (lon + x, lat + y, height + z)
+            let offset = [0, 4, 8].map(|at| f64::from(f32_at(position, at).unwrap_or(0.0)));
+            let [lon, lat, height] = node.frame.place(node.center, offset);
+            (lon, lat, height)
         })
         .collect())
 }
@@ -232,7 +273,7 @@ pub(in crate::city_model) fn convert_node(
 ) -> Result<ConvertedTile, CityModelError> {
     let bytes = cache.get_bytes_unkept(&node.geometry_url)?;
     let (positions, uvs) = corner_runs(&bytes, node.layout, &node.geometry_url)?;
-    let mesh = weld(positions, uvs, node.center);
+    let mesh = weld(positions, uvs, node);
     let jpeg = match &node.texture_url {
         Some(url) => Some(fetch_jpeg(cache, url)?),
         None => None,
@@ -250,7 +291,10 @@ pub(in crate::city_model) fn convert_node(
     };
     Ok(ConvertedTile {
         glb: build_gltf(&mesh, jpeg.as_deref(), copyright).to_glb()?,
-        origin: geodetic_to_ecef(node.center[0], node.center[1], node.center[2]),
+        origin: {
+            let [lon, lat, height] = node.frame.place(node.center, [0.0; 3]);
+            geodetic_to_ecef(lon, lat, height)
+        },
         features: 0,
         triangles,
         instance_extent: None,

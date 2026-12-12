@@ -1,7 +1,7 @@
 //! Reads an OGC I3S integrated-mesh scene layer as the tree of tiles a mirror writes.
 //!
-//! Only what open city meshes are served as is read: a node-page index in WGS 84 degrees,
-//! uncompressed geometry buffers and JPEG textures. Anything else is refused by name, so a
+//! Only what open city meshes are served as is read: a node-page index in WGS 84 degrees or
+//! Web Mercator, uncompressed geometry buffers and JPEG textures. Anything else is refused by name, so a
 //! layer is either mirrored whole or not at all.
 
 mod document;
@@ -95,7 +95,7 @@ impl Walk<'_> {
         let per_page = self.shape.nodes_per_page.max(1);
         let page = index / per_page;
         if !self.pages.contains_key(&page) {
-            let nodes = read_page(self.cache, self.layer_url, page)?;
+            let nodes = read_page(self.cache, self.layer_url, page, self.shape.frame)?;
             self.pages.insert(page, nodes);
         }
         self.pages
@@ -127,7 +127,7 @@ impl Walk<'_> {
         let content_url = match &node.mesh {
             Some(mesh) => {
                 let url = format!("{}/nodes/{index}", self.layer_url);
-                let content = self.shape.content(self.layer_url, node.obb.center, mesh)?;
+                let content = self.shape.content(self.layer_url, &node.obb, mesh)?;
                 self.nodes.insert(url.clone(), content);
                 Some(url)
             }
@@ -224,7 +224,7 @@ pub(super) fn descend_scene(
     let mut found = None;
     loop {
         if let Some(mesh) = &node.mesh {
-            let content = walk.shape.content(layer_url, node.obb.center, mesh)?;
+            let content = walk.shape.content(layer_url, &node.obb, mesh)?;
             found = Some((depth, format!("{layer_url}/nodes/{index}"), content));
         }
         let mut next: Option<(usize, Node, (bool, f64))> = None;
@@ -287,7 +287,7 @@ pub(super) fn scene_extent(
 ///
 /// [`CityModelError`] when the layer or a node page cannot be fetched or read, and
 /// [`CityModelError::Unsupported`] for a layer that is not an integrated mesh in WGS 84
-/// degrees with uncompressed geometry, JPEG textures and node pages.
+/// degrees or Web Mercator with uncompressed geometry, JPEG textures and node pages.
 pub(super) fn plan_i3s(
     cache: &HttpCache,
     layer_url: &str,

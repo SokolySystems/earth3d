@@ -90,12 +90,16 @@ fn node_page() -> Value {
 
 /// Two triangles sharing an edge, every corner written out as I3S does.
 fn geometry(corners: usize) -> Vec<u8> {
+    geometry_of(&CORNERS, corners)
+}
+
+fn geometry_of(offsets: &[[f32; 3]; 4], corners: usize) -> Vec<u8> {
     let order = [0_usize, 1, 2, 1, 3, 2];
     let mut out = Vec::new();
     out.extend(6_u32.to_le_bytes());
     out.extend(1_u32.to_le_bytes());
     for &i in order.iter().take(corners) {
-        out.extend(CORNERS[i].iter().flat_map(|v| v.to_le_bytes()));
+        out.extend(offsets[i].iter().flat_map(|v| v.to_le_bytes()));
     }
     for _ in 0..corners {
         out.extend([0.0_f32, 0.0, 1.0].iter().flat_map(|v| v.to_le_bytes()));
@@ -198,7 +202,7 @@ fn a_scene_layer_is_mirrored_as_tiles_standing_where_its_nodes_do() {
 #[test]
 fn a_scene_layer_the_mirror_cannot_read_whole_is_refused() {
     let projected = Offline::new("i3s_projected");
-    seed(&projected, &layer_doc(3857, true), 6);
+    seed(&projected, &layer_doc(2154, true), 6);
     let refused = mirror(&projected);
     assert!(
         matches!(refused, Err(CityModelError::Unsupported { .. })),
@@ -269,7 +273,7 @@ fn the_registry_check_reads_a_scene_layer_as_a_build_would() {
     assert_eq!(checked(&offline, -60.0).last(), Some(&("height", Fail)));
 
     let projected = Offline::new("i3s_check_projected");
-    seed(&projected, &layer_doc(3857, true), 6);
+    seed(&projected, &layer_doc(2154, true), 6);
     assert_eq!(
         checked(&projected, 11.0),
         [
@@ -305,4 +309,85 @@ fn an_estimate_counts_every_tile_and_weighs_the_whole_by_its_sample() {
     let refused = estimate_scene_layer(&projected.cache, LAYER, area(), 8);
     let text = refused.expect_err("a projected layer is named").to_string();
     assert!(text.contains("WGS 84"), "{text}");
+}
+
+/// Web Mercator metres of a point in degrees.
+fn mercator(lon: f64, lat: f64) -> [f64; 2] {
+    const R: f64 = 6_378_137.0;
+    [
+        R * lon.to_radians(),
+        R * (PI / 4.0 + lat.to_radians() / 2.0).tan().ln(),
+    ]
+}
+
+#[test]
+fn a_web_mercator_scene_layer_stands_where_its_metres_say() {
+    let offline = Offline::new("i3s_mercator");
+    let at = |lon: f64, lat: f64| {
+        let [x, y] = mercator(lon, lat);
+        [x, y, 12.0]
+    };
+    let obb = |center: [f64; 3], half: [f64; 3]| json!({ "center": center, "halfSize": half });
+    let page = json!({ "nodes": [
+        { "index": 0, "obb": obb(at(4.48, 51.91), [800.0, 800.0, 100.0]), "children": [1] },
+        { "index": 1, "lodThreshold": 2000.0, "children": [2, 3],
+          "obb": obb(at(4.48, 51.91), [300.0, 400.0, 0.0]), "mesh": mesh(10, (0, -1)) },
+        { "index": 2, "lodThreshold": 90000.0,
+          "obb": obb(at(LEAF[0], LEAF[1]), [30.0, 40.0, 0.0]), "mesh": mesh(20, (1, 20)) },
+        { "index": 3, "lodThreshold": 90000.0,
+          "obb": obb(at(4.9, 51.05), [30.0, 40.0, 0.0]), "mesh": mesh(30, (1, 30)) }
+    ] });
+    // Offsets in Mercator metres east and north, metres up.
+    let metres = [
+        [0.0_f32, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [0.0, 10.0, 5.0],
+        [10.0, 10.0, 5.0],
+    ];
+    let put = |path: &str, bytes: &[u8]| offline.seed(&format!("{LAYER}{path}"), bytes);
+    let doc = layer_doc(3857, true);
+    put("?f=json", &serde_json::to_vec(&doc).expect("json"));
+    put("/nodepages/0", &serde_json::to_vec(&page).expect("json"));
+    put("/nodes/10/geometries/0", &geometry_of(&metres, 6));
+    put("/nodes/20/geometries/0", &geometry_of(&metres, 6));
+    put(
+        "/nodes/20/textures/0",
+        &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4],
+    );
+
+    let mirrored = mirror(&offline)
+        .expect("mirror")
+        .expect("nodes over the area");
+    assert_eq!(mirrored.tile_count, 2, "the node far outside is not kept");
+
+    let tileset = read_json(&offline.out_dir().join("tileset.json"));
+    let coarse = &tileset["root"]["children"][0];
+    // The 500 Mercator metres of the box are fewer on the ground at this latitude.
+    let on_ground = 500.0 * 51.91_f64.to_radians().cos();
+    let expected = 16.0 * 2.0 * on_ground / (2000.0 / (PI * 0.25)).sqrt();
+    let stated = coarse["geometricError"].as_f64().expect("error");
+    assert!((stated - expected).abs() < 1e-3, "{stated} vs {expected}");
+
+    let leaf = &coarse["children"][0];
+    let glb = std::fs::read(offline.out_dir().join("tiles/0/nodes/2.glb")).expect("tile");
+    let gltf = Gltf::parse(&glb, "leaf").expect("glb");
+    let primitive = &gltf.json["meshes"][0]["primitives"][0];
+    let accessor = usize::try_from(
+        primitive["attributes"]["POSITION"]
+            .as_u64()
+            .expect("accessor"),
+    )
+    .expect("index");
+    let positions = gltf.read_accessor(accessor).expect("positions");
+    let (a, b) = (translation(coarse), translation(leaf));
+    let far = y_up_to_z_up([0, 1, 2].map(|i| f64::from(positions[3][i])));
+    let stands = [0, 1, 2].map(|i| a[i] + b[i] + far[i]);
+    // Ten Mercator metres east and north of the leaf's centre, back in degrees.
+    let [x, y] = mercator(LEAF[0], LEAF[1]);
+    let lon = ((x + 10.0) / 6_378_137.0).to_degrees();
+    let lat = (2.0 * ((y + 10.0) / 6_378_137.0).exp().atan() - PI / 2.0).to_degrees();
+    let wanted = ecef(lon, lat, 17.0);
+    for (got, want) in stands.iter().zip(wanted) {
+        assert!((got - want).abs() < 0.02, "{stands:?} vs {wanted:?}");
+    }
 }
