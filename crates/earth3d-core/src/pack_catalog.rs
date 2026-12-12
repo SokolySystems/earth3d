@@ -19,6 +19,9 @@ pub struct PackUrls {
     /// Vector tile archive, if built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pmtiles: Option<String>,
+    /// Archive of MLT v2 mesh tiles of the buildings, if built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_pmtiles: Option<String>,
     /// `3dtiles/tileset.json`, if built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tileset_3d: Option<String>,
@@ -42,6 +45,7 @@ impl PackUrls {
         core::iter::once(&mut self.manifest).chain(
             [
                 &mut self.pmtiles,
+                &mut self.mesh_pmtiles,
                 &mut self.tileset_3d,
                 &mut self.archive_3tz,
                 &mut self.trees,

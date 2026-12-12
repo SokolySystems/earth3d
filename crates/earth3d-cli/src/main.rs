@@ -136,6 +136,7 @@ fn cmd_build_region_def() -> Command {
         .arg(Arg::new("exclude-bbox").long("exclude-bbox").value_name("W,S,E,N").allow_hyphen_values(true))
         .arg(Arg::new("min-height").long("min-height").default_value("0"))
         .arg(Arg::new("clip-polygon").long("clip-polygon").value_name("SLUG_OR_GEOJSON"))
+        .arg(Arg::new("building-meshes").long("building-meshes").action(ArgAction::SetTrue).help("Also write the buildings as landmarks.pmtiles, an archive of MLT v2 mesh tiles"))
         .arg(Arg::new("slug").long("slug").value_name("REGION_ID").help("region_id for a --bbox build, or the entry to build with --from"))
         .arg(Arg::new("from").long("from").value_name("REGION_LIST").help("Build the --slug entry of this region list with the flags it records"))
         .arg(Arg::new("cityjson").long("cityjson").value_name("FILE").action(ArgAction::Append))
@@ -294,6 +295,7 @@ fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
         exclude_bbox_csv: opt_str(m, "exclude-bbox"),
         min_height_m: parse_f32(m, "min-height")?,
         clip_polygon: opt_str(m, "clip-polygon"),
+        building_meshes: m.get_flag("building-meshes"),
     })
 }
 

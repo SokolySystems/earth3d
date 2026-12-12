@@ -97,6 +97,9 @@ pub struct RegionSpec {
     /// Files published for the region.
     #[serde(default)]
     pub serve: ServeScope,
+    /// Whether the build also writes the buildings as an archive of MLT v2 mesh tiles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub building_meshes: bool,
 }
 
 impl RegionSpec {
