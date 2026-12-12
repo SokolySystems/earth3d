@@ -15,7 +15,7 @@ fn p(lon: f64, lat: f64) -> LonLat {
     LonLat { lon, lat }
 }
 
-fn building() -> BuildingRecord {
+pub(crate) fn building() -> BuildingRecord {
     BuildingRecord {
         id: "ov_test".to_string(),
         parent_id: None,

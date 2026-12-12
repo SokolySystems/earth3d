@@ -103,7 +103,15 @@ pub fn build_pmtiles_archive_layers(
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
     let (tiles, vector_layers) = encode_region_tiles(buildings, overlays, bounds, cfg);
-    write_pmtiles_file(&tiles, vector_layers, bounds, cfg, out_path)
+    let document = ArchiveDocument {
+        title: &cfg.title,
+        attribution: &cfg.attribution,
+        format: "pbf",
+        tile_type: TileType::Mvt,
+        min_zoom: cfg.min_zoom,
+        max_zoom: cfg.max_zoom,
+    };
+    write_archive(&tiles, vector_layers, bounds, &document, out_path)
 }
 
 /// Gzipped MVT tiles in archive order, with the description of the layers they carry.
@@ -231,11 +239,23 @@ fn encode_single_tile(
     encoder.finish().ok()
 }
 
-fn write_pmtiles_file(
+/// What an archive says about itself and its tiles.
+pub(crate) struct ArchiveDocument<'a> {
+    pub title: &'a str,
+    pub attribution: &'a str,
+    /// The tile format named in the metadata.
+    pub format: &'static str,
+    pub tile_type: TileType,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+}
+
+/// Writes gzipped `tiles`, in archive order, as a `PMTiles` v3 file at `out_path`.
+pub(crate) fn write_archive(
     tiles: &[(TileId, Vec<u8>)],
     vector_layers: Vec<VectorLayerInfo>,
     bounds: GeoBbox,
-    cfg: &PmtilesBuildConfig,
+    cfg: &ArchiveDocument<'_>,
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
     if let Some(parent) = out_path.parent() {
@@ -254,10 +274,10 @@ fn write_pmtiles_file(
     let metadata = serde_json::json!({
         "name": cfg.title,
         "attribution": cfg.attribution,
-        "format": "pbf",
+        "format": cfg.format,
         "vector_layers": tilejson_vector_layers(&vector_layers),
     });
-    let mut writer = PmTilesWriter::new(TileType::Mvt)
+    let mut writer = PmTilesWriter::new(cfg.tile_type)
         .internal_compression(Compression::Gzip)
         .tile_compression(Compression::Gzip)
         .min_zoom(cfg.min_zoom)
@@ -302,4 +322,4 @@ fn write_pmtiles_file(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
