@@ -280,3 +280,29 @@ fn the_registry_check_reads_a_scene_layer_as_a_build_would() {
         ]
     );
 }
+
+#[test]
+fn an_estimate_counts_every_tile_and_weighs_the_whole_by_its_sample() {
+    use crate::city_model::estimate_scene_layer;
+
+    let offline = Offline::new("i3s_estimate");
+    seed(&offline, &layer_doc(4326, true), 6);
+    let whole = estimate_scene_layer(&offline.cache, LAYER, area(), 8).expect("estimate");
+    assert_eq!((whole.tiles, whole.sampled), (2, 2));
+    assert!(whole.sampled_bytes > 0);
+    assert_eq!(whole.estimated_bytes(), whole.sampled_bytes);
+
+    let one = estimate_scene_layer(&offline.cache, LAYER, area(), 1).expect("estimate");
+    assert_eq!((one.tiles, one.sampled), (2, 1));
+    assert_eq!(one.estimated_bytes(), one.sampled_bytes * 2);
+
+    let elsewhere = GeoBbox::new(10.0, 10.0, 10.01, 10.01).expect("bbox");
+    let none = estimate_scene_layer(&offline.cache, LAYER, elsewhere, 8).expect("estimate");
+    assert_eq!((none.tiles, none.estimated_bytes()), (0, 0));
+
+    let projected = Offline::new("i3s_estimate_projected");
+    seed(&projected, &layer_doc(2154, true), 6);
+    let refused = estimate_scene_layer(&projected.cache, LAYER, area(), 8);
+    let text = refused.expect_err("a projected layer is named").to_string();
+    assert!(text.contains("WGS 84"), "{text}");
+}

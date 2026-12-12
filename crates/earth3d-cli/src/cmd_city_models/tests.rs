@@ -81,3 +81,37 @@ fn a_layer_block_names_the_layer_and_gives_each_check_one_line() {
         "{block}"
     );
 }
+
+#[test]
+fn a_scene_layer_estimate_needs_a_whole_box_and_reports_size_per_square_kilometre() {
+    use earth3d_ingest::SceneEstimate;
+
+    use super::estimate::{parse_box, report};
+
+    for bad in ["10,10,11", "a,b,c,d", "1,2,3,4,5", "3,2,1,0"] {
+        let err = parse_box(bad).expect_err("refused").to_string();
+        assert!(err.contains(bad), "{err}");
+    }
+    let bbox = parse_box("144.962,-37.819,144.9715,-37.8108").expect("box");
+    let estimate = SceneEstimate {
+        extent: None,
+        tiles: 59_107,
+        sampled: 32,
+        sampled_bytes: 3_360_608,
+    };
+    let text = report(bbox, &estimate);
+    assert!(text.contains("tiles: 59107"), "{text}");
+    assert!(text.contains("estimated size: 6.21 GB"), "{text}");
+    assert!(text.contains("layer extent: not stated"), "{text}");
+
+    let empty = SceneEstimate {
+        tiles: 0,
+        sampled: 0,
+        sampled_bytes: 0,
+        ..estimate
+    };
+    assert!(report(bbox, &empty).contains("no model over this box"));
+
+    let parsed = crate::build_cli().try_get_matches_from(["earth3d", "scene-layer-estimate"]);
+    assert!(parsed.is_err(), "the layer and the box are required");
+}
