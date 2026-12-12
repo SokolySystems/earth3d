@@ -199,6 +199,35 @@ fn a_scene_layer_is_mirrored_as_tiles_standing_where_its_nodes_do() {
     }
 }
 
+/// Mesh pyramids state the sphere's diameter in pixels where other layers state its area;
+/// read as an area, a diameter would make every node give way far too late.
+#[test]
+fn a_layer_stating_sphere_diameters_refines_at_the_size_it_states() {
+    let offline = Offline::new("i3s_diameter");
+    let mut doc = layer_doc(4326, true);
+    doc["nodePages"]["lodSelectionMetricType"] = json!("maxScreenThreshold");
+    seed(&offline, &doc, 6);
+    mirror(&offline)
+        .expect("mirror")
+        .expect("nodes over the area");
+
+    let tileset = read_json(&offline.out_dir().join("tileset.json"));
+    let coarse = &tileset["root"]["children"][0];
+    // A sphere of 500 m that gives way at 2000 pixels across, at 16 pixels of screen error.
+    let expected = 16.0 * 2.0 * 500.0 / 2000.0;
+    let stated = coarse["geometricError"].as_f64().expect("error");
+    assert!((stated - expected).abs() < 1e-6, "{stated} vs {expected}");
+
+    let unknown = Offline::new("i3s_unknown_measure");
+    doc["nodePages"]["lodSelectionMetricType"] = json!("density-threshold");
+    seed(&unknown, &doc, 6);
+    let refused = mirror(&unknown);
+    assert!(
+        matches!(refused, Err(CityModelError::Unsupported { .. })),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_scene_layer_the_mirror_cannot_read_whole_is_refused() {
     let projected = Offline::new("i3s_projected");

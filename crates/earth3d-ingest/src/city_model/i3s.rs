@@ -8,11 +8,10 @@ mod document;
 mod node;
 
 use std::collections::HashMap;
-use std::f64::consts::PI;
 
 use earth3d_core::GeoBbox;
 
-use self::document::{LayerShape, Node, read_layer, read_page};
+use self::document::{LayerShape, LodMeasure, Node, read_layer, read_page};
 use super::error::CityModelError;
 use super::frame::translation_matrix;
 use super::plan::{PlannedTile, TilesetPlan, UpAxis};
@@ -70,14 +69,14 @@ fn over(region: [f64; 6], bbox: GeoBbox) -> bool {
 }
 
 /// The 3D Tiles geometric error of a node that gives way to its children once its bounding
-/// sphere covers `threshold` square pixels. A viewer refines a tile when its error, scaled
+/// sphere reaches the size `threshold` states in `measure`. A viewer refines a tile when its error, scaled
 /// to the screen, passes [`SCREEN_ERROR_PIXELS`]; the sphere's diameter scales the same way,
 /// so the error is the diameter in the ratio of that figure to the stated diameter on
 /// screen. A node that states no size is always replaced.
-fn geometric_error(radius: f64, threshold: Option<f64>) -> f64 {
+fn geometric_error(radius: f64, threshold: Option<f64>, measure: LodMeasure) -> f64 {
     let diameter_pixels = threshold
         .filter(|t| t.is_finite() && *t > 0.0)
-        .map_or(1.0, |t| (t / (PI * 0.25)).sqrt());
+        .map_or(1.0, |t| measure.diameter_pixels(t));
     SCREEN_ERROR_PIXELS * 2.0 * radius / diameter_pixels.max(1.0)
 }
 
@@ -138,7 +137,7 @@ impl Walk<'_> {
             geometric_error: if children.is_empty() {
                 0.0
             } else {
-                geometric_error(radius, node.lod_threshold)
+                geometric_error(radius, node.lod_threshold, self.shape.lod)
             },
             refine: None,
             transform: None,
