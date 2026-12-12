@@ -4,11 +4,13 @@
 use earth3d_core::GeoBbox;
 use serde::Deserialize;
 
-use super::node::{Layout, NodeContent};
+use super::node::{Frame, Layout, NodeContent};
 use crate::city_model::error::CityModelError;
 use crate::http_cache::HttpCache;
 
 const WGS84_WKID: u32 = 4326;
+/// Web Mercator, under its current code and the one older services still state.
+const WEB_MERCATOR_WKIDS: [u32; 2] = [3857, 102_100];
 const LOD_METRIC: &str = "maxScreenThresholdSQ";
 
 #[derive(Deserialize)]
@@ -130,15 +132,32 @@ pub(super) struct Node {
     pub mesh: Option<Mesh>,
 }
 
-/// A node's oriented bounding box: `[lon°, lat°, height]` and half sizes in metres.
+/// A node's oriented bounding box. A page hands it out as `[lon°, lat°, height]` with half
+/// sizes in metres on the ground, whatever frame the layer writes it in.
 #[derive(Clone, Deserialize)]
 pub(super) struct Obb {
     pub center: [f64; 3],
     #[serde(rename = "halfSize")]
     half_size: [f64; 3],
+    /// The centre as the layer writes it, which the node's positions are offsets from.
+    #[serde(skip)]
+    native: [f64; 3],
 }
 
 impl Obb {
+    /// The box as the walk reads it, from the box as a layer in `frame` writes it.
+    fn located(self, frame: Frame) -> Self {
+        let center = frame.place(self.center, [0.0; 3]);
+        let [_, lat, _] = center;
+        let scale = frame.ground_scale(lat);
+        let [east, north, up] = self.half_size;
+        Self {
+            center,
+            half_size: [east * scale, north * scale, up],
+            native: self.center,
+        }
+    }
+
     /// Radius of the sphere around the box, the size I3S measures on screen.
     pub(super) fn radius(&self) -> f64 {
         self.half_size.iter().map(|h| h * h).sum::<f64>().sqrt()
@@ -167,6 +186,8 @@ struct Geometry {
 /// What a layer's definitions say about every node's files.
 pub(super) struct LayerShape {
     pub nodes_per_page: usize,
+    /// The coordinates the layer's boxes and positions are written in.
+    pub frame: Frame,
     /// The extent the layer states for itself, in degrees.
     pub extent: Option<GeoBbox>,
     /// Per geometry definition, the layout of its uncompressed buffer when it has one.
@@ -176,11 +197,11 @@ pub(super) struct LayerShape {
 }
 
 impl LayerShape {
-    /// Where the model of a node centred at `center` is read from.
+    /// Where the model of the node boxed by `obb` is read from.
     pub(super) fn content(
         &self,
         layer_url: &str,
-        center: [f64; 3],
+        obb: &Obb,
         mesh: &Mesh,
     ) -> Result<NodeContent, CityModelError> {
         let layout = self
@@ -200,7 +221,8 @@ impl LayerShape {
             Some(format!("{layer_url}/nodes/{resource}/textures/{name}"))
         });
         Ok(NodeContent {
-            center,
+            center: obb.native,
+            frame: self.frame,
             geometry_url: format!("{layer_url}/nodes/{}/geometries/0", mesh.geometry.resource),
             texture_url,
             layout,
@@ -256,9 +278,11 @@ pub(super) fn read_layer(cache: &HttpCache, layer_url: &str) -> Result<LayerShap
     let wkid = doc
         .spatial_reference
         .and_then(|sr| sr.latest_wkid.or(sr.wkid));
-    if wkid != Some(WGS84_WKID) {
-        return refuse("a scene layer that is not in WGS 84 degrees");
-    }
+    let frame = match wkid {
+        Some(WGS84_WKID) => Frame::Degrees,
+        Some(code) if WEB_MERCATOR_WKIDS.contains(&code) => Frame::WebMercator,
+        _ => return refuse("a scene layer in neither WGS 84 degrees nor Web Mercator"),
+    };
     let Some(pages) = doc.node_pages else {
         return refuse("a scene layer without node pages");
     };
@@ -279,20 +303,31 @@ pub(super) fn read_layer(cache: &HttpCache, layer_url: &str) -> Result<LayerShap
     }
     Ok(LayerShape {
         nodes_per_page: pages.nodes_per_page,
-        extent: doc
-            .full_extent
-            .and_then(|e| GeoBbox::new(e.xmin, e.ymin, e.xmax, e.ymax)),
+        frame,
+        extent: doc.full_extent.and_then(|e| {
+            let [west, south, _] = frame.place([e.xmin, e.ymin, 0.0], [0.0; 3]);
+            let [east, north, _] = frame.place([e.xmax, e.ymax, 0.0], [0.0; 3]);
+            GeoBbox::new(west, south, east, north)
+        }),
         layouts: doc.geometry_definitions.iter().map(layout_of).collect(),
         textures,
     })
 }
 
-/// Reads node page `page` of the layer.
+/// Reads node page `page` of the layer, whose boxes are written in `frame`.
 pub(super) fn read_page(
     cache: &HttpCache,
     layer_url: &str,
     page: usize,
+    frame: Frame,
 ) -> Result<Vec<Node>, CityModelError> {
     let doc: NodePage = fetch(cache, &format!("{layer_url}/nodepages/{page}"))?;
-    Ok(doc.nodes)
+    Ok(doc
+        .nodes
+        .into_iter()
+        .map(|node| Node {
+            obb: node.obb.located(frame),
+            ..node
+        })
+        .collect())
 }
