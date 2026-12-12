@@ -105,12 +105,15 @@ fn corner_runs<'a>(
         ));
     }
     let positions_end = layout.header + count * POSITION_BYTES;
-    let uv_start = positions_end
-        + if layout.normal {
-            count * POSITION_BYTES
-        } else {
-            0
-        };
+    // Some writers declare normals for every buffer and leave them out of the smallest
+    // ones. A buffer too short for the declared runs yet long enough without the normals
+    // is read as written.
+    let with_normals = positions_end + count * (POSITION_BYTES + UV_BYTES);
+    let uv_start = if layout.normal && bytes.len() >= with_normals {
+        positions_end + count * POSITION_BYTES
+    } else {
+        positions_end
+    };
     let positions = bytes.get(layout.header..positions_end).ok_or_else(short)?;
     let uvs = bytes
         .get(uv_start..uv_start + count * UV_BYTES)
