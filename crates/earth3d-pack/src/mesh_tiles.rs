@@ -4,14 +4,16 @@
 //! buildings as the triangles the 3D Tiles are made of, roofs included, for a map engine that
 //! draws MLT v2 meshes. Each building is one feature in the tile holding its footprint's
 //! first corner, with heights above the ground under it so the engine can seat it on its
-//! own terrain.
+//! own terrain. Every zoom of the archive holds every building whole: a pitched view asks for
+//! distant tiles a few zooms coarser than near ones, and draws nothing where a source has
+//! no tile at the zoom it asked for.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 
 use earth3d_core::{BuildingRecord, GeoBbox, MeshSurfaceKind};
-use earth3d_geom::generate_tile_mesh;
+use earth3d_geom::{BuildingMesh, generate_tile_mesh};
 use flate2::Compression as GzCompression;
 use flate2::write::GzEncoder;
 use geo_types::{Geometry, MultiPoint, Point};
@@ -33,7 +35,9 @@ const EARTH_RADIUS_M: f64 = 6_378_137.0;
 /// How a region's building meshes are tiled.
 #[derive(Clone, Debug)]
 pub struct MeshTilesConfig {
-    /// The one zoom level the archive holds; a map engine overzooms from it.
+    /// Coarsest zoom level the archive holds.
+    pub min_zoom: u8,
+    /// Finest zoom level the archive holds; a map engine overzooms from it.
     pub zoom: u8,
     /// Tile-local units across one tile.
     pub extent: u32,
@@ -44,10 +48,12 @@ pub struct MeshTilesConfig {
 }
 
 impl MeshTilesConfig {
-    /// A zoom and extent that resolve about a decimetre on the ground.
+    /// A finest zoom and extent that resolve about a decimetre on the ground, down to a zoom
+    /// whose tiles a steeply pitched street-level view still asks for at its horizon.
     #[must_use]
     pub fn new(title: String, attribution: String) -> Self {
         Self {
+            min_zoom: 12,
             zoom: 15,
             extent: 8192,
             title,
@@ -83,14 +89,25 @@ fn part_name(kind: MeshSurfaceKind) -> &'static str {
     }
 }
 
-/// The tile of `rec` and its mesh in that tile's units, or `None` for a building without a
-/// footprint or triangles.
-fn tile_mesh(rec: &BuildingRecord, cfg: &MeshTilesConfig) -> Option<((u32, u32), TileMesh)> {
+/// A building's triangles in metres around its footprint's first corner, or `None` for a
+/// building without a footprint.
+fn building_mesh(rec: &BuildingRecord) -> Option<BuildingMesh> {
     let anchor = rec.footprint.exterior.first()?;
     let origin = (anchor.lon, anchor.lat, f64::from(rec.ground_elev_m));
-    let mesh = generate_tile_mesh(&[rec], origin);
+    Some(generate_tile_mesh(&[rec], origin))
+}
+
+/// The tile of `rec` at `zoom` and its `mesh` in that tile's units, or `None` for a building
+/// without a footprint or triangles.
+fn tile_mesh(
+    rec: &BuildingRecord,
+    mesh: &BuildingMesh,
+    zoom: u8,
+    cfg: &MeshTilesConfig,
+) -> Option<((u32, u32), TileMesh)> {
+    let anchor = rec.footprint.exterior.first()?;
     let extent = f64::from(cfg.extent);
-    let (anchor_x, anchor_y) = world_units(anchor.lon, anchor.lat, cfg.zoom, cfg.extent);
+    let (anchor_x, anchor_y) = world_units(anchor.lon, anchor.lat, zoom, cfg.extent);
     let tile = ((anchor_x / extent).floor(), (anchor_y / extent).floor());
     // Metres east and north of the anchor, as degrees on the sphere the tiles are cut from.
     let lat_rad = anchor.lat.to_radians();
@@ -108,7 +125,7 @@ fn tile_mesh(rec: &BuildingRecord, cfg: &MeshTilesConfig) -> Option<((u32, u32),
         let [east, up, south] = *mesh.positions.get(index as usize)?;
         let lon = anchor.lon + f64::from(east) * per_m_lon;
         let lat = anchor.lat - f64::from(south) * per_m_lat;
-        let (wx, wy) = world_units(lon, lat, cfg.zoom, cfg.extent);
+        let (wx, wy) = world_units(lon, lat, zoom, cfg.extent);
         // Tile-local values of one building stay far inside an i32.
         #[expect(
             clippy::cast_possible_truncation,
@@ -226,7 +243,10 @@ fn encode_tile(
     layer.finish().encode(config).map_err(fail)
 }
 
-/// The MLT v2 mesh tiles of `buildings`, uncompressed, by tile column and row.
+/// A tile's zoom, column and row.
+pub type MeshTileKey = (u8, u32, u32);
+
+/// The MLT v2 mesh tiles of `buildings`, uncompressed, by zoom, tile column and row.
 ///
 /// # Errors
 ///
@@ -234,18 +254,26 @@ fn encode_tile(
 pub fn encode_mesh_tiles(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
-) -> Result<BTreeMap<(u32, u32), Vec<u8>>, PackError> {
-    let mut by_tile: BTreeMap<(u32, u32), TileBuildings<'_>> = BTreeMap::new();
+) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
+    let mut by_tile: BTreeMap<MeshTileKey, TileBuildings<'_>> = BTreeMap::new();
     for (index, rec) in buildings.iter().enumerate() {
-        if let Some((tile, mesh)) = tile_mesh(rec, cfg) {
-            // Feature ids match the `buildings` vector layer of the same region.
-            let id = (index as u64).wrapping_add(1);
-            by_tile.entry(tile).or_default().push((id, rec, mesh));
+        let Some(mesh) = building_mesh(rec) else {
+            continue;
+        };
+        // Feature ids match the `buildings` vector layer of the same region.
+        let id = (index as u64).wrapping_add(1);
+        for zoom in cfg.min_zoom.min(cfg.zoom)..=cfg.zoom {
+            if let Some(((x, y), tiled)) = tile_mesh(rec, &mesh, zoom, cfg) {
+                by_tile
+                    .entry((zoom, x, y))
+                    .or_default()
+                    .push((id, rec, tiled));
+            }
         }
     }
     by_tile
         .into_iter()
-        .map(|(tile, meshes)| Ok((tile, encode_tile(tile, meshes, cfg)?)))
+        .map(|(key, meshes)| Ok((key, encode_tile((key.1, key.2), meshes, cfg)?)))
         .collect()
 }
 
@@ -262,8 +290,8 @@ pub fn build_mesh_archive(
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
     let mut tiles = Vec::new();
-    for ((x, y), raw) in encode_mesh_tiles(buildings, cfg)? {
-        let coord = TileCoord::new(cfg.zoom, x, y).map_err(|err| PackError::MeshTile {
+    for ((zoom, x, y), raw) in encode_mesh_tiles(buildings, cfg)? {
+        let coord = TileCoord::new(zoom, x, y).map_err(|err| PackError::MeshTile {
             x,
             y,
             reason: err.to_string(),
@@ -284,7 +312,7 @@ pub fn build_mesh_archive(
         format: "mlt",
         // The archive format predates MLT and has no code for it.
         tile_type: pmtiles::TileType::Unknown,
-        min_zoom: cfg.zoom,
+        min_zoom: cfg.min_zoom.min(cfg.zoom),
         max_zoom: cfg.zoom,
     };
     write_archive(&tiles, Vec::new(), bounds, &document, out_path)

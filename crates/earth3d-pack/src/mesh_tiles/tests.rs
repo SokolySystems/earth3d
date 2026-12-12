@@ -27,8 +27,10 @@ fn decoded(bytes: &[u8]) -> TileLayer {
 fn a_building_is_read_back_as_a_grounded_mesh_with_its_roof_and_walls() {
     let cfg = MeshTilesConfig::new("test".to_string(), "Test".to_string());
     let tiles = encode_mesh_tiles(&[gabled()], &cfg).expect("tiles");
-    assert_eq!(tiles.len(), 1);
-    let (&(x, y), bytes) = tiles.iter().next().expect("tile");
+    let (&(_, x, y), bytes) = tiles
+        .iter()
+        .find(|((zoom, _, _), _)| *zoom == cfg.zoom)
+        .expect("finest tile");
     // The tile of the footprint's first corner at zoom 15.
     let (wx, wy) = world_units(-73.986, 40.748, cfg.zoom, cfg.extent);
     let extent = f64::from(cfg.extent);
@@ -89,6 +91,30 @@ fn a_building_is_read_back_as_a_grounded_mesh_with_its_roof_and_walls() {
     assert!(parts.iter().any(|part| part == "wall"));
 }
 
+/// A pitched view asks for distant tiles at coarser zooms and draws nothing where the
+/// source has none, so a building missing from a coarse zoom vanishes at a distance.
+#[test]
+fn every_zoom_of_the_archive_holds_the_whole_building() {
+    let cfg = MeshTilesConfig::new("test".to_string(), "Test".to_string());
+    let tiles = encode_mesh_tiles(&[gabled()], &cfg).expect("tiles");
+    let zooms: Vec<u8> = tiles.keys().map(|key| key.0).collect();
+    assert_eq!(zooms, (cfg.min_zoom..=cfg.zoom).collect::<Vec<_>>());
+    assert!(cfg.min_zoom < cfg.zoom);
+    let finest = decoded(&tiles[tiles.keys().last().expect("finest")]);
+    let triangles = finest.features()[0].triangles().expect("triangles").len();
+    for ((zoom, _, _), bytes) in &tiles {
+        let layer = decoded(bytes);
+        let feature = &layer.features()[0];
+        assert_eq!(feature.id(), Some(1), "zoom {zoom}");
+        // A coarser grid may fold a sliver away but keeps the solid.
+        let kept = feature.triangles().expect("triangles").len();
+        assert!(
+            kept * 10 >= triangles * 9,
+            "zoom {zoom}: {kept} of {triangles}"
+        );
+    }
+}
+
 #[test]
 fn the_archive_holds_one_gzipped_mesh_tile_per_occupied_tile() {
     let dir = std::env::temp_dir().join(format!("earth3d_mesh_tiles_{}", std::process::id()));
@@ -111,8 +137,14 @@ fn the_archive_holds_one_gzipped_mesh_tile_per_occupied_tile() {
     };
     let bounds = GeoBbox::new(-73.99, 40.74, -73.93, 40.75).expect("bounds");
     let cfg = MeshTilesConfig::new("test".to_string(), "Test".to_string());
-    let stats = build_mesh_archive(&[gabled(), far], bounds, &cfg, &out).expect("archive");
-    assert_eq!(stats.tile_count, 2);
+    let stats = build_mesh_archive(&[gabled(), far.clone()], bounds, &cfg, &out).expect("archive");
+    let encoded = encode_mesh_tiles(&[gabled(), far.clone()], &cfg).expect("tiles");
+    assert_eq!(stats.tile_count, encoded.len());
+    assert_eq!(
+        encoded.keys().filter(|key| key.0 == cfg.zoom).count(),
+        2,
+        "the two buildings are in different tiles at the finest zoom"
+    );
     let bytes = std::fs::read(&out).expect("archive file");
     assert_eq!(&bytes[..7], b"PMTiles");
     assert_eq!(stats.size_bytes, bytes.len() as u64);
