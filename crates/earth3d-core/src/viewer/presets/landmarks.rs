@@ -185,6 +185,25 @@ fn farthest_pair(pts: &[LonLat]) -> Option<(LonLat, LonLat)> {
     Some((a, far(a)?))
 }
 
+/// Least distance a waterfront view's shore keeps from the region's edge (metres). A shore
+/// nearer than this has its water outside the region, and the view frames the region's rim.
+const MIN_SHORE_INSET_M: f64 = 60.0;
+
+/// Metres from `p` to the nearest edge of `bbox`; negative outside it.
+fn edge_distance_m(bbox: GeoBbox, p: LonLat) -> f64 {
+    let south_west = LonLat {
+        lon: bbox.min_lon,
+        lat: bbox.min_lat,
+    };
+    let north_east = LonLat {
+        lon: bbox.max_lon,
+        lat: bbox.max_lat,
+    };
+    let (from_west, from_south) = delta_m(south_west, p);
+    let (to_east, to_north) = delta_m(p, north_east);
+    from_west.min(from_south).min(to_east).min(to_north)
+}
+
 /// Shoreline point of the largest water body nearest the region centre, seen from the land
 /// side (camera on the far side of the shore from the water's centroid).
 pub(super) fn waterfront(
@@ -199,10 +218,10 @@ pub(super) fn waterfront(
         .collect();
     candidates.sort_by(|a, b| b.polygon.area_m2().total_cmp(&a.polygon.area_m2()));
     // Large water bodies often reach the region only via a far-away edge; take the largest
-    // whose shore nearest the centre is inside the region.
+    // whose shore nearest the centre is well inside the region.
     let (water, shore) = candidates.into_iter().find_map(|w| {
         nearest_on_ring(center, &w.polygon.exterior)
-            .filter(|p| bbox.contains_point(p.lon, p.lat))
+            .filter(|p| edge_distance_m(bbox, *p) >= MIN_SHORE_INSET_M)
             .map(|p| (w, p))
     })?;
     let toward_land = water
