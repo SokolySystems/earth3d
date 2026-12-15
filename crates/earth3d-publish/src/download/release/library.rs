@@ -9,6 +9,7 @@ mod interest;
 mod ranges;
 mod reader;
 pub mod route;
+mod sharing;
 mod storage;
 mod update;
 
@@ -24,6 +25,7 @@ pub use super::archive::ArchiveProfile;
 pub use catalog::{RegionOffer, TierOffer};
 pub use interest::{Interest, Refresh, RefreshSource};
 pub use reader::{LandmarkData, OpenMap};
+pub use sharing::LocalShare;
 pub use storage::{AppStorage, RegionStorage, Storage, Usage};
 pub use update::{Plan, Progress, Source};
 

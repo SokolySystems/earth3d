@@ -2,6 +2,7 @@ use super::*;
 use MapScope::Vector;
 use chunks::BYTES;
 
+mod sharing;
 mod tests;
 
 const LENGTH: u64 = BYTES * 2 + 71;
