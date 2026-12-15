@@ -130,3 +130,23 @@ fn integer_texels_interpolate_across_tile_boundaries_and_world_wrap() {
     assert_eq!(sample(&c, &s, tile(1), [0., -1.]), None);
     assert_eq!(sample(&c, &s, tile(0), [f32::NAN, 0.]), None);
 }
+
+#[test]
+fn host_heights_match_terrarium_encoding_before_interpolation() {
+    let mut catalog = CatalogScenery::new();
+    catalog
+        .insert_elevation(
+            TileId {
+                x: 0,
+                y: 0,
+                zoom: 1,
+            },
+            TerrariumTile::from_heights(2, 2, vec![0.001, 0.002, 0.001, 0.001]).unwrap(),
+        )
+        .unwrap();
+    // Exactly one of four neighbours rounds up by one Terrarium step.
+    assert_eq!(
+        sample(&catalog, &source(), tile(0), [1024., 1024.]),
+        Some(1. / 1024.)
+    );
+}

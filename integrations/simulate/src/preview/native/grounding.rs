@@ -2,7 +2,7 @@
 //! Dynamic ground mode must retain CPU geometry and can rewrite every resident
 //! vertex when unrelated tiles leave the view. Absolute mode can release it.
 
-use sim_scenery::{CatalogScenery, TileId};
+use sim_scenery::{CatalogScenery, TileId, decode_terrarium, encode_terrarium};
 use std::{rc::Rc, sync::Arc};
 
 use maplibre::{
@@ -137,7 +137,7 @@ fn sample(
     let (i, j) = (u.floor() as u32, v.floor() as u32);
     // MapLibre puts its sample at the integer texel, whereas Simulate's
     // height sampler uses half-pixel centres. Match the mesh upload path.
-    let texel = |a: u32, b: u32| {
+    let raw = |a: u32, b: u32| {
         if a < w && b < h {
             return dem.texel(a, b);
         }
@@ -151,6 +151,14 @@ fn sample(
             .filter(|t| t.width() == w && t.height() == h)
             .and_then(|t| t.texel(a % w, b % h))
             .or_else(|| dem.texel(a.min(w - 1), b.min(h - 1)))
+    };
+    // Host-supplied heights can be fractional. The renderer quantizes
+    // individual texels when it builds the Terrarium image.
+    let texel = |a, b| {
+        let height = raw(a, b)?;
+        height
+            .is_finite()
+            .then(|| decode_terrarium(encode_terrarium(height)))
     };
     let row = |b| Some(texel(i, b)? * (1.0 - u.fract()) + texel(i + 1, b)? * u.fract());
     let height = ((row(j)? * (1.0 - v.fract()) + row(j + 1)? * v.fract())

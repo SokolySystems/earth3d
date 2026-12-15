@@ -191,6 +191,12 @@ fn verify_pair(m: &Value) {
     let mono = m["left"]["bytes"].as_u64().unwrap();
     let stereo = m["cold"]["bytes"].as_u64().unwrap();
     assert!(mono > 0 && stereo > 0 && stereo < mono + mono / 2);
+    // The host supplies the harbour DEM separately. Unrelated DEM arrivals
+    // must not trigger a full city mesh upload during the turn.
+    assert!(
+        m["turn"]["peak_map_upload"].as_u64().unwrap() < 512 << 10,
+        "{m}"
+    );
     assert_eq!(m["rain"]["reads"], 0);
     assert_eq!(m["same"]["reads"], 0);
     assert_eq!(m["rain-right_diff"], 0);

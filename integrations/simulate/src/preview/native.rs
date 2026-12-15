@@ -177,10 +177,6 @@ impl Region {
         let (kernel, renderer) =
             create_headless_renderer_on_host_gpu_with_shared_assets(16, 16, gpu, settings, &assets)
                 .map_err(|source| MapAdapterError::RendererInit { source })?;
-        let pinned_dem = self
-            .map
-            .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
-            .is_some();
         let air = air::Air::default();
         let landmark = landmark::Layer::new(height);
         let mut map = HeadlessMap::new(
@@ -189,7 +185,7 @@ impl Region {
             kernel,
             plugins(
                 format,
-                pinned_dem.then(|| scenery.clone()),
+                scenery.clone(),
                 self.map.verified().manifest().bounds,
                 self.has_vector_windows(),
                 streets != streets::Source::Disabled,
@@ -243,7 +239,7 @@ fn compatible_mesh(profile: &ArchiveProfile, limit: u64) -> bool {
 
 fn plugins(
     format: BuildingFormat,
-    pinned_dem: Option<Arc<CatalogScenery>>,
+    catalog: Arc<CatalogScenery>,
     bounds: [f64; 4],
     vector_windows: bool,
     streets: bool,
@@ -258,9 +254,9 @@ fn plugins(
         Box::new(VectorPlugin::<DefaultVectorTransferables>::default()),
     ];
     if format == BuildingFormat::Mlt {
-        if let Some(catalog) = pinned_dem {
-            list.push(Box::new(grounding::PinnedGround(catalog)));
-        }
+        // The visual map's only DEM source is the immutable host catalog.
+        // It can cover buildings even when the signed release has no DEM.
+        list.push(Box::new(grounding::PinnedGround(catalog)));
         list.push(Box::new(maplibre::mesh::MeshPlugin::<
             DefaultVectorTransferables,
         >::default()));
