@@ -19,6 +19,9 @@ pub struct SceneWeather {
 impl Preview {
     /// Update visual weather for the next OTW frame without advancing the host simulation.
     pub fn set_weather(&mut self, weather: SceneWeather) {
+        if let Some(city) = &mut self.lamps {
+            city.set_weather(&weather.frame);
+        }
         self.scene
             .set_atmosphere_weather(weather.atmosphere.sanitized());
         self.scene.set_water_weather(weather.water.sanitized());

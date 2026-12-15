@@ -67,6 +67,15 @@ impl Buildings {
     }
 }
 
+pub(in crate::preview) fn street_gain(
+    lat: f64,
+    lon: f64,
+    sun: [f64; 3],
+    band: CelestialTwilight,
+) -> f32 {
+    local_light(lat, lon, sun, band).streets as f32
+}
+
 #[derive(Debug, Copy, Clone, PartialEq)]
 struct Light {
     azimuth: f64,

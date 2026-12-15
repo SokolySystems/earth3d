@@ -3,7 +3,7 @@
 
 mod air;
 mod grounding;
-mod lighting;
+pub(super) mod lighting;
 mod streets;
 mod windows;
 

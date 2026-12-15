@@ -19,6 +19,7 @@ use sim_maplibre::{
 };
 
 mod ground;
+mod lamps;
 pub use ground::{Ground, GroundError};
 mod weather;
 pub use weather::SceneWeather;
@@ -70,6 +71,7 @@ pub struct Region {
     mesh: Option<(String, earth3d_publish::library::ArchiveProfile)>,
     layer: Value,
     source: Value,
+    otw_street_limit: Option<u64>,
 }
 
 impl Region {
@@ -132,6 +134,7 @@ impl Region {
             archive,
             layer,
             source,
+            otw_street_limit: None,
         })
     }
 
@@ -147,24 +150,43 @@ impl Region {
         self.map.verified().id()
     }
 
+    fn pinned_zoom(&self, dem: u8) -> Option<u8> {
+        if dem == 0
+            || self
+                .map
+                .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
+                .is_none()
+        {
+            return None;
+        }
+        Some(
+            dem.min(self.vector_profile.max_zoom)
+                .max(self.vector_profile.min_zoom),
+        )
+    }
+
     fn style(&self, endpoints: &SceneryEndpoints, buildings: Value) -> Result<Style, PreviewError> {
+        self.vector_style(endpoints, buildings, None)
+    }
+
+    fn vector_style(
+        &self,
+        endpoints: &SceneryEndpoints,
+        buildings: Value,
+        tiles: Option<String>,
+    ) -> Result<Style, PreviewError> {
         let mut style = truth_real_world_style(endpoints)?;
         let mut source = self.source.clone();
         // Align footprint and DEM boundaries. Finer footprint tiles can
         // change elevation on a return visit to the same camera pose.
-        if endpoints.dem_maxzoom > 0
-            && self
-                .map
-                .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
-                .is_some()
+        if let Some(zoom) = self.pinned_zoom(endpoints.dem_maxzoom)
             && let Some(fields) = source.as_object_mut()
         {
-            let zoom = endpoints
-                .dem_maxzoom
-                .min(self.vector_profile.max_zoom)
-                .max(self.vector_profile.min_zoom);
             fields.insert("minzoom".into(), zoom.into());
             fields.insert("maxzoom".into(), zoom.into());
+        }
+        if let (Some(url), Some(fields)) = (tiles, source.as_object_mut()) {
+            fields.insert("tiles".into(), json!([url]));
         }
         style.add_source("earth3d", serde_json::from_value(source)?)?;
         style.add_layer(buildings, None)?;
@@ -214,27 +236,36 @@ impl Region {
             map: Arc::clone(&self.map),
             archive: self.archive.clone(),
         };
-        let runtime = SharedMapRuntime::new(
-            gpu,
+        let (loader, lamps) = lamps::prepare(
+            self,
+            &scenery,
+            loader,
+            &gpu,
             tier,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            Some(SharedLoader::new(loader)),
+            endpoints.dem_maxzoom,
+            size,
+        );
+        let style = self.vector_style(
+            &endpoints,
+            self.layer.clone(),
+            lamps.as_ref().map(|_| lamps::TEMPLATE.to_owned()),
         )?;
+        let runtime =
+            SharedMapRuntime::new(gpu, tier, wgpu::TextureFormat::Rgba8UnormSrgb, Some(loader))?;
         let config = TruthSceneConfig {
             otw_size: size,
             sensor_size: [1, 1],
-            otw_depth_readout: false,
+            otw_depth_readout: lamps.is_some(),
             ..TruthSceneConfig::default()
         };
-        let mut scene = TruthSceneMap::new(
-            &runtime,
-            self.style(&endpoints, self.layer.clone())?,
-            config,
-            aircraft,
-        )?;
+        let mut scene = TruthSceneMap::new(&runtime, style, config, aircraft)?;
         scene.supply_dem_synchronously(&scenery)?;
         scene.supply_ortho_synchronously(&scenery)?;
-        Ok(Preview { scene, budget })
+        Ok(Preview {
+            scene,
+            budget,
+            lamps,
+        })
     }
 }
 
@@ -248,6 +279,7 @@ fn catalog_endpoints(scenery: &CatalogScenery) -> SceneryEndpoints {
 /// An isolated, visual-only world. The underlying multi-slot map stays private.
 pub struct Preview {
     scene: TruthSceneMap,
+    lamps: Option<lamps::City>,
     budget: ReadBudget,
 }
 
@@ -260,6 +292,9 @@ impl Preview {
 
     /// Use the host simulator's ECEF sun, twilight and sky for this visual world.
     pub fn set_celestial(&mut self, sky: &CelestialSkyInput<'_>) {
+        if let Some(city) = &mut self.lamps {
+            city.set_sun(sky);
+        }
         self.scene.set_celestial(sky);
     }
 
@@ -282,7 +317,11 @@ impl Preview {
                 polar_runway: None,
             },
             TruthSlotMask::OTW_ONLY,
-        )
+        )?;
+        if let Some(city) = &mut self.lamps {
+            city.draw(&self.scene);
+        }
+        Ok(())
     }
 
     /// Borrow the rendered sRGB texture for zero-copy display.
