@@ -15,7 +15,7 @@ const TERRAIN: ArtifactKind = ArtifactKind::TerrainPmtiles;
 const IMAGERY: ArtifactKind = ArtifactKind::ImageryPmtiles;
 const PIXELS: u64 = 256 * 256;
 // Both f32 heights and RGBA8 texels use four bytes in the resident catalog.
-const TILE_BYTES: u64 = PIXELS * 4;
+pub(super) const TILE_BYTES: u64 = PIXELS * 4;
 
 /// One shareable host catalog and its resident payload size, excluding GPU copies.
 pub struct Ground {

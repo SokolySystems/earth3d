@@ -15,8 +15,9 @@ fn airport_start() {
     let ground = a["rasters"].as_u64().unwrap();
     let (full, b) = trial(&gpu, &base, field, &out, "full", 16 << 20);
     let (small, c) = trial(&gpu, &base, field, &out, "runways", ground + (32 << 10));
+    assert!(b["rasters"].as_u64().unwrap() > ground);
+    assert_eq!(c["rasters"], ground);
     for info in [&b, &c] {
-        assert_eq!(info["rasters"], a["rasters"]);
         assert_eq!(info["read"], a["read"]);
         assert!(info["geojson"].as_u64().unwrap() > 0);
     }

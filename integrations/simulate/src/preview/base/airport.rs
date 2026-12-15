@@ -3,6 +3,7 @@
 use super::*;
 use sim_scenery::{AirportRecord, AirportSceneryExt};
 mod markings;
+mod relief;
 #[cfg(test)]
 mod tests;
 
@@ -28,8 +29,8 @@ impl BaseEarth {
     /// Spare capacity admits the diagram, then runway-only as a fallback.
     /// Check [RouteScenery::airport_bytes] for a ground-only result.
     ///
-    /// This decorative layer does not grade the coarse DEM. Keep using the
-    /// host's surface for physics and its runway lighting for the active end.
+    /// Remaining space admits a complete visual terrain patch from the
+    /// built-in runway grades. Physics and lighting stay with the host.
     ///
     /// # Errors
     ///
@@ -40,12 +41,41 @@ impl BaseEarth {
         budget: &ReadBudget,
         resident_limit: u64,
     ) -> Result<RouteScenery, PreviewError> {
+        self.start_blocking(code, budget, resident_limit, None)
+    }
+
+    /// Use the host's runway profiles for a bundled airport start. Pass the
+    /// datum matching the simulator's active airport database. This snapshots
+    /// its heights without resolving profiles against coarse visual terrain.
+    /// Reload the start when the host changes profiles.
+    ///
+    /// # Errors
+    ///
+    /// As for [Self::airport_blocking].
+    pub fn airport_with_datum_blocking(
+        &self,
+        code: &str,
+        budget: &ReadBudget,
+        resident_limit: u64,
+        datum: &sim_scenery::RunwayDatum,
+    ) -> Result<RouteScenery, PreviewError> {
+        self.start_blocking(code, budget, resident_limit, Some(datum))
+    }
+
+    fn start_blocking(
+        &self,
+        code: &str,
+        budget: &ReadBudget,
+        resident_limit: u64,
+        datum: Option<&sim_scenery::RunwayDatum>,
+    ) -> Result<RouteScenery, PreviewError> {
         let (_, field) = sim_scenery::builtin_airport_database()
             .by_code(code)
             .ok_or_else(|| PreviewError::Airport(code.to_owned()))?;
         let mut world = self.at_blocking(field.lon_deg, field.lat_deg, budget, resident_limit)?;
         let spare = resident_limit.saturating_sub(world.ground.decoded_bytes);
         if let Some(data) = surface_blocking(field, spare)? {
+            relief::grade(&mut world.ground, field, spare - data.len() as u64, datum)?;
             world.attach_airport(data, field.osm_aerodrome().is_some());
         }
         Ok(world)
