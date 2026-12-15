@@ -39,7 +39,13 @@ fn shared_vector_is_charged_once_and_pause_keeps_both_receipts_inactive() {
         f.library
             .route_blocking(SIM, &local(), options, RouteSource::Installed)
     };
-    let offline = audit().unwrap();
+    let open = || f.library.open_route_blocking(SIM, &local(), options);
+    let (offline, maps) = open().unwrap();
+    assert_eq!(maps.len(), offline.regions.len());
+    for (map, region) in maps.iter().zip(&offline.regions) {
+        assert_eq!(map.verified().id(), region.release_id);
+        assert_eq!(map.verified().scope(), region.scope);
+    }
     assert_eq!(offline.reused_bytes, plan.selected_bytes);
     assert_eq!(offline.regions.len(), 2);
     assert!(offline.installed);
@@ -51,6 +57,7 @@ fn shared_vector_is_charged_once_and_pause_keeps_both_receipts_inactive() {
         .path();
     fs::write(path, b"corrupt").unwrap();
     assert!(audit().is_err());
+    assert!(open().is_err());
 }
 
 #[test]

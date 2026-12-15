@@ -2,6 +2,7 @@
 //! panel and dispatches one returned job at a time to a blocking worker.
 
 mod flight;
+pub use flight::GroundCheck;
 mod paint;
 pub use paint::DrawError;
 #[cfg(test)]
@@ -35,6 +36,7 @@ impl Entry {
 
 enum Request {
     Inspect,
+    CheckGround(crate::ReadBudget, u64),
     InstallRoute,
     Apply(String, MapScope, bool),
     Remove(String),
@@ -68,10 +70,14 @@ impl PanelJob {
     ) -> Result<PanelSnapshot, PublishError> {
         let mut resources = WorldResources::load_blocking(library)?;
         let flight = self.1.clone();
+        let check = match &self.0 {
+            Request::CheckGround(budget, limit) => Some((budget.clone(), *limit)),
+            _ => None,
+        };
         let notice = self.change_blocking(&mut resources, library, index, access);
         let coverage = flight
             .as_ref()
-            .map(|f| f.audit_blocking(library, index))
+            .map(|f| f.audit_blocking(library, index, check))
             .transpose()?;
         Ok(PanelSnapshot {
             status: resources.status_blocking()?,
@@ -89,6 +95,7 @@ impl PanelJob {
         access: ResourceAccess<'_>,
     ) -> Result<String, PublishError> {
         let (region, tier, download) = match self.0 {
+            Request::CheckGround(..) => return Ok("LOCAL GROUND CHECK   NO DOWNLOAD".into()),
             Request::Inspect => {
                 return Ok(if self.1.is_some() {
                     "LINES SHOW COVERAGE BY SIGNED PACK EXTENT"
@@ -152,6 +159,7 @@ enum Control {
     Focus,
     Layer(bool),
     Forecast,
+    CheckGround,
     InstallRoute,
 }
 
@@ -190,6 +198,7 @@ pub struct ResourcePanel {
     forecast: bool,
     flight: Option<std::sync::Arc<flight::Flight>>,
     coverage: Option<flight::Coverage>,
+    ground_budget: Option<(crate::ReadBudget, u64)>,
     tier: Option<MapScope>,
     confirm: bool,
     busy: bool,
@@ -301,6 +310,13 @@ impl ResourcePanel {
             Control::Focus => self.focus = !self.focus,
             Control::Layer(vector) => self.vector = vector,
             Control::Forecast => self.forecast = !self.forecast,
+            Control::CheckGround => {
+                let (budget, limit) = match &self.ground_budget {
+                    Some(limits) => limits.clone(),
+                    None => (crate::ReadBudget::new(2, 512 << 10)?, 64 << 20),
+                };
+                return self.start(Request::CheckGround(budget, limit));
+            }
             Control::InstallRoute => {
                 self.forecast = false;
                 return self.start(Request::InstallRoute);

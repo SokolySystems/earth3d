@@ -37,6 +37,14 @@ pub enum GroundError {
     /// Missing paired sources, bad coordinates or inconsistent zoom levels.
     #[error("incomplete or unsupported ground coverage")]
     Coverage,
+    /// No finite value in the mounted catalog for a route position.
+    #[error("missing {kind:?} data at route sample {index}")]
+    MissingSample {
+        /// Index in the densified centreline, beginning at zero.
+        index: usize,
+        /// Unavailable ground layer.
+        kind: ArtifactKind,
+    },
     /// The coarsest levels of both archives must fit together.
     #[error("ground requires at least {needed} decoded bytes, budget {limit}")]
     Capacity {

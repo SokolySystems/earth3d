@@ -69,7 +69,7 @@ fn flight_hub_uses_efb_coordinates_and_never_saves_the_flight_to_an_empty_librar
         !panel
             .hits
             .iter()
-            .any(|h| h.control == Control::InstallRoute)
+            .any(|h| matches!(h.control, Control::InstallRoute | Control::CheckGround))
     );
     assert!(std::fs::read_dir(temp.path()).unwrap().next().is_none());
 }

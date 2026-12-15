@@ -164,7 +164,9 @@ SIMULATE_EARTH3D_ROOT=/path/to/library SIMULATE_EARTH3D_TRUST=/path/to/keys \
 
 Set `SIMULATE_EARTH3D_INDEX` to a local directory of signed `<region>/release.json` files to list uninstalled regions. Pack sizes include reusable bytes. Set `SIMULATE_EARTH3D_PUBLISHER` to a publisher directory or HTTPS base to enable **Download**. Each click permits up to `SIMULATE_EARTH3D_TRANSFER_BYTES` archive bytes (default 64 MiB) plus release metadata. Retry a paused download to continue. A defined `SIMULATE_OFFLINE_SCENERY` disables publisher access.
 
-Open **Coverage** to select a signed region outline, zoom in, then choose **Manage** to change layers. Supply a local GeoJSON LineString or Feature with `SIMULATE_EARTH3D_ROUTE` to check a flight. **Ground** and **Buildings** show separate centreline gaps. Green indicates coverage by signed footprints and amber marks gaps. Sparse tiles inside those footprints may still be missing.
+Open **Coverage** to select a signed region outline, zoom in, then choose **Manage** to change layers. Supply a local GeoJSON LineString or Feature with `SIMULATE_EARTH3D_ROUTE` to check a flight. **Ground** and **Buildings** show separate centreline gaps. Cyan shows signed pack extents and amber marks gaps. Forecasts and buildings describe extents only.
+
+When installed ground packs cover the route, choose **Check Tiles** to decode the flight’s selected terrain and imagery locally. The worker uses a 64 MiB raster budget by default and releases the temporary catalog when done. Green means both layers returned valid samples along the route at intervals of up to 2 km. Gray means the check failed. This check covers the selected tiles and sampled positions, not every zoom or point in the region. Reload after external changes.
 
 **Offline** checks the installed archives. With a local index, **Show plan** estimates missing bytes and coverage within the disk quota. **Install route** requires publisher access. Repeat it to resume a paused transfer. The host can pass its EFB plan to `ResourcePanel::load_flight` directly. Waypoints stay local. Archive requests may reveal which regions were selected.
 

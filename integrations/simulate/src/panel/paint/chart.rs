@@ -32,6 +32,46 @@ fn gaps(report: &Report, vector: bool) -> &[Gap] {
     }
 }
 
+fn checked_ground(
+    panel: &ResourcePanel,
+) -> Option<Result<&crate::panel::GroundCheck, &crate::GroundError>> {
+    if panel.forecast || panel.vector {
+        None
+    } else {
+        panel.ground_check()
+    }
+}
+
+fn track_color(panel: &ResourcePanel) -> Rgba8 {
+    match checked_ground(panel) {
+        Some(Ok(_)) => GREEN,
+        Some(Err(_)) => MUTED,
+        None => CYAN,
+    }
+}
+
+fn ground_failure(error: &crate::GroundError, panel: &ResourcePanel) -> String {
+    use crate::GroundError::*;
+    match error {
+        MissingSample { index, kind } => {
+            let layer = if *kind == earth3d_core::ArtifactKind::TerrainPmtiles {
+                "DEM"
+            } else {
+                "PHOTO"
+            };
+            if let Some(sample) = panel.coverage.as_ref().and_then(|c| c.samples.get(*index)) {
+                return format!("NO {layer} AT {:.1} KM", sample.distance_m / 1000.);
+            }
+            "MISSING GROUND SAMPLE"
+        }
+        Capacity { .. } => "GROUND EXCEEDS MEMORY LIMIT",
+        InvalidTile { .. } | Image { .. } => "MISSING OR INVALID GROUND TILE",
+        Archive(_) => "GROUND ARCHIVE READ FAILED",
+        _ => "GROUND COVERAGE CHECK FAILED",
+    }
+    .into()
+}
+
 fn gap_label(gaps: &[Gap]) -> String {
     if gaps.is_empty() {
         return "NO GAPS".into();
@@ -182,6 +222,7 @@ impl Canvas<'_> {
         projection: &Projection,
         samples: &[Sample],
         missing: &[Gap],
+        covered: Rgba8,
     ) -> Result<bool, SceneError> {
         let Some(parts) = spans(samples, missing) else {
             return Ok(false);
@@ -194,7 +235,7 @@ impl Canvas<'_> {
                 continue;
             }
             self.w
-                .stroke(if part.missing { AMBER } else { GREEN }, 3.5)?;
+                .stroke(if part.missing { AMBER } else { covered }, 3.5)?;
             self.w.line(a[0] + dx, a[1] + dy, b[0] + dx, b[1] + dy)?;
         }
         for (sample, tag) in [(samples.first(), "DEP"), (samples.last(), "ARR")] {
@@ -226,15 +267,33 @@ impl Canvas<'_> {
 
     fn route_status(&mut self, panel: &ResourcePanel, report: &Report, online: bool) -> Draw {
         let missing = gaps(report, panel.vector);
-        let distance = format!("{:.1} KM   {}", report.length_m / 1000., gap_label(missing));
+        let checked = checked_ground(panel);
+        let color = track_color(panel);
+        let label = match checked {
+            Some(Ok(c)) => format!("{} SAMPLES PASSED", c.samples),
+            Some(Err(e)) => ground_failure(e, panel),
+            None => format!("PACK EXTENTS   {}", gap_label(missing)),
+        };
+        let distance = format!("{:.1} KM   {label}", report.length_m / 1000.);
         self.text(
             451.,
             493.,
             12.,
-            if missing.is_empty() { GREEN } else { AMBER },
+            if missing.is_empty() && !matches!(checked, Some(Err(_))) {
+                color
+            } else {
+                AMBER
+            },
             &distance,
         )?;
-        let detail = if panel.forecast {
+        let detail = if let Some(Ok(c)) = checked {
+            format!(
+                "OFFLINE   {} DEM   {} PHOTO   {} DECODED",
+                c.terrain,
+                c.imagery,
+                size(c.decoded_bytes)
+            )
+        } else if panel.forecast {
             format!(
                 "PLAN   {} PACKS   {} TO FETCH   {}",
                 report.regions.len(),
@@ -249,9 +308,21 @@ impl Canvas<'_> {
             )
         };
         self.text(451., 521., 11., MUTED, &detail)?;
-        self.text(941., 521., 11., GREEN, "COVERED")?;
+        let legend = match checked {
+            Some(Ok(_)) => "CHECKED",
+            Some(Err(_)) => "FAILED",
+            None => "EXTENT",
+        };
+        self.text(941., 521., 11., color, legend)?;
         self.text(1033., 521., 11., AMBER, "GAP")?;
-        if online && panel.forecast && report.fits && !report.regions.is_empty() {
+        if !panel.forecast && !panel.vector && report.installed && missing.is_empty() {
+            self.button(
+                [894., 551., 183., 37.],
+                Control::CheckGround,
+                GO,
+                "CHECK TILES",
+            )?;
+        } else if online && panel.forecast && report.fits && !report.regions.is_empty() {
             self.button(
                 [894., 551., 183., 37.],
                 Control::InstallRoute,
@@ -308,7 +379,12 @@ impl Canvas<'_> {
         let limited = self.polygons(panel, projection)?;
         let mut plotted = true;
         if let (Some(view), Some(report)) = (&panel.coverage, report) {
-            plotted = self.track(projection, &view.samples, gaps(report, panel.vector))?;
+            plotted = self.track(
+                projection,
+                &view.samples,
+                gaps(report, panel.vector),
+                track_color(panel),
+            )?;
         }
         self.w.restore()?;
         if limited || !plotted {

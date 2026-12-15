@@ -6,6 +6,7 @@ use earth3d_publish::{
     library::{Library, route::Report},
 };
 use sim_maplibre::FlightPlan;
+use sim_scenery::ElevationSource;
 use std::collections::BTreeMap;
 
 struct Pack {
@@ -44,6 +45,17 @@ impl Ground {
         decoded_limit: u64,
         datum: Option<&sim_scenery::RunwayDatum>,
     ) -> Result<Self, GroundError> {
+        let points = earth3d_publish::library::route::centreline(&crate::route::waypoints(flight))?;
+        Self::from_track_blocking(selected, &points, budget, decoded_limit, datum)
+    }
+
+    pub(crate) fn from_track_blocking(
+        selected: &[OpenMap],
+        points: &[[f64; 2]],
+        budget: &ReadBudget,
+        decoded_limit: u64,
+        datum: Option<&sim_scenery::RunwayDatum>,
+    ) -> Result<Self, GroundError> {
         let maps: Vec<_> = selected
             .iter()
             .filter(|m| has_ground(m.verified().scope()))
@@ -57,8 +69,7 @@ impl Ground {
                 layers: [layer(TERRAIN)?, layer(IMAGERY)?],
             });
         }
-        let points = earth3d_publish::library::route::centreline(&crate::route::waypoints(flight))?;
-        let (plan, decoded_bytes) = allocate(&packs, decoded_limit, &points)?;
+        let (plan, decoded_bytes) = allocate(&packs, decoded_limit, points)?;
         let mut scenery = CatalogScenery::new();
         for (kind, tiles) in [TERRAIN, IMAGERY].into_iter().zip(plan) {
             let mut groups = vec![Vec::new(); maps.len()];
@@ -72,6 +83,7 @@ impl Ground {
                 read_tiles_blocking(map, budget, &mut scenery, kind, ids.into_iter())?;
             }
         }
+        validate_samples(&scenery, points)?;
         if let Some(datum) = datum {
             scenery = scenery.with_runway_datum(datum);
         }
@@ -80,6 +92,26 @@ impl Ground {
             decoded_bytes,
         })
     }
+}
+
+fn validate_samples(catalog: &CatalogScenery, points: &[[f64; 2]]) -> Result<(), GroundError> {
+    // Check the raw catalog before runway adjustments can mask a hole.
+    for (index, &[lon, lat]) in points.iter().enumerate() {
+        let geo = sim_geo::Geodetic::from_degrees(lat, lon, 0.);
+        if !catalog.ground_height_m(&geo)?.is_some_and(f64::is_finite) {
+            return Err(GroundError::MissingSample {
+                index,
+                kind: TERRAIN,
+            });
+        }
+        if !catalog.imagery_luma_at(&geo).is_some_and(f64::is_finite) {
+            return Err(GroundError::MissingSample {
+                index,
+                kind: IMAGERY,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn has_ground(scope: MapScope) -> bool {

@@ -11,7 +11,7 @@ mod selection;
 use std::path::Path;
 
 use super::{
-    Library, MapScope, PublishError, create_dir_blocking, identifier, reject,
+    Library, MapScope, OpenMap, PublishError, create_dir_blocking, identifier, reject,
     update::{Objects, Update, add},
 };
 use geometry::Track;
@@ -177,6 +177,37 @@ impl Library {
         options: Options,
         source: Source<'_>,
     ) -> Result<Report, PublishError> {
+        self.resolve_blocking(app, waypoints, options, source, drop)
+    }
+
+    /// Audit installed releases and retain the verified file handles in report
+    /// order. Consumers can decode the same snapshot without reopening each
+    /// subscription or hashing every archive twice. The caller must check gaps.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid route settings and unavailable or untrusted subscriptions.
+    pub fn open_route_blocking(
+        &self,
+        app: &str,
+        waypoints: &[Waypoint],
+        options: Options,
+    ) -> Result<(Report, Vec<OpenMap>), PublishError> {
+        let mut maps = Vec::new();
+        let report = self.resolve_blocking(app, waypoints, options, Source::Installed, |map| {
+            maps.push(map)
+        })?;
+        Ok((report, maps))
+    }
+
+    fn resolve_blocking(
+        &self,
+        app: &str,
+        waypoints: &[Waypoint],
+        options: Options,
+        source: Source<'_>,
+        mut opened: impl FnMut(OpenMap),
+    ) -> Result<Report, PublishError> {
         identifier(app)?;
         if [options.approach, options.cruise].contains(&MapScope::Ground) {
             return Err(reject(
@@ -212,7 +243,7 @@ impl Library {
             next_bytes: None,
             installed: matches!(source, Source::Installed) && !matches.is_empty(),
         };
-        let mut updates = report.forecast_blocking(self, app, matches, stored)?;
+        let mut updates = report.forecast_blocking(self, app, matches, stored, &mut opened)?;
         if options.fit_quota
             && !report.fits
             && let Some(limit) = quota_bytes
@@ -222,7 +253,7 @@ impl Library {
                 updates,
                 limit.saturating_sub(stored),
             )?;
-            updates = report.forecast_blocking(self, app, candidates, stored)?;
+            updates = report.forecast_blocking(self, app, candidates, stored, &mut opened)?;
         }
         report.gaps = track.gaps(&report.regions, |_| true);
         report.ground_gaps = track.gaps(&report.regions, |s| {
@@ -243,6 +274,7 @@ impl Report {
         app: &str,
         matches: Vec<Candidate>,
         stored: u64,
+        opened: &mut impl FnMut(OpenMap),
     ) -> Result<Vec<Update>, PublishError> {
         self.peak_bytes = stored;
         self.selected_bytes = 0;
@@ -251,7 +283,7 @@ impl Report {
         let mut objects = Objects::default();
         let mut updates = Vec::new();
         for candidate in matches {
-            if let Some(update) = self.assess_blocking(lib, app, candidate, &mut objects)? {
+            if let Some(update) = self.assess_blocking(lib, app, candidate, &mut objects, opened)? {
                 updates.push(update);
             }
         }
@@ -268,6 +300,7 @@ impl Report {
         app: &str,
         candidate: Candidate,
         objects: &mut Objects,
+        opened: &mut impl FnMut(OpenMap),
     ) -> Result<Option<Update>, PublishError> {
         let Candidate {
             mut region,
@@ -306,6 +339,7 @@ impl Report {
                 }
             }
             self.reused_bytes = self.selected_bytes;
+            opened(active);
             None
         };
         self.regions.push(region);

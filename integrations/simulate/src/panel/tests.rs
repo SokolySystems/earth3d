@@ -375,6 +375,7 @@ fn signed_corridor_panel_plans_pauses_installs_and_replays_without_publisher() {
     assert!(local.ground_gaps.is_empty() && !local.vector_gaps.is_empty());
     assert_eq!(local.reused_bytes, needed);
     assert_eq!(local.transfer_bytes, 0);
+    check_ground(&mut ui, &lib);
     capture_blocking(
         ui.draw([1280, 800], None, false).unwrap(),
         "ground-route.png",
@@ -383,7 +384,11 @@ fn signed_corridor_panel_plans_pauses_installs_and_replays_without_publisher() {
     assert!(ui.click([662., 570.]).is_none());
     assert!(ui.vector);
     capture_blocking(ui.draw([1280, 800], None, false).unwrap(), "city-route.png");
+    assert!(!ui.hits.iter().any(|h| h.control == Control::CheckGround));
     check_zoom(&mut ui);
+    let job = ui.reload().unwrap();
+    complete(&mut ui, &lib, job);
+    assert!(ui.ground_check().is_none());
 }
 
 fn check_zoom(ui: &mut ResourcePanel) {
@@ -412,4 +417,33 @@ fn check_zoom(ui: &mut ResourcePanel) {
     ui.click([1000., 194.]);
     assert!(!ui.map);
     assert_eq!(ui.entries[ui.selected].0, region);
+}
+
+fn check_ground(ui: &mut ResourcePanel, lib: &Library) {
+    assert!(ui.ground_check().is_none());
+    let budget = crate::ReadBudget::new(2, 512 << 10).unwrap();
+    let run = |ui: &mut ResourcePanel, limit| {
+        ui.ground_budget = Some((budget.clone(), limit));
+        ui.draw([1120, 680], None, false).unwrap();
+        let job = ui.click([974., 565.]).unwrap();
+        complete(ui, lib, job);
+    };
+    run(ui, 1);
+    assert!(matches!(
+        ui.ground_check(),
+        Some(Err(crate::GroundError::Capacity { .. }))
+    ));
+    assert_eq!(budget.stats().reads, 0);
+    run(ui, 64 << 20);
+    let check = ui.ground_check().unwrap().unwrap();
+    assert!(check.terrain > 0 && check.imagery > 0);
+    assert_eq!(
+        check.decoded_bytes,
+        (check.terrain + check.imagery) as u64 * 256 * 256 * 4
+    );
+    assert!(check.decoded_bytes <= 64 << 20);
+    assert_eq!(check.samples, ui.coverage.as_ref().unwrap().samples.len());
+    assert!(check.samples > 150);
+    let stats = budget.stats();
+    assert!(stats.reads > 0 && stats.failed == 0 && stats.peak_bytes <= 512 << 10);
 }

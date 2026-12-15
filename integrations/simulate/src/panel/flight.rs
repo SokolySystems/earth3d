@@ -2,7 +2,7 @@
 //! installed archive audit are separate so forecast gaps never imply availability.
 
 use super::{Library, PanelJob, PublishError, ResourceAccess, ResourcePanel, paint};
-use crate::resources::APP;
+use crate::{Ground, GroundError, ReadBudget, resources::APP};
 use earth3d_publish::library::route::{Options, Report, Sample, Source, Waypoint, samples};
 use std::{path::Path, sync::Arc};
 
@@ -13,8 +13,23 @@ pub(super) struct Flight {
 
 pub(super) struct Coverage {
     pub samples: Vec<Sample>,
+    pub ground: Option<Result<GroundCheck, GroundError>>,
     pub installed: Result<Report, PublishError>,
     pub forecast: Option<Result<Report, PublishError>>,
+}
+
+/// Decoded ground payload and successful host queries for one installed route.
+/// The worker releases the temporary catalog before handing back the snapshot.
+#[derive(Debug)]
+pub struct GroundCheck {
+    /// Distinct elevation tiles mounted.
+    pub terrain: usize,
+    /// Distinct imagery tiles mounted.
+    pub imagery: usize,
+    /// Bytes of decoded raster payload, excluding renderer and codec overhead.
+    pub decoded_bytes: u64,
+    /// Centreline positions with finite height and imagery luminance.
+    pub samples: usize,
 }
 
 impl Flight {
@@ -22,12 +37,37 @@ impl Flight {
         &self,
         library: &Library,
         index: Option<&Path>,
+        check: Option<(ReadBudget, u64)>,
     ) -> Result<Coverage, PublishError> {
         let samples = samples(&self.points)?;
         let inspect = |source| library.route_blocking(APP, &self.points, self.options, source);
+        let mut ground = None;
+        let installed = if let Some((budget, limit)) = check {
+            library
+                .open_route_blocking(APP, &self.points, self.options)
+                .map(|(report, maps)| {
+                    if report.installed && report.ground_gaps.is_empty() {
+                        let points = samples.iter().map(|s| s.position).collect::<Vec<_>>();
+                        ground = Some(
+                            Ground::from_track_blocking(&maps, &points, &budget, limit, None).map(
+                                |g| GroundCheck {
+                                    terrain: g.scenery.elevation_tiles().count(),
+                                    imagery: g.scenery.imagery_tiles().count(),
+                                    decoded_bytes: g.decoded_bytes,
+                                    samples: points.len(),
+                                },
+                            ),
+                        );
+                    }
+                    report
+                })
+        } else {
+            inspect(Source::Installed)
+        };
         Ok(Coverage {
             samples,
-            installed: inspect(Source::Installed),
+            ground,
+            installed,
             forecast: index.map(|path| inspect(Source::Plan(path))),
         })
     }
@@ -74,6 +114,23 @@ impl Flight {
 }
 
 impl ResourcePanel {
+    /// Share the host archive read pool and set the Check Tiles decoded byte limit.
+    /// The default panel uses a separate two-read, 512 KiB pool and 64 MiB of rasters.
+    #[must_use]
+    pub fn with_ground_budget(budget: ReadBudget, decoded_bytes: u64) -> Self {
+        Self {
+            ground_budget: Some((budget, decoded_bytes)),
+            ..Self::default()
+        }
+    }
+
+    /// Last explicit local tile check. Reloading the library or changing route
+    /// or subscriptions invalidates it. Signed coverage alone gives None.
+    #[must_use]
+    pub fn ground_check(&self) -> Option<Result<&GroundCheck, &GroundError>> {
+        self.coverage.as_ref()?.ground.as_ref().map(Result::as_ref)
+    }
+
     /// Bind the current Simulate EFB route without copying fix names or IDs.
     /// Returns None while another operation is outstanding. Submit again after
     /// completion when the host flight plan has changed.

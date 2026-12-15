@@ -76,3 +76,44 @@ fn intermediate_city_gets_fine_dem_before_unrelated_rectangle_upgrades() {
     assert_eq!(plan[DEM].get(&TileId { zoom: 13, x, y }), Some(&1));
     assert!(used <= cap);
 }
+
+#[test]
+fn route_checks_both_host_queries_and_accepts_coarser_imagery() {
+    let mut catalog = CatalogScenery::new();
+    let west = TileId {
+        zoom: 1,
+        x: 0,
+        y: 0,
+    };
+    let east = TileId { x: 1, ..west };
+    let points = [[-0.01, 40.], [0.01, 40.]];
+    let mut data = io::Cursor::new(Vec::new());
+    let rgb = image::RgbImage::from_pixel(256, 256, image::Rgb([128, 42, 0]));
+    rgb.write_to(&mut data, image::ImageFormat::Png).unwrap();
+    insert(&mut catalog, TERRAIN, west, data.get_ref()).unwrap();
+    let mut photo = io::Cursor::new(Vec::new());
+    rgb.write_to(&mut photo, image::ImageFormat::Jpeg).unwrap();
+    insert(&mut catalog, IMAGERY, west, photo.get_ref()).unwrap();
+    assert!(matches!(
+        validate_samples(&catalog, &points),
+        Err(GroundError::MissingSample {
+            index: 1,
+            kind: TERRAIN
+        })
+    ));
+    insert(&mut catalog, TERRAIN, east, data.get_ref()).unwrap();
+    assert!(matches!(
+        validate_samples(&catalog, &points),
+        Err(GroundError::MissingSample {
+            index: 1,
+            kind: IMAGERY
+        })
+    ));
+    let root = TileId {
+        zoom: 0,
+        x: 0,
+        y: 0,
+    };
+    insert(&mut catalog, IMAGERY, root, photo.get_ref()).unwrap();
+    validate_samples(&catalog, &points).unwrap();
+}
