@@ -2,15 +2,22 @@
 use super::super::weather::conditions;
 use super::*;
 
-fn observe(map: &mut NativeScenery, gpu: &HostGpu, mut air: SceneWeather, first: u64) -> Sample {
+pub(super) fn observe(
+    map: &mut NativeScenery,
+    gpu: &HostGpu,
+    mut air: SceneWeather,
+    first: u64,
+    eye: impl Fn(u64) -> ConformalFrameStamp,
+) -> Sample {
     let before = map.read_stats();
     let mut times = vec![];
     let mut upload = 0_u64;
+    let mut peak_upload = 0;
     let mut peak = 0;
     for i in 0..60 {
         let ns = (first + i) * 1_000_000_000 / 60;
         air.frame.sim_time_s = i as f32 / 60.0;
-        let stamp = Phase::Night.eye(i, ns);
+        let stamp = eye(ns);
         let start = Instant::now();
         map.set_weather(air);
         map.render(Duration::from_nanos(ns), stamp).unwrap();
@@ -21,6 +28,7 @@ fn observe(map: &mut NativeScenery, gpu: &HostGpu, mut air: SceneWeather, first:
         let stats = map.frame_stats();
         upload = upload.saturating_add(stats.upload_bytes);
         peak = peak.max(stats.draws);
+        peak_upload = peak_upload.max(stats.upload_bytes);
     }
     let after = map.read_stats();
     let first_us = times[0];
@@ -28,7 +36,7 @@ fn observe(map: &mut NativeScenery, gpu: &HostGpu, mut air: SceneWeather, first:
     assert_eq!(after.failed, 0);
     Sample {
         pixels: map.read_rgba_blocking().unwrap(),
-        data: json!({"first_us":first_us,"p50_us":times[29],"p95_us":times[56],"max_us":times[59],"peak_draws":peak,"uploads":upload,
+        data: json!({"first_us":first_us,"p50_us":times[29],"p95_us":times[56],"max_us":times[59], "over_60hz":times.iter().filter(|t| **t>16_666).count(),"peak_draws":peak,"uploads":upload,"peak_frame_upload_bytes":peak_upload,
         "reads":after.reads.wrapping_sub(before.reads),"bytes":after.bytes.wrapping_sub(before.bytes)}),
     }
 }
@@ -50,7 +58,7 @@ fn replay(map: &mut NativeScenery, gpu: &HostGpu, out: &Path) -> Value {
         ("fog", conditions(600., 0.)),
         ("return", SceneWeather::default()),
     ] {
-        let sample = observe(map, gpu, air, first);
+        let sample = observe(map, gpu, air, first, |ns| Phase::Night.eye(0, ns));
         first += 60;
         image::save_buffer(
             out.join(format!("{label}-air-{id}.png")),

@@ -49,7 +49,11 @@ impl Phase {
     }
 
     fn sky(self) -> CelestialSkyInput<'static> {
-        let frame = LocalFrame::at(&Geodetic::from_degrees(40.755, -73.9875, 0.0));
+        self.sky_at(40.755, -73.9875)
+    }
+
+    fn sky_at(self, lat: f64, lon: f64) -> CelestialSkyInput<'static> {
+        let frame = LocalFrame::at(&Geodetic::from_degrees(lat, lon, 0.0));
         let altitude = match self {
             Self::Dusk => -1_f64,
             Self::Night | Self::Streets => -22_f64,

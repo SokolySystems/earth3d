@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Requires a signed simulate subscription with windows and street lights.
+# Set SIMULATE_REQUIRE_MLT=1 to fail if only vector buildings are admitted.
+# SF Downtown example pose '[37.786,-122.406,300,36,-13]'
+# NYC Midtown example pose '[40.746,-73.994,365,29.8,-12]'
+set -euo pipefail
+if [[ $# != 5 ]]; then
+    echo "Usage: $0 LIBRARY_ROOT TRUST_DIR REGION '[lat_deg,lon_deg,alt_msl_m,heading_deg,pitch_deg]' NEW_OUTPUT_DIR" >&2
+    exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+export SIMULATE_EARTH3D_ROOT SIMULATE_EARTH3D_TRUST SIMULATE_VISUAL_OUT_DIR
+SIMULATE_EARTH3D_ROOT=$(cd "$1" && pwd)
+SIMULATE_EARTH3D_TRUST=$(cd "$2" && pwd)
+export SIMULATE_CITY_REGION="$3" SIMULATE_CITY_POSE="$4"
+mkdir -- "$5"
+SIMULATE_VISUAL_OUT_DIR=$(cd "$5" && pwd)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/simulate}"
+cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
+    -- --ignored --exact preview::tests::flight::native::city::city_replay
+cat "$SIMULATE_VISUAL_OUT_DIR/city.json"
+echo
