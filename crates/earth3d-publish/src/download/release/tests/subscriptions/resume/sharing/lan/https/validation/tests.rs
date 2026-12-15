@@ -170,3 +170,64 @@ fn local_and_rejected_requests_have_no_http_charges() {
     assert_eq!(t, crate::library::DeliveryTraffic::default());
     assert_eq!(t.estimate(2., 0.05, Some(1.)).unwrap().total_usd, 0.);
 }
+
+#[test]
+fn a_shared_budget_paces_whole_and_resumed_https_without_charging_local_reads() {
+    use std::{num::NonZeroU64, time::Instant};
+    let mut f = Shared::indexed();
+    let data = fs::read(f.site.dist.join("buildings.pmtiles")).unwrap();
+    let rate = BYTES * 4;
+    f.library = f
+        .library
+        .with_download_limit(NonZeroU64::new(rate).unwrap());
+    let limit = f.library.download_bandwidth();
+    let replies = vec![
+        Reply::release(&f),
+        Reply::partial(&data, 0, BYTES),
+        Reply::release(&f),
+        Reply::partial(&data, BYTES, LENGTH),
+        Reply::release(&f),
+        Reply::ok(data.clone()),
+    ];
+    let ((), requests) = replay(replies, |base, config| {
+        f.library.trust_test_publisher(config);
+        let started = Instant::now();
+        f.library
+            .follow_blocking(SIM, REGION, Vector, base)
+            .unwrap();
+        let fetch = |bytes| {
+            f.library
+                .update_followed_blocking(SIM, REGION, base, bytes, &AtomicBool::new(false))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(fetch(BYTES).next_bytes, Some(BYTES));
+        assert_eq!(fetch(LENGTH).next_bytes, None);
+        assert!(
+            started.elapsed() >= Duration::from_secs_f64((LENGTH - 16384) as f64 / rate as f64)
+        );
+        assert_eq!(fs::read(f.stored()).unwrap(), data);
+        fs::remove_file(f.stored()).unwrap();
+        let before = limit.wait_time();
+        let started = Instant::now();
+        assert_eq!(fetch(LENGTH).transferred_bytes, LENGTH);
+        assert!(
+            started.elapsed() >= Duration::from_secs_f64((LENGTH - 16384) as f64 / rate as f64)
+        );
+        assert!(limit.wait_time() > before);
+    });
+    assert_eq!(requests.unwrap().len(), 6);
+    assert_eq!(f.library.delivery_traffic().archives.body_bytes, 2 * LENGTH);
+    assert_eq!(f.library.delivery_traffic().range_requests, 2);
+    let total = limit.wait_time();
+    limit.close();
+    fs::remove_file(f.stored()).unwrap();
+    assert_eq!(
+        f.library
+            .sync_limited_blocking(SIM, REGION, Vector, f.source(), LENGTH)
+            .unwrap()
+            .transferred_bytes,
+        LENGTH
+    );
+    assert_eq!(limit.wait_time(), total);
+}

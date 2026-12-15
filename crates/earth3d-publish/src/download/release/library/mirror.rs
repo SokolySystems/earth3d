@@ -145,7 +145,7 @@ impl Library {
 
 pub(super) struct Transfer<'a> {
     pub remaining: u64,
-    cancel: Option<&'a AtomicBool>,
+    pub(super) cancel: Option<&'a AtomicBool>,
     mirror: Option<&'a mut dyn LocalMirror>,
     eligible: bool,
     accepted: u64,

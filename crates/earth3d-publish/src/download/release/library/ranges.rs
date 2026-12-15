@@ -172,11 +172,12 @@ impl Ranges {
         })
     }
 
-    fn first_missing_size(&self) -> Option<u64> {
+    fn first_over_limit(&self, allowance: u64) -> Option<u64> {
         self.blocks
             .iter()
             .find(|block| block.origin == Origin::Publisher)
             .map(|block| block.span.end - block.span.start)
+            .filter(|&size| size > allowance)
     }
 
     pub(super) fn fetch_blocking(
@@ -187,10 +188,7 @@ impl Ranges {
         transfer: &mut super::mirror::Transfer<'_>,
         client: &super::publisher::Client,
     ) -> Result<Option<u64>, PublishError> {
-        if let Some(next) = self
-            .first_missing_size()
-            .filter(|&size| size > transfer.remaining)
-        {
+        if let Some(next) = self.first_over_limit(transfer.remaining) {
             return Ok(Some(next));
         }
         let mut output = writable_blocking(&self.partial, art.size_bytes)?;
@@ -225,7 +223,13 @@ impl Ranges {
                 .end;
             let mut input = if remote {
                 transfer.count_publisher_request();
-                super::publisher::open_blocking(client, url, start..end, art.size_bytes)?
+                super::publisher::open_blocking(
+                    client,
+                    url,
+                    start..end,
+                    art.size_bytes,
+                    transfer.cancel,
+                )?
             } else {
                 local_blocking(&self.base, start)?
             };

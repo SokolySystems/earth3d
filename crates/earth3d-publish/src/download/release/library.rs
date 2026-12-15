@@ -5,6 +5,7 @@
 //! trust files, private data, bundled assets and disposable caches outside this root.
 
 mod automatic;
+mod bandwidth;
 mod catalog;
 mod interest;
 #[cfg(feature = "lan")]
@@ -28,6 +29,7 @@ use super::installation::{self, Installed, io};
 use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject, staging};
 
 pub use super::archive::ArchiveProfile;
+pub use bandwidth::DownloadBandwidth;
 pub use catalog::{RegionOffer, TierOffer};
 pub use interest::{Interest, Refresh, RefreshSource};
 pub use mirror::{LocalMirror, MirrorProgress};

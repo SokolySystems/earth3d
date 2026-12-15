@@ -278,8 +278,9 @@ impl Library {
             super::interest::save_blocking(slot, update.receipt.scope)?;
         }
         let limit = transfer.remaining;
-        let next_bytes = update.fetch_blocking(&objects, transfer, &self.publisher)?;
+        let result = update.fetch_blocking(&objects, transfer, &self.publisher);
         transfer.check()?;
+        let next_bytes = result?;
         if next_bytes.is_none() {
             update.activate_blocking(slot, region, &self.keys(region))?;
             super::interest::clear_blocking(slot)?;
@@ -415,6 +416,7 @@ impl Update {
                     &url,
                     0..local.size_bytes,
                     local.size_bytes,
+                    transfer.cancel,
                 )?;
                 staging::stage_reader_blocking(local, reader, objects)?
             };

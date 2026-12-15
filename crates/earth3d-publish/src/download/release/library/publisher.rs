@@ -13,6 +13,7 @@ pub(super) struct Client {
     agent: ureq::Agent,
     cache: Cache,
     pub meter: Meter,
+    pub bandwidth: super::DownloadBandwidth,
 }
 
 impl Default for Client {
@@ -21,6 +22,7 @@ impl Default for Client {
             agent: client().build(),
             cache: Cache::default(),
             meter: Meter::default(),
+            bandwidth: super::DownloadBandwidth::default(),
         }
     }
 }
@@ -142,12 +144,13 @@ impl Client {
     }
 }
 
-pub(super) fn open_blocking(
+pub(super) fn open_blocking<'a>(
     client: &Client,
     url: &str,
     span: Range<u64>,
     total: u64,
-) -> Result<Box<dyn Read>, PublishError> {
+    cancel: Option<&'a std::sync::atomic::AtomicBool>,
+) -> Result<Box<dyn Read + 'a>, PublishError> {
     if span.is_empty() || span.end > total {
         return Err(reject("archive range is outside the signed object"));
     }
@@ -157,6 +160,9 @@ pub(super) fn open_blocking(
             return Err(reject(format!("wrong publisher size for {url}")));
         }
         return super::ranges::local_blocking(path, span.start);
+    }
+    if client.bandwidth.closed() {
+        return Err(PublishError::DownloadCancelled);
     }
     let full = span == (0..total);
     let range = format!("{}-{}", span.start, span.end - 1);
@@ -189,5 +195,5 @@ pub(super) fn open_blocking(
             "invalid archive response for {url} at {range}"
         )));
     }
-    Ok(Box::new(report.body(resp)))
+    Ok(Box::new(client.bandwidth.pace(report.body(resp), cancel)))
 }
