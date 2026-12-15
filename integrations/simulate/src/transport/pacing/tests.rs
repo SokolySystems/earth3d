@@ -101,12 +101,17 @@ fn repeated_overages_allow_indivisible_tiles_and_shutdown_wakes_waiters() {
 }
 
 #[test]
-fn footprint_expansion_reserves_one_more_submission_then_expires() {
-    let (mut c, s) = Controller::new(BuildingFormat::Mvt);
+fn city_expansion_reserves_one_more_submission_then_expires() {
+    check_spacing(BuildingFormat::Mvt, 6);
+    check_spacing(BuildingFormat::Mlt, 12);
+}
+
+fn check_spacing(format: BuildingFormat, length: u64) {
+    let (mut c, s) = Controller::new(format);
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
     let gate = s.gate(100..500);
-    let mut first = Box::pin(gate.wait(payload(6)));
-    let mut second = Box::pin(gate.wait(payload(6)));
+    let mut first = Box::pin(gate.wait(payload(length)));
+    let mut second = Box::pin(gate.wait(payload(length)));
     assert!(poll(first.as_mut()).is_pending());
     assert!(poll(second.as_mut()).is_pending());
     c.advance(limit(), 0, Duration::ZERO, [None, None]);

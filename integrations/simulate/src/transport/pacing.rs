@@ -40,7 +40,7 @@ pub struct CityAdmission {
     pub waiting: usize,
     /// One indivisible payload exceeded the available frame allowance.
     pub oversized: bool,
-    /// Admission deferred to separate expensive footprint expansions.
+    /// Admission deferred to separate expensive geometry uploads.
     pub spacing: bool,
     /// One recovery frame after a measured upload overage.
     pub recovery: bool,
@@ -141,7 +141,6 @@ impl Gate {
 
 pub(crate) struct Controller {
     traffic: Arc<Traffic>,
-    footprints: bool,
     rx: mpsc::Receiver<Request>,
     queue: VecDeque<Request>,
     stream: stream::Stream,
@@ -160,7 +159,6 @@ impl Controller {
         (
             Self {
                 traffic,
-                footprints: format == BuildingFormat::Mvt,
                 rx,
                 queue: VecDeque::new(),
                 stream: stream::Stream::default(),
@@ -220,9 +218,9 @@ impl Controller {
         // Bound recovery to one consecutive frame even when ground alone
         // overruns the target. A zero allowance still permits one tile.
         stats.recovery = budget.is_some() && overage > 0 && !self.last.recovery;
-        // Footprint jobs can finish together even when admitted a frame
+        // Mesh and footprint jobs can finish together even when admitted a frame
         // apart. Keep the previous estimate for one extra submission.
-        let prior = if self.footprints && budget.is_some() {
+        let prior = if budget.is_some() {
             self.last.estimated_bytes
         } else {
             0
