@@ -24,6 +24,34 @@ fn decoded(bytes: &[u8]) -> TileLayer {
 }
 
 #[test]
+fn mesh_profile_matches_the_wire_tag_and_compressed_tile_length() {
+    let dir = std::env::temp_dir().join(format!("earth3d_mesh_profile_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("landmarks.pmtiles");
+    let mut cfg = MeshTilesConfig::new("profile".to_owned(), "Test".to_owned());
+    cfg.min_zoom = cfg.zoom;
+    let bounds = GeoBbox::new(-73.99, 40.74, -73.93, 40.75).unwrap();
+    let stats = build_mesh_archive(&[gabled()], bounds, &cfg, &out).unwrap();
+    assert_eq!(stats.tile_count, 1);
+    let bytes = std::fs::read(out).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let offset = |i| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap()) as usize;
+    let metadata = &bytes[offset(24)..offset(24) + offset(32)];
+    let json: serde_json::Value =
+        serde_json::from_reader(flate2::read::GzDecoder::new(metadata)).unwrap();
+    assert_eq!(json["earth3d"]["max_tile_bytes"], offset(64));
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(&bytes[offset(56)..]),
+        &mut raw,
+    )
+    .unwrap();
+    let tag = raw.iter().position(|b| *b < 128).unwrap() + 1;
+    assert_eq!(json["earth3d"]["mlt_layer_tag"], raw[tag]);
+    assert_eq!(raw[tag], 2);
+}
+
+#[test]
 fn a_building_is_read_back_as_a_grounded_mesh_with_its_roof_and_walls() {
     let cfg = MeshTilesConfig::new("test".to_string(), "Test".to_string());
     let tiles = encode_mesh_tiles(&[gabled()], &cfg).expect("tiles");

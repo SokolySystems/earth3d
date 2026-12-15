@@ -250,6 +250,25 @@ pub(crate) struct ArchiveDocument<'a> {
     pub max_zoom: u8,
 }
 
+fn archive_profile(
+    tiles: &[(TileId, Vec<u8>)],
+    format: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    // The signed archive digest covers these hints. Readers can rule out
+    // oversized tiles without walking all the leaf directories on startup.
+    let max_bytes = tiles
+        .iter()
+        .map(|(_, bytes)| bytes.len())
+        .max()
+        .unwrap_or(0);
+    let mut profile = serde_json::Map::new();
+    profile.insert("max_tile_bytes".into(), max_bytes.into());
+    if format == "mlt" {
+        profile.insert("mlt_layer_tag".into(), 2.into());
+    }
+    profile
+}
+
 /// Writes gzipped `tiles`, in archive order, as a `PMTiles` v3 file at `out_path`.
 pub(crate) fn write_archive(
     tiles: &[(TileId, Vec<u8>)],
@@ -272,6 +291,7 @@ pub(crate) fn write_archive(
     let center = bounds.center();
     let center_zoom = cfg.min_zoom.midpoint(cfg.max_zoom);
     let metadata = serde_json::json!({
+        "earth3d": archive_profile(tiles,cfg.format),
         "name": cfg.title,
         "attribution": cfg.attribution,
         "format": cfg.format,

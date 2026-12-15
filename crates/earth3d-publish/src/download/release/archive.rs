@@ -10,20 +10,34 @@ use super::{ArtifactKind, ArtifactRecord, PublishError, json, reject};
 
 const MAX_DESCRIPTION: u64 = 1024 * 1024;
 
+/// Selection hints read from a verified PMTiles file. Always enforce the
+/// transport limit independently of the publisher's declared tile size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArchiveProfile {
+    /// Coarsest source zoom.
+    pub min_zoom: u8,
+    /// Finest source zoom.
+    pub max_zoom: u8,
+    /// Largest compressed tile payload, if declared.
+    pub max_tile_bytes: Option<u64>,
+    /// MLT layer tag, absent on vector tiles or unversioned meshes.
+    pub mlt_layer_tag: Option<u64>,
+}
+
 pub(super) fn check_blocking(dir: &Path, art: &ArtifactRecord) -> Result<(), PublishError> {
     let path = dir.join(&art.path);
     let mut file = File::open(&path).map_err(|source| PublishError::Io {
         path: path.clone(),
         source,
     })?;
-    check_reader_blocking(&mut file, &path, art)
+    check_reader_blocking(&mut file, &path, art).map(|_| ())
 }
 
 pub(super) fn check_reader_blocking(
     file: &mut File,
     path: &Path,
     art: &ArtifactRecord,
-) -> Result<(), PublishError> {
+) -> Result<ArchiveProfile, PublishError> {
     let io = |source| PublishError::Io {
         path: path.to_owned(),
         source,
@@ -67,5 +81,12 @@ pub(super) fn check_reader_blocking(
     if metadata.get("format").and_then(serde_json::Value::as_str) != Some(format) {
         return Err(invalid());
     }
-    Ok(())
+    let hints = metadata.get("earth3d");
+    let declared = |name: &str| hints?.get(name)?.as_u64();
+    Ok(ArchiveProfile {
+        min_zoom: *header.get(100).ok_or_else(invalid)?,
+        max_zoom: *header.get(101).ok_or_else(invalid)?,
+        max_tile_bytes: declared("max_tile_bytes"),
+        mlt_layer_tag: declared("mlt_layer_tag"),
+    })
 }

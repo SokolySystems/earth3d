@@ -14,6 +14,7 @@ use crate::manifest::hash_reader_blocking;
 
 struct Object {
     kind: ArtifactKind,
+    profile: archive::ArchiveProfile,
     size: u64,
     path: PathBuf,
     #[cfg(unix)]
@@ -50,6 +51,15 @@ impl OpenMap {
             .iter()
             .find(|art| art.path == name)
             .map(|art| art.kind)
+    }
+
+    /// Inspect the source zoom range and optional format hints without further I/O.
+    #[must_use]
+    pub fn profile(&self, kind: ArtifactKind) -> Option<archive::ArchiveProfile> {
+        self.files
+            .iter()
+            .find(|f| f.kind == kind)
+            .map(|f| f.profile)
     }
 
     /// Fill a caller-owned range buffer. On Unix this uses positional reads so
@@ -115,7 +125,7 @@ impl Library {
             staging::validate_destination_blocking(&self.objects(), &art.path)?;
             let path = self.objects().join(&art.path);
             let mut file = File::open(&path).map_err(|e| io(&path, e))?;
-            archive::check_reader_blocking(&mut file, &path, art)?;
+            let profile = archive::check_reader_blocking(&mut file, &path, art)?;
             file.rewind().map_err(|e| io(&path, e))?;
             let (size, digest) = hash_reader_blocking(&mut file, &path)?;
             if size != art.size_bytes || digest != art.sha256_hex {
@@ -123,6 +133,7 @@ impl Library {
             }
             files.push(Object {
                 kind: art.kind,
+                profile,
                 size,
                 path,
                 #[cfg(unix)]
