@@ -234,7 +234,7 @@ fn virtual_maplibre_paths_bind_a_region_to_only_its_selected_bytes() {
     );
 }
 
-fn with_ground() -> Shared {
+pub(super) fn with_ground() -> Shared {
     let mut f = Shared::new();
     let path = f.site.dist.join("manifest.json");
     let mut manifest: RegionManifest = json(&fs::read(&path).unwrap()).unwrap();

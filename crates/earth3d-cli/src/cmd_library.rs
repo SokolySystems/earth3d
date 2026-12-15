@@ -49,6 +49,7 @@ fn request(name: &'static str) -> Command {
                     "compact",
                     "silhouette",
                     "city",
+                    "ground",
                     "scenery",
                     "detailed",
                 ]),

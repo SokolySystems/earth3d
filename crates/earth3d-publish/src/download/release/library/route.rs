@@ -14,6 +14,7 @@ use super::{
     update::{Objects, Update, add},
 };
 use geometry::Track;
+pub use geometry::centreline;
 use selection::Candidate;
 use serde::Serialize;
 
@@ -113,6 +114,16 @@ pub struct Region {
     pub transfer_bytes: u64,
 }
 
+impl Region {
+    fn minimum_scope(&self) -> MapScope {
+        self.existing.unwrap_or(if self.scope == MapScope::Ground {
+            MapScope::Ground
+        } else {
+            MapScope::Vector
+        })
+    }
+}
+
 /// Route coverage and quota forecast. A fully transferred selection may still
 /// contain geographic gaps. Use [`Source::Installed`] to audit offline availability.
 #[derive(Debug, Serialize)]
@@ -121,6 +132,10 @@ pub struct Report {
     pub length_m: f64,
     /// Centreline gaps in the union of signed footprints, using chords up to 2 km.
     pub gaps: Vec<Gap>,
+    /// Centreline outside every selected paired terrain and imagery footprint.
+    pub ground_gaps: Vec<Gap>,
+    /// Centreline outside every selected city vector footprint.
+    pub vector_gaps: Vec<Gap>,
     /// Selected regional subscriptions, terminal and low-altitude packs first.
     pub regions: Vec<Region>,
     /// Sum of unique selected objects before reuse.
@@ -160,6 +175,11 @@ impl Library {
         source: Source<'_>,
     ) -> Result<Report, PublishError> {
         identifier(app)?;
+        if [options.approach, options.cruise].contains(&MapScope::Ground) {
+            return Err(reject(
+                "choose a city preference, standalone ground is included automatically",
+            ));
+        }
         if !options.low_altitude_m.is_finite()
             || [options.corridor_m, options.departure_m, options.arrival_m]
                 .iter()
@@ -175,7 +195,9 @@ impl Library {
         let (stored, quota_bytes) = self.budget_blocking()?;
         let mut report = Report {
             length_m: track.length,
-            gaps: track.gaps(),
+            gaps: Vec::new(),
+            ground_gaps: Vec::new(),
+            vector_gaps: Vec::new(),
             regions: Vec::new(),
             selected_bytes: 0,
             reused_bytes: 0,
@@ -199,6 +221,11 @@ impl Library {
             )?;
             updates = report.forecast_blocking(self, app, candidates, stored)?;
         }
+        report.gaps = track.gaps(&report.regions, |_| true);
+        report.ground_gaps = track.gaps(&report.regions, |s| {
+            matches!(s, MapScope::Ground | MapScope::Scenery | MapScope::Detailed)
+        });
+        report.vector_gaps = track.gaps(&report.regions, |s| s != MapScope::Ground);
         if let Source::Download { transfer_bytes, .. } = source {
             report.install_blocking(self, app, updates, transfer_bytes)?;
         }

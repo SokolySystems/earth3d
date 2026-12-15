@@ -169,3 +169,95 @@ fn invalid_geometry_or_untrusted_index_never_activates_a_region() {
     assert!(f.install_route(narrow(), u64::MAX).is_err());
     assert_eq!(f.library.storage_blocking().unwrap().objects, 0);
 }
+
+#[test]
+fn ground_subscriptions_are_independent_of_cities_but_require_a_complete_pair() {
+    use MapScope::Ground;
+    let mut f = Shared::new();
+    let path = f.site.dist.join("manifest.json");
+    let mut manifest: RegionManifest = json(&fs::read(&path).unwrap()).unwrap();
+    manifest.artifacts.clear();
+    f.site.policy["layers"] = json!({});
+    for (kind, name) in [
+        (ArtifactKind::TerrainPmtiles, "terrain.pmtiles"),
+        (ArtifactKind::ImageryPmtiles, "imagery.pmtiles"),
+    ] {
+        manifest.artifacts.push(archive(&f.site.dist, kind, name));
+        f.site.policy["layers"][name] =
+            json!({"origin":"generated","uses":["offline"],"share_alike":false});
+        let raw = serde_json::to_vec(&manifest).unwrap();
+        fs::write(&path, &raw).unwrap();
+        f.site.policy["manifest_sha256"] = json!(digest(&raw));
+        if kind == ArtifactKind::TerrainPmtiles {
+            assert!(f.site.sign().is_err());
+        }
+    }
+    f.site.policy["layers"]["terrain.pmtiles"]["uses"] = json!(["stream"]);
+    assert!(f.site.sign().is_err());
+    f.site.policy["layers"]["terrain.pmtiles"]["uses"] = json!(["offline"]);
+    f.site.sign().unwrap();
+    assert!(f.site.install(Vector, None).is_err());
+    let opts = Options {
+        fit_quota: true,
+        ..narrow()
+    };
+    let plan = f.plan_route(&local(), opts);
+    assert_eq!(plan.regions[0].scope, Ground);
+    assert!(plan.ground_gaps.is_empty());
+    assert_eq!(plan.vector_gaps[0].end_m, plan.length_m);
+    f.library
+        .set_quota_blocking(plan.selected_bytes - 1)
+        .unwrap();
+    assert!(!f.plan_route(&local(), opts).fits);
+    assert!(f.install_route(opts, u64::MAX).is_err());
+    f.library.set_quota_blocking(plan.selected_bytes).unwrap();
+    assert!(f.install_route(opts, u64::MAX).unwrap().installed);
+    fs::remove_dir_all(&f.base).unwrap();
+    let cross = f
+        .library
+        .sync_blocking(BAG, REGION, Ground, Source::Installed(SIM))
+        .unwrap();
+    assert_eq!(cross.reused_bytes, plan.selected_bytes);
+    let map = f.library.open_blocking(BAG, REGION).unwrap();
+    let docs = map.documents().unwrap();
+    let urls = docs.entry.urls.unwrap();
+    assert!(urls.pmtiles.is_none() && urls.style.is_some() && urls.tilejson.is_some());
+    assert_eq!(docs.style["terrain"]["source"], "ground");
+    assert_eq!(docs.style["sources"]["ground"]["encoding"], "terrarium");
+    assert_eq!(
+        docs.style["sources"]["ground"]["url"],
+        format!("pmtiles://.{}", urls.terrain_pmtiles.unwrap())
+    );
+    assert_eq!(
+        docs.tilejson["pmtiles"],
+        format!(".{}", urls.imagery_pmtiles.unwrap())
+    );
+    let offline = f
+        .library
+        .route_blocking(BAG, &local(), opts, RouteSource::Installed)
+        .unwrap();
+    assert!(offline.ground_gaps.is_empty());
+    assert_eq!(offline.vector_gaps[0].start_m, 0.);
+    assert_eq!(offline.vector_gaps[0].end_m, offline.length_m);
+}
+
+#[test]
+fn quota_recomputes_ground_gaps_after_city_downgrade() {
+    let f = super::super::tests::with_ground();
+    let vector = f
+        .library
+        .plan_blocking(SIM, REGION, Vector, f.source())
+        .unwrap();
+    assert!(f.plan_route(&local(), narrow()).ground_gaps.is_empty());
+    f.library.set_quota_blocking(vector.selected_bytes).unwrap();
+    let fit = f.plan_route(
+        &local(),
+        Options {
+            fit_quota: true,
+            ..narrow()
+        },
+    );
+    assert_eq!(fit.regions[0].scope, Vector);
+    assert!(fit.vector_gaps.is_empty());
+    assert_eq!(fit.ground_gaps[0].end_m, fit.length_m);
+}

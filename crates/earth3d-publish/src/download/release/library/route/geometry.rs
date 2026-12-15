@@ -21,7 +21,7 @@ struct Chord {
 pub(super) struct Track {
     chords: Vec<Chord>,
     pub length: f64,
-    covered: Vec<Gap>,
+    covered: std::collections::BTreeMap<String, Vec<Gap>>,
     policy: Options,
 }
 
@@ -33,12 +33,29 @@ fn wrap(angle: f64) -> f64 {
     (angle + 180.).rem_euclid(360.) - 180.
 }
 
+/// Local WGS84 samples in longitude, latitude order, at most 2 km apart.
+/// Use for flight lookahead without storing coordinates in subscription reports.
+///
+/// # Errors
+///
+/// Invalid coordinates, degenerate plans or tracks beyond the chord budget.
+pub fn centreline(waypoints: &[Waypoint]) -> Result<Vec<[f64; 2]>, PublishError> {
+    let track = Track::new(waypoints, Options::default())?;
+    Ok(track
+        .chords
+        .first()
+        .map(|c| c.start)
+        .into_iter()
+        .chain(track.chords.iter().map(|c| c.end))
+        .collect())
+}
+
 impl Track {
     pub fn new(route: &[Waypoint], policy: Options) -> Result<Self, PublishError> {
         let mut track = Self {
             chords: Vec::new(),
             length: 0.,
-            covered: Vec::new(),
+            covered: Default::default(),
             policy,
         };
         let ellipsoid = Geodesic::wgs84();
@@ -115,6 +132,7 @@ impl Track {
             )));
         }
         let mut hit = None;
+        let mut covered = Vec::new();
         for (i, chord) in self.chords.iter().enumerate() {
             let departure = if i == 0 { self.policy.departure_m } else { 0. };
             let arrival = if i + 1 == self.chords.len() {
@@ -126,21 +144,34 @@ impl Track {
             if !chord.near(manifest.bounds, reach) {
                 continue;
             }
-            let d = chord.clip(&ring, (w + e) * 0.5, &mut self.covered);
+            let d = chord.clip(&ring, (w + e) * 0.5, &mut covered);
             let endpoint = (i == 0 && d.start <= departure)
                 || (i + 1 == self.chords.len() && d.end <= arrival);
             if d.nearest <= self.policy.corridor_m || endpoint {
                 hit = Some(hit.unwrap_or(false) || endpoint || chord.low);
             }
         }
+        if hit.is_some() {
+            self.covered.insert(manifest.region_id.clone(), covered);
+        }
         Ok(hit)
     }
 
-    pub fn gaps(mut self) -> Vec<Gap> {
-        self.covered.sort_by(|a, b| a.start_m.total_cmp(&b.start_m));
+    pub fn gaps(
+        &self,
+        regions: &[super::Region],
+        include: impl Fn(super::MapScope) -> bool,
+    ) -> Vec<Gap> {
+        let mut spans: Vec<_> = regions
+            .iter()
+            .filter(|r| include(r.scope))
+            .filter_map(|r| self.covered.get(&r.region))
+            .flatten()
+            .collect();
+        spans.sort_by(|a, b| a.start_m.total_cmp(&b.start_m));
         let mut cursor: f64 = 0.;
         let mut gaps = Vec::new();
-        for span in self.covered {
+        for span in spans {
             if span.start_m > cursor + 1e-4 {
                 gaps.push(Gap {
                     start_m: cursor,

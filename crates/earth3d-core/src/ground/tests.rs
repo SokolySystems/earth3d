@@ -46,3 +46,13 @@ fn impossible_windows_cannot_turn_into_unbounded_work() {
         .is_none()
     );
 }
+
+#[test]
+fn focus_windows_do_not_wrap_or_leave_the_signed_extent() {
+    let b = GeoBbox::new(-180., -85., 180., 85.).unwrap();
+    let world = Window::new(b, 7).unwrap();
+    let corner = world.around(0, 0, 1).unwrap();
+    assert_eq!(corner.count(), 4);
+    assert_eq!(corner.around(1, 1, u32::MAX), Some(corner));
+    assert!(corner.around(127, 127, 1).is_none());
+}

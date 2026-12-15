@@ -18,7 +18,7 @@ pub(super) fn fit(
         requests.push((region, receipt, publisher, payload));
     }
     for (region, _, _, payload) in &requests {
-        let floor = region.existing.unwrap_or(MapScope::Vector);
+        let floor = region.minimum_scope();
         for art in payload.project(floor)?.0.artifacts {
             if let Some(bytes) = costs.remove(&art.path) {
                 space = space.saturating_sub(bytes);
@@ -27,7 +27,7 @@ pub(super) fn fit(
     }
     let mut selected = Vec::new();
     for (mut region, mut receipt, publisher, payload) in requests {
-        let floor = region.existing.unwrap_or(MapScope::Vector);
+        let floor = region.minimum_scope();
         let scope = upgrade(&payload, region.scope, floor, &mut costs, &mut space)?;
         region.scope = scope;
         receipt.scope = scope;
@@ -48,6 +48,9 @@ fn upgrade(
     space: &mut u64,
 ) -> Result<MapScope, PublishError> {
     use MapScope::*;
+    if target == Ground {
+        return Ok(Ground);
+    }
     for scope in [Detailed, Scenery, City, Compact, Silhouette, Vector] {
         if union(scope, target) != target || union(scope, floor) != scope {
             continue;

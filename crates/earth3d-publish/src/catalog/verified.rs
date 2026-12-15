@@ -63,7 +63,7 @@ pub struct MapDocuments {
     pub entry: earth3d_core::pack_catalog::PackCatalogEntry,
     /// Regional style served at the entry's style URL.
     pub style: serde_json::Value,
-    /// Vector layer schema served at the entry's TileJSON URL.
+    /// TileJSON for the primary vector or imagery archive.
     pub tilejson: serde_json::Value,
 }
 
@@ -74,7 +74,7 @@ impl crate::library::OpenMap {
     ///
     /// # Errors
     ///
-    /// Fails if the selection has no usable vector archive.
+    /// Fails if neither a vector archive nor a complete ground pair is available.
     pub fn documents(&self) -> Result<MapDocuments, PublishError> {
         let manifest = self.verified().manifest();
         let id = &manifest.region_id;
@@ -86,17 +86,11 @@ impl crate::library::OpenMap {
                 tilejson: format!("./tilejson/{id}.json"),
             },
         );
-        let url = entry
+        let (style, tilejson) = entry
             .urls
             .as_ref()
-            .and_then(|u| u.pmtiles.as_deref())
-            .ok_or_else(|| PublishError::Release("missing vector archive".to_owned()))?;
-        let relative = super::style_relative(url);
-        let style = StyleMode::Offline.apply(
-            crate::region_style(manifest, &relative),
-            crate::style::VECTOR_SOURCE,
-        );
-        let tilejson = crate::region_tilejson(manifest, &relative);
+            .and_then(|urls| super::region_documents(manifest, urls, StyleMode::Offline))
+            .ok_or_else(|| PublishError::Release("missing map archives".to_owned()))?;
         Ok(MapDocuments {
             entry,
             style,

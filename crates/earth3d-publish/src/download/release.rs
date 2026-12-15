@@ -27,10 +27,12 @@ pub use policy::Usage;
 pub(super) const LOCK: &str = ".earth3d-release.lock";
 const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Signed selections always retain a vector fallback.
+/// City selections retain a vector fallback. Independent ground packs require both rasters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MapScope {
+    /// Standalone elevation and imagery with no building data.
+    Ground,
     /// Install vector tiles only.
     Vector,
     /// Also require MLT building meshes.
@@ -69,6 +71,12 @@ impl VerifiedMap {
     #[must_use]
     pub const fn manifest(&self) -> &RegionManifest {
         &self.manifest
+    }
+
+    /// The exact layer selection authenticated against this release.
+    #[must_use]
+    pub const fn scope(&self) -> MapScope {
+        self.scope
     }
 
     /// Signed revision within this region.
@@ -122,6 +130,13 @@ fn read_blocking(path: &Path) -> Result<Vec<u8>, PublishError> {
     })
 }
 
+fn ground_only(manifest: &RegionManifest) -> bool {
+    manifest.artifacts.len() == 2
+        && [ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]
+            .iter()
+            .all(|kind| manifest.artifacts.iter().any(|a| a.kind == *kind))
+}
+
 impl Payload {
     fn project(
         &self,
@@ -129,14 +144,26 @@ impl Payload {
     ) -> Result<(RegionManifest, Vec<ArtifactRecord>), PublishError> {
         let mut manifest: RegionManifest = json(self.manifest.as_bytes())?;
         self.policy.check(&manifest, &self.manifest)?;
-        let mut kinds = vec![ArtifactKind::Pmtiles];
+        let mut kinds = if scope == MapScope::Ground {
+            if !ground_only(&manifest) {
+                return Err(reject(
+                    "standalone ground requires only terrain and imagery archives",
+                ));
+            }
+            Vec::new()
+        } else {
+            vec![ArtifactKind::Pmtiles]
+        };
         if matches!(
             scope,
             MapScope::Compact | MapScope::City | MapScope::Detailed
         ) {
             kinds.push(ArtifactKind::MeshPmtiles);
         }
-        if matches!(scope, MapScope::Scenery | MapScope::Detailed) {
+        if matches!(
+            scope,
+            MapScope::Ground | MapScope::Scenery | MapScope::Detailed
+        ) {
             kinds.extend([ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]);
         }
         let mut local = Vec::new();
@@ -235,6 +262,7 @@ fn sign_blocking(
     let scope = match (offline(ArtifactKind::MeshPmtiles), ground) {
         (true, true) => MapScope::Detailed,
         (true, false) => MapScope::Compact,
+        (false, true) if ground_only(&manifest) => MapScope::Ground,
         (false, true) => MapScope::Scenery,
         (false, false) => MapScope::Vector,
     };

@@ -10,7 +10,9 @@ use earth3d_ingest::{
     raster::{TERRARIUM_URL, ground_image_blocking, three_dep},
 };
 use earth3d_pack::ground::{GroundLayer, build_ground_blocking};
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, path::Path};
+mod standalone;
+pub(crate) use standalone::{command, run_blocking};
 
 use super::{CliError, RegionBuildArgs};
 
@@ -50,6 +52,17 @@ pub(super) fn plan(bounds: GeoBbox, enabled: bool) -> Result<GroundPlan, CliErro
     if !enabled {
         return Ok(GroundPlan::default());
     }
+    pyramid(bounds, 8..=13, 8..=15)
+}
+
+fn pyramid(
+    bounds: GeoBbox,
+    terrain: RangeInclusive<u8>,
+    imagery: RangeInclusive<u8>,
+) -> Result<GroundPlan, CliError> {
+    if terrain.is_empty() || imagery.is_empty() || *terrain.end() > 13 || *imagery.end() > 15 {
+        return Err(CliError::Arg("invalid ground zoom range".into()));
+    }
     let usgs = USGS_IMAGERY_ONLY;
     if !usgs.coverage.first().is_some_and(|c| {
         bounds.min_lon >= c.min_lon
@@ -67,7 +80,7 @@ pub(super) fn plan(bounds: GeoBbox, enabled: bool) -> Result<GroundPlan, CliErro
             name: "terrain.pmtiles",
             kind: ArtifactKind::TerrainPmtiles,
             layer: GroundLayer::Terrain,
-            levels: 8..=13,
+            levels: terrain,
             url,
             credit: TERRAIN_CREDIT,
             terms: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
@@ -76,7 +89,7 @@ pub(super) fn plan(bounds: GeoBbox, enabled: bool) -> Result<GroundPlan, CliErro
             name: "imagery.pmtiles",
             kind: ArtifactKind::ImageryPmtiles,
             layer: GroundLayer::Imagery,
-            levels: 8..=15,
+            levels: imagery,
             url: usgs.url_template.into(),
             credit: usgs.attribution,
             terms: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
@@ -96,19 +109,37 @@ impl GroundPlan {
         manifest: &mut RegionManifest,
         bounds: GeoBbox,
     ) -> Result<(), CliError> {
+        self.write_blocking(
+            args.cache_dir,
+            args.out_dir,
+            args.usgs_3dep,
+            manifest,
+            bounds,
+        )
+    }
+
+    fn write_blocking(
+        &self,
+        cache_dir: &Path,
+        out_dir: &Path,
+        use_3dep: bool,
+        manifest: &mut RegionManifest,
+        bounds: GeoBbox,
+    ) -> Result<(), CliError> {
         if self.0.is_empty() {
             return Ok(());
         }
-        let cache = HttpCache::new(args.cache_dir)?;
+        let cache = HttpCache::new(cache_dir)?;
         for (windows, s) in &self.0 {
-            append_layer_blocking(args, manifest, bounds, &cache, windows, s)?;
+            append_layer_blocking(out_dir, use_3dep, manifest, bounds, &cache, windows, s)?;
         }
         Ok(())
     }
 }
 
 fn append_layer_blocking(
-    args: &RegionBuildArgs<'_>,
+    out_dir: &Path,
+    use_3dep: bool,
     manifest: &mut RegionManifest,
     bounds: GeoBbox,
     cache: &HttpCache,
@@ -122,7 +153,7 @@ fn append_layer_blocking(
         .copied()
         .flat_map(Window::tiles)
         .map(|xyz| {
-            if terrain && args.usgs_3dep && xyz.0 >= 12 {
+            if terrain && use_3dep && xyz.0 >= 12 {
                 detail = detail.wrapping_add(1);
                 three_dep::tile_blocking(xyz)
             } else {
@@ -148,7 +179,7 @@ fn append_layer_blocking(
         s.levels.clone(),
         &credit,
         images,
-        &args.out_dir.join(s.name),
+        &out_dir.join(s.name),
     )?;
     manifest.artifacts.push(ArtifactRecord {
         kind: s.kind,
@@ -164,7 +195,9 @@ fn append_layer_blocking(
         feature_count: stats.tile_count - detail,
     });
     if !manifest.attribution.contains(&credit) {
-        manifest.attribution.push_str(", ");
+        if !manifest.attribution.is_empty() {
+            manifest.attribution.push_str(", ");
+        }
         manifest.attribution.push_str(&credit);
     }
     Ok(())

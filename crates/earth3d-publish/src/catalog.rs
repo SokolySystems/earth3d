@@ -314,29 +314,54 @@ fn write_bundle(
     let tilejson_dir = out_dir.join("tilejson");
     create_dir(&tilejson_dir)?;
     for pack in packs {
-        let pmtiles_url = catalog
+        let Some(urls) = catalog
             .entries
             .iter()
             .find(|e| e.id == pack.manifest.region_id)
-            .and_then(|e| e.urls.as_ref()?.pmtiles.as_deref());
-        if let Some(url) = pmtiles_url {
+            .and_then(|e| e.urls.as_ref())
+        else {
+            continue;
+        };
+        if let Some((style, tilejson)) = region_documents(&pack.manifest, urls, mode) {
             let name = format!("{}.json", pack.style_name());
-            // Both documents sit one directory below the site root.
-            let url = style_relative(url);
-            write_json(
-                &out_dir.join("styles").join(&name),
-                &mode.apply(
-                    region_style(&pack.manifest, &url),
-                    crate::style::VECTOR_SOURCE,
-                ),
-            )?;
-            write_json(
-                &tilejson_dir.join(&name),
-                &region_tilejson(&pack.manifest, &url),
-            )?;
+            write_json(&out_dir.join("styles").join(&name), &style)?;
+            write_json(&tilejson_dir.join(&name), &tilejson)?;
         }
     }
     Ok(catalog)
+}
+
+fn region_documents(
+    manifest: &RegionManifest,
+    urls: &earth3d_core::pack_catalog::PackUrls,
+    mode: StyleMode,
+) -> Option<(serde_json::Value, serde_json::Value)> {
+    if let Some(url) = urls.pmtiles.as_deref() {
+        let url = style_relative(url);
+        let style = mode.apply(region_style(manifest, &url), crate::style::VECTOR_SOURCE);
+        return Some((style, region_tilejson(manifest, &url)));
+    }
+    // Standalone ground has no vector layers or remote basemap fallback.
+    let dem = style_relative(urls.terrain_pmtiles.as_deref()?);
+    let photo = style_relative(urls.imagery_pmtiles.as_deref()?);
+    let style = serde_json::json!({
+        "version":8,"name":manifest.region_id,
+        "sources":{
+            "ground":{"type":"raster-dem","url":format!("pmtiles://{dem}"),"encoding":"terrarium",
+                "tileSize":256,"bounds":manifest.bounds,"attribution":manifest.attribution},
+            "imagery":{"type":"raster","url":format!("pmtiles://{photo}"),
+                "tileSize":256,"bounds":manifest.bounds,"attribution":manifest.attribution}
+        },
+        "terrain":{"source":"ground"},
+        "layers":[{"id":"imagery","type":"raster","source":"imagery"}]
+    });
+    let tilejson = serde_json::json!({
+        "tilejson":"3.0.0","name":manifest.region_id,"bounds":manifest.bounds,
+        "scheme":"xyz","format":"jpg","pmtiles":photo,
+        "tiles":[format!("pmtiles://{photo}/{{z}}/{{x}}/{{y}}")],
+        "attribution":manifest.attribution,"license":manifest.license
+    });
+    Some((style, tilejson))
 }
 
 /// Writes the generated coverage tables of `catalog` as Markdown to `path`.

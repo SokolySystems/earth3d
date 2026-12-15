@@ -47,6 +47,22 @@ impl Window {
         u64::from(self.east - self.west + 1) * u64::from(self.south - self.north + 1)
     }
 
+    /// Restrict a focus neighbourhood to actual archive coverage at this zoom.
+    #[must_use]
+    pub fn around(self, x: u32, y: u32, radius: u32) -> Option<Self> {
+        let west = self.west.max(x.saturating_sub(radius));
+        let east = self.east.min(x.saturating_add(radius));
+        let north = self.north.max(y.saturating_sub(radius));
+        let south = self.south.min(y.saturating_add(radius));
+        (west <= east && north <= south).then_some(Self {
+            zoom: self.zoom,
+            west,
+            east,
+            north,
+            south,
+        })
+    }
+
     /// Coordinates in stable row order.
     pub fn tiles(self) -> impl Iterator<Item = (u8, u32, u32)> {
         (self.north..=self.south)

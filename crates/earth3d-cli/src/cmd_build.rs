@@ -2,7 +2,7 @@
 
 mod city_model;
 mod filters;
-mod ground;
+pub(crate) mod ground;
 mod lane_report;
 mod lights;
 mod manifest;

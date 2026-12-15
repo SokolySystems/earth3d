@@ -42,6 +42,7 @@ pub(crate) fn commands() -> [Command; 3] {
                         "compact",
                         "silhouette",
                         "city",
+                        "ground",
                         "scenery",
                         "detailed",
                     ]),
@@ -89,6 +90,7 @@ pub(crate) fn sign_blocking(m: &ArgMatches) -> Result<(), CliError> {
 pub(crate) fn scope(m: &ArgMatches) -> Result<MapScope, CliError> {
     Ok(match opt_str(m, "scope") {
         Some("detailed") => MapScope::Detailed,
+        Some("ground") => MapScope::Ground,
         Some("scenery") => MapScope::Scenery,
         Some("compact") => MapScope::Compact,
         Some("silhouette") => MapScope::Silhouette,

@@ -53,8 +53,6 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, derived: DerivedUrls) -> Ser
             ArtifactKind::Pmtiles => {
                 served.pmtiles = (art.size_bytes, Some(art.sha256_hex.clone()));
                 served.urls.pmtiles = Some(url);
-                served.urls.style = Some(derived.style.clone());
-                served.urls.tilejson = Some(derived.tilejson.clone());
             }
             ArtifactKind::Tileset3tz => {
                 served.archive = (art.size_bytes, Some(art.sha256_hex.clone()));
@@ -65,6 +63,12 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, derived: DerivedUrls) -> Ser
             ArtifactKind::ImageryPmtiles => served.urls.imagery_pmtiles = Some(url),
             ArtifactKind::TilesetJson | ArtifactKind::MlGroundTruth | ArtifactKind::Landmark => {}
         }
+    }
+    if served.urls.pmtiles.is_some()
+        || (served.urls.terrain_pmtiles.is_some() && served.urls.imagery_pmtiles.is_some())
+    {
+        served.urls.style = Some(derived.style);
+        served.urls.tilejson = Some(derived.tilejson);
     }
     served
 }

@@ -49,6 +49,7 @@ fn build_cli() -> Command {
         .subcommand(cmd_build_3dtiles_def())
         .subcommand(cmd_build_ml_def())
         .subcommand(cmd_build_region_def())
+        .subcommand(cmd_build::ground::command())
         .subcommand(cmd_inspect_def())
         .subcommand(cmd_rehost::cmd_rehost_def())
         .subcommand(cmd_publish::cmd_publish_def())
@@ -219,6 +220,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             parse_usize(m, "max-per-tile")?,
         ),
         Some(("build-ml", m)) => cmd_build::run_build_ml(&req_path(m, "in")?, &req_path(m, "out")?),
+        Some(("build-ground", m)) => cmd_build::ground::run_blocking(m),
         Some(("build-region", m)) => run_build_region_cmd(m),
         Some(("inspect", m)) => cmd_inspect::run_inspect(
             opt_path(m, "pmtiles").as_deref(),
