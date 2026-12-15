@@ -33,6 +33,7 @@ const UPLOAD_WORKERS: usize = 8;
 /// and the archives, `catalog.json` names the manifests.
 fn upload_tier(key: &str) -> u8 {
     match key.rsplit('/').next() {
+        Some("release.json") => 4,
         Some("manifest.json" | "catalog.json") => 3,
         Some("tileset.json") => 2,
         Some(name) if name.starts_with("part-") && name.ends_with(".json") => 1,
@@ -92,7 +93,10 @@ fn upload_batch(
 /// Whether the store already holds the bytes of `item` under its key. Sizes are compared first
 /// so only a likely match costs reading the file; a tag that is not a plain MD5, as a
 /// multipart upload leaves, never matches and the object is uploaded again.
-fn stored_unchanged(item: &R2UploadItem, stored: &HashMap<&str, &StoredObject>) -> bool {
+pub(crate) fn stored_unchanged_blocking(
+    item: &R2UploadItem,
+    stored: &HashMap<&str, &StoredObject>,
+) -> bool {
     let Some(object) = stored.get(item.key.as_str()) else {
         return false;
     };
@@ -100,12 +104,11 @@ fn stored_unchanged(item: &R2UploadItem, stored: &HashMap<&str, &StoredObject>) 
         return false;
     };
     object.size_bytes == item.size_bytes
-        && std::fs::read(&item.local_path).is_ok_and(|body| {
-            let digest: String = Md5::digest(&body)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            digest == etag
+        && etag.len() == 32
+        && std::fs::File::open(&item.local_path).is_ok_and(|mut input| {
+            let mut hash = Md5::new();
+            std::io::copy(&mut input, &mut hash).is_ok_and(|n| n == item.size_bytes)
+                && format!("{:x}", hash.finalize()) == etag
         })
 }
 
@@ -194,7 +197,7 @@ pub fn sync_to_store_reporting(
         let batch: Vec<&R2UploadItem> = tier
             .iter()
             .copied()
-            .filter(|item| !(is_data && stored_unchanged(item, &stored)))
+            .filter(|item| !(is_data && stored_unchanged_blocking(item, &stored)))
             .collect();
         unchanged = unchanged.saturating_add(tier.len().saturating_sub(batch.len()));
         upload_batch(client, &batch, &done, on_upload)?;

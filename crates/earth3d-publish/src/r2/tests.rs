@@ -269,6 +269,7 @@ fn listing_pages_yield_objects_prefixes_and_the_continuation_token() {
 #[test]
 fn pointer_documents_are_uploaded_after_the_data_they_name() {
     let items = [
+        item("earth3d/x/release.json"),
         item("earth3d/x/manifest.json"),
         item("earth3d/x/buildings.pmtiles"),
         item("earth3d/data/catalog.json"),
@@ -291,6 +292,7 @@ fn pointer_documents_are_uploaded_after_the_data_they_name() {
             "earth3d/x/3dtiles/tileset.json",
             "earth3d/x/manifest.json",
             "earth3d/data/catalog.json",
+            "earth3d/x/release.json",
         ]
     );
 }
