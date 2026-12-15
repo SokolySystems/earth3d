@@ -216,6 +216,13 @@ pub(super) fn clip_line_to_tile(
     parts
 }
 
+/// MLT point layers use the same extent, boundary ownership and rounding as MVT.
+pub(crate) fn owned_point(pt: LonLat, zoom: u8) -> Option<((u32, u32), (i32, i32))> {
+    let xy = mercator(pt);
+    let (x, y, _, _) = MercBox::of(&[xy])?.covered_tiles(zoom, 0.0)?;
+    Some(((x, y), point_in_tile(xy, (zoom, x, y))?))
+}
+
 /// Tile-local position of a point that lies inside the tile proper (points are written to
 /// exactly one tile).
 pub(super) fn point_in_tile(

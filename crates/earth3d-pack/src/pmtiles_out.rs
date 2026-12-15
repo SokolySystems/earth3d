@@ -22,10 +22,17 @@ use crate::hash::hash_file_sha256;
 use crate::mvt::{MvtLayerInput, encode_tile};
 use buildings::{ProjectedBuilding, project_building, zoom_min_height};
 use overlays::{OverlayFeature, project_overlays};
-use project::{CLIP_BUFFER, TILE_EXTENT};
+use project::CLIP_BUFFER;
 use schema::{BUILDINGS_LAYER, OverlayLayer, buildings_info, overlay_info, tilejson_vector_layers};
 
+pub(crate) use overlays::{STREET_MIN_ZOOM, tag};
 pub use overlays::{TunnelWay, VectorOverlays};
+pub(crate) use project::owned_point;
+pub(crate) const VECTOR_EXTENT: u32 = project::TILE_EXTENT as u32;
+
+pub(crate) fn street_layer(zooms: (u8, u8), count: usize) -> VectorLayerInfo {
+    overlay_info(OverlayLayer::StreetLights, zooms, count)
+}
 
 /// Configuration for compiling a `PMTiles` v3 building archive.
 #[derive(Clone, Debug)]
@@ -224,7 +231,7 @@ fn encode_single_tile(
     projected: &[ProjectedBuilding<'_>],
     features: &[OverlayFeature],
 ) -> Option<Vec<u8>> {
-    let extent = TILE_EXTENT as u32;
+    let extent = VECTOR_EXTENT;
     let mut layers = vec![MvtLayerInput {
         name: BUILDINGS_LAYER.to_string(),
         extent,

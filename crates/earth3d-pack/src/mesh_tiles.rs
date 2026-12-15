@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 
-use earth3d_core::{BuildingRecord, GeoBbox, MeshSurfaceKind};
+use earth3d_core::{BuildingRecord, GeoBbox, LonLat, MeshSurfaceKind, RoadClass};
 use earth3d_geom::{BuildingMesh, generate_tile_mesh};
 use flate2::Compression as GzCompression;
 use flate2::write::GzEncoder;
@@ -31,6 +31,8 @@ pub const MESH_LAYER: &str = "landmarks";
 const Z_STEP_EXPONENT: i8 = -2;
 const Z_UNITS_PER_METRE: f32 = 100.0;
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
+
+mod streets;
 
 /// How a region's building meshes are tiled.
 #[derive(Clone, Debug)]
@@ -298,8 +300,25 @@ pub fn build_mesh_archive(
     cfg: &MeshTilesConfig,
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
+    build_mesh_archive_with_lights(buildings, &[], bounds, cfg, out_path)
+}
+
+/// Encodes curb lights beside meshes so both style layers share a single range read.
+///
+/// # Errors
+///
+/// Returns [`PackError`] on encoding, file I/O or hashing failure.
+pub fn build_mesh_archive_with_lights(
+    buildings: &[BuildingRecord],
+    lights: &[(LonLat, RoadClass)],
+    bounds: GeoBbox,
+    cfg: &MeshTilesConfig,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
+    let mut encoded = encode_mesh_tiles(buildings, cfg)?;
+    let layers = streets::append(&mut encoded, lights, cfg)?;
     let mut tiles = Vec::new();
-    for ((zoom, x, y), raw) in encode_mesh_tiles(buildings, cfg)? {
+    for ((zoom, x, y), raw) in encoded {
         let coord = TileCoord::new(zoom, x, y).map_err(|err| PackError::MeshTile {
             x,
             y,
@@ -324,7 +343,7 @@ pub fn build_mesh_archive(
         min_zoom: cfg.min_zoom.min(cfg.zoom),
         max_zoom: cfg.zoom,
     };
-    write_archive(&tiles, Vec::new(), bounds, &document, out_path)
+    write_archive(&tiles, layers, bounds, &document, out_path)
 }
 
 #[cfg(test)]

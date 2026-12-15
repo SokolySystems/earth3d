@@ -9,7 +9,7 @@ use earth3d_core::{BuildingRecord, GeoBbox, NetworkStats, ViewerHints, build_vie
 use earth3d_ingest::PortionKind;
 use earth3d_pack::{
     MeshTilesConfig, PmtilesBuildConfig, PmtilesBuildStats, TunnelWay, VectorOverlays,
-    build_mesh_archive, pmtiles_out::build_pmtiles_archive_with_lights,
+    mesh_tiles::build_mesh_archive_with_lights, pmtiles_out::build_pmtiles_archive_with_lights,
 };
 
 use super::overlays::RegionOverlays;
@@ -138,6 +138,12 @@ pub(super) fn build_region_archives(
         format!("earth3d {region_id} building meshes"),
         attribution.to_string(),
     );
-    let meshes = build_mesh_archive(fused, bbox, &cfg, &out_dir.join(MESH_ARCHIVE))?;
+    let meshes = build_mesh_archive_with_lights(
+        fused,
+        &overlays.lights,
+        bbox,
+        &cfg,
+        &out_dir.join(MESH_ARCHIVE),
+    )?;
     Ok((vector, Some(meshes)))
 }

@@ -113,9 +113,10 @@ const fn road_min_zoom(class: RoadClass) -> u8 {
 const TUNNEL_MIN_ZOOM: u8 = 12;
 const PORTAL_MIN_ZOOM: u8 = 13;
 const TREE_MIN_ZOOM: u8 = 14;
+pub(crate) const STREET_MIN_ZOOM: u8 = 13;
 
 /// Snake-case tag of a unit enum variant, as its serde form spells it.
-fn tag<T: Serialize>(value: &T) -> String {
+pub(crate) fn tag<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(s)) => s,
         _ => String::new(),
@@ -318,7 +319,7 @@ pub(super) fn project_overlays(
     for &(point, class) in lights {
         builder.push(
             OverlayLayer::StreetLights,
-            13,
+            STREET_MIN_ZOOM,
             Shape::Point(mercator(point)),
             vec![s("class", tag(&class))],
         );
