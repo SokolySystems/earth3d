@@ -1,6 +1,7 @@
 //! A scenery-only MapLibre world using the host camera and GPU. The simulator's
 //! multi-slot truth map owns its plugin list and cannot accept a mesh plugin.
 
+mod grounding;
 mod lighting;
 
 use super::*;
@@ -136,8 +137,17 @@ impl Region {
         let (kernel, renderer) =
             create_headless_renderer_on_host_gpu_with_shared_assets(16, 16, gpu, settings, &assets)
                 .map_err(|source| MapAdapterError::RendererInit { source })?;
-        let mut map = HeadlessMap::new(style, renderer, kernel, plugins(format))
-            .map_err(|source| MapAdapterError::Assemble { source })?;
+        let pinned_dem = self
+            .map
+            .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
+            .is_some();
+        let mut map = HeadlessMap::new(
+            style,
+            renderer,
+            kernel,
+            plugins(format, pinned_dem.then(|| scenery.clone())),
+        )
+        .map_err(|source| MapAdapterError::Assemble { source })?;
         map.set_atmosphere(true);
         map.set_available_memory(tier.available_memory_bytes());
         map.set_drape_budget(tier.otw_drape_budget());
@@ -175,7 +185,10 @@ fn compatible_mesh(profile: &ArchiveProfile, limit: u64) -> bool {
             .is_some_and(|size| (1..=limit).contains(&size))
 }
 
-fn plugins(format: BuildingFormat) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
+fn plugins(
+    format: BuildingFormat,
+    pinned_dem: Option<Arc<CatalogScenery>>,
+) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
         Box::new(maplibre::starfield::StarfieldPlugin),
@@ -184,6 +197,9 @@ fn plugins(format: BuildingFormat) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> 
         Box::new(VectorPlugin::<DefaultVectorTransferables>::default()),
     ];
     if format == BuildingFormat::Mlt {
+        if let Some(catalog) = pinned_dem {
+            list.push(Box::new(grounding::PinnedGround(catalog)));
+        }
         list.push(Box::new(maplibre::mesh::MeshPlugin::<
             DefaultVectorTransferables,
         >::default()));

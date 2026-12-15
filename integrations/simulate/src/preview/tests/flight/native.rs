@@ -142,7 +142,19 @@ fn run(
     let stats = budget.stats();
     assert_eq!(stats.failed, 0);
     assert!(stats.peak_reads <= 2 && stats.peak_bytes <= budget.capacity_bytes() as usize);
-    let report = json!({"requested":format!("{requested:?}"),"selected":format!("{format:?}"),
+    let warm_bytes: u64 = samples
+        .iter()
+        .skip(1)
+        .map(|s| s.data["upload_bytes"].as_u64().unwrap())
+        .sum();
+    let warm_peak = samples
+        .iter()
+        .skip(1)
+        .map(|s| s.data["peak_upload_bytes"].as_u64().unwrap())
+        .max()
+        .unwrap();
+    let report = json!({"warm_upload_bytes":warm_bytes,"warm_peak_upload_bytes":warm_peak,
+        "requested":format!("{requested:?}"),"selected":format!("{format:?}"),
         "archive":summary(stats),"phases":samples.iter().map(|s|&s.data).collect::<Vec<_>>()});
     (samples, report)
 }
@@ -231,14 +243,30 @@ fn native_building_comparison() {
         assert_eq!(comparisons[3][field], 0);
     }
     if mlt["selected"] == "Mlt" {
-        // The moving camera and the warm twilight transitions must not
-        // continuously re-upload the same buildings under pool pressure.
-        for (i, limit) in [(1, 64 << 20), (5, 1 << 20), (6, 1 << 20)] {
-            let phase = &mlt["phases"][i];
-            assert!(phase["upload_bytes"].as_u64().unwrap() < limit, "{phase}");
-        }
+        verify_mesh_uploads(&mlt, ground["source"] == "pmtiles");
         assert!(comparisons[0]["different"].as_u64().unwrap() > 1000);
     } else {
         assert!(comparisons[0]["different"].as_u64().unwrap() < 1000);
+    }
+}
+
+fn verify_mesh_uploads(mlt: &Value, pinned: bool) {
+    // The moving camera and the warm twilight transitions must not
+    // continuously re-upload the same buildings under pool pressure.
+    for (i, limit) in [(1, 64 << 20), (5, 1 << 20), (6, 1 << 20)] {
+        let phase = &mlt["phases"][i];
+        assert!(phase["upload_bytes"].as_u64().unwrap() < limit, "{phase}");
+    }
+    if pinned {
+        // Include view changes and the entire return. A single global
+        // mesh re-ground would exceed the peak even if the flyby is quiet.
+        assert!(
+            mlt["warm_peak_upload_bytes"].as_u64().unwrap() < 8 << 20,
+            "{mlt}"
+        );
+        assert!(
+            mlt["warm_upload_bytes"].as_u64().unwrap() < 48 << 20,
+            "{mlt}"
+        );
     }
 }
