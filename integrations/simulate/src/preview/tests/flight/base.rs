@@ -8,7 +8,7 @@ use super::*;
 use earth3d_publish::library::route::Options;
 use sim_scenery::ElevationSource;
 
-fn open_blocking() -> BaseEarth {
+pub(super) fn open_blocking() -> BaseEarth {
     let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
     BaseEarth::open_blocking(&path("SIMULATE_BASE_EARTH"), &path("SIMULATE_BASE_TRUST")).unwrap()
 }

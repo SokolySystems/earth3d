@@ -23,6 +23,7 @@ pub use base::BaseEarth;
 mod cities;
 mod ground;
 mod lamps;
+mod roads;
 pub use cities::{RouteCities, RouteScenery};
 pub use ground::{Ground, GroundError};
 mod weather;
@@ -108,6 +109,7 @@ pub struct Region {
     layer: Value,
     source: Value,
     otw_street_limit: Option<u64>,
+    otw_roads: bool,
     otw_levels: Option<cities::FootprintLevels>,
 }
 
@@ -184,6 +186,7 @@ impl Region {
             layer,
             source,
             otw_street_limit: None,
+            otw_roads: false,
             otw_levels: None,
         })
     }
@@ -328,12 +331,13 @@ impl Region {
             &gpu,
             format!("pmtiles://{}/", self.archive),
         );
-        let style = self.vector_style(
+        let mut style = self.vector_style(
             &endpoints,
             self.layer.clone(),
             lamps.as_ref().map(|_| lamps::TEMPLATE.to_owned()),
             zoom,
         )?;
+        roads::add(&mut style, std::iter::once(self), zoom)?;
         Exterior {
             loader,
             lamps,

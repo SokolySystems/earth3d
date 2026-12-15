@@ -201,7 +201,8 @@ impl RouteCities {
         } else {
             TEMPLATE
         };
-        let style = self.style(&endpoints, self.first.layer.clone(), zoom, template)?;
+        let mut style = self.style(&endpoints, self.first.layer.clone(), zoom, template)?;
+        roads::add(&mut style, self.regions(), lights.zoom)?;
         Ok(Exterior {
             loader,
             lamps,
