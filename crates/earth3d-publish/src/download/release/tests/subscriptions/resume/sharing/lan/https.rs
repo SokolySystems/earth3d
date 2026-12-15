@@ -1,4 +1,4 @@
-//! A single accept makes repeated TLS handshakes observable. All trust is
+//! Script each TLS session to detect unnecessary handshakes. All trust is
 //! scoped to one temporary library. The system certificate store is untouched.
 use super::*;
 use rustls::{
@@ -127,6 +127,13 @@ fn replay<T>(
     replies: Vec<Reply>,
     run: impl FnOnce(&str, ClientConfig) -> T,
 ) -> (T, io::Result<Vec<Request>>) {
+    sessions(vec![replies], run)
+}
+
+fn sessions<T>(
+    mut connections: Vec<Vec<Reply>>,
+    run: impl FnOnce(&str, ClientConfig) -> T,
+) -> (T, io::Result<Vec<Request>>) {
     let (client, server) = certificates();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -134,10 +141,20 @@ fn replay<T>(
     let flag = &accepted;
     std::thread::scope(|scope| {
         let worker = scope.spawn(move || {
+            let mut seen = Vec::new();
+            let last = connections.pop().unwrap();
+            for replies in connections {
+                seen.extend(serve_blocking(
+                    listener.accept()?.0,
+                    server.clone(),
+                    replies,
+                )?);
+            }
             let (socket, _) = listener.accept()?;
             flag.store(true, Ordering::Release);
             drop(listener);
-            serve_blocking(socket, server, replies)
+            seen.extend(serve_blocking(socket, server, last)?);
+            Ok(seen)
         });
         let wake = WakeAccept {
             addr,

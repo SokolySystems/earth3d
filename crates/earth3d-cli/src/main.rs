@@ -244,6 +244,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
         Some(("pack-landmark", m)) => cmd_landmark::run_blocking(m),
         Some(("register-landmark", m)) => cmd_landmark::register_blocking(m),
         Some(("library", m)) => cmd_library::run_blocking(m),
+        Some(("publish-release", m)) => cmd_release::publish_blocking(m),
         Some(("sign-release", m)) => cmd_release::sign_blocking(m),
         Some(("install-release", m)) => cmd_release::install_blocking(m),
         Some(("verify-release", m)) => cmd_release::verify_blocking(m),

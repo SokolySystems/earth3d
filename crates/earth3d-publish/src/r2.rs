@@ -14,13 +14,13 @@ use crate::region_list::ServeScope;
 
 pub use client::{StoreClient, StoreCredentials};
 pub use listing::StoredObject;
+pub(crate) use sync::stored_unchanged_blocking;
 pub use sync::{SyncReport, sync_to_store, sync_to_store_reporting};
 
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// Tiles, archives and meshes live at stable keys that a rebuild overwrites, so they may
-/// only be cached briefly; nothing published is content-addressed.
+/// Mutable tile, archive and mesh keys need short cache lifetimes.
 pub const CACHE_DATA: &str = "public, max-age=300";
 /// Documents that name other objects (`manifest.json`, `tileset.json`, the catalog, styles)
 /// are revalidated sooner than the data they point at.

@@ -471,3 +471,4 @@ fn png_archives_cannot_change_surface_roles() {
     dem.kind = ArtifactKind::CoverPmtiles;
     assert!(archive::check_blocking(&site.dist, &dem).is_err());
 }
+mod delivery;

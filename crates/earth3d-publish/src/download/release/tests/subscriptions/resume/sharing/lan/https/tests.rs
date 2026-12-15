@@ -124,3 +124,53 @@ fn neither_metadata_nor_full_and_partial_archives_can_redirect() {
         assert_eq!(trap.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
     }
 }
+
+#[test]
+fn damaged_digest_object_retries_only_unverified_bytes_over_https() {
+    let mut f = Shared::indexed();
+    let dir = f.site._temp.path().join("public");
+    for layer in ["buildings.pmtiles", "landmarks.pmtiles"] {
+        f.site.policy["layers"][layer]["uses"] = json!(["offline", "cache", "redistribute"]);
+    }
+    let policy = f.site._temp.path().join("policy.json");
+    fs::write(&policy, f.site.policy.to_string()).unwrap();
+    let (id, _) = stage_delivery_blocking(&f.site.dist, &policy, &f.site.key, &dir).unwrap();
+    let sha = hash_file_sha256(&f.site.dist.join("buildings.pmtiles"))
+        .unwrap()
+        .1;
+    let data = fs::read(dir.join(format!("{sha}.pmtiles"))).unwrap();
+    let release = || Reply::ok(fs::read(dir.join("release.json")).unwrap());
+    let mut broken = data.clone();
+    broken[BYTES as usize + 9] ^= 1;
+    let replies = vec![
+        vec![release(), Reply::ok(broken)],
+        vec![release(), Reply::partial(&data, BYTES, LENGTH)],
+    ];
+    let ((), log) = sessions(replies, |base, config| {
+        f.library.trust_test_publisher(config);
+        f.library
+            .follow_blocking(SIM, REGION, Vector, base)
+            .unwrap();
+        let fetch = || {
+            f.library
+                .update_followed_blocking(SIM, REGION, base, LENGTH, &AtomicBool::new(false))
+        };
+        assert!(
+            matches!(fetch(),Err(PublishError::Release(msg)) if msg.contains("chunk mismatch"))
+        );
+        assert!(f.library.open_blocking(SIM, REGION).is_err());
+        let resumed = fetch().unwrap().unwrap();
+        assert_eq!(resumed.transferred_bytes, LENGTH - BYTES);
+        assert_eq!(resumed.plan.release_id, id);
+        assert_eq!(fs::read(f.stored()).unwrap(), data);
+    });
+    let requests = log.unwrap();
+    let path = format!("GET /maps/{REGION}/{sha}.pmtiles HTTP/1.1");
+    assert_eq!(requests[1].line, path);
+    assert_eq!(requests[1].range, None);
+    assert_eq!(requests[3].line, path);
+    assert_eq!(
+        requests[3].range,
+        Some(format!("bytes={BYTES}-{}", LENGTH - 1))
+    );
+}

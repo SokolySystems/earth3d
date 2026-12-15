@@ -132,6 +132,19 @@ earth3d export-catalog --offline --trust-dir keys --dist site/data --out-dir sit
 
 A release can also come from an HTTPS URL. The default signed scope requires the vector archive. Compact requires both offline grants. Use a dedicated install directory per region. To reproduce an expired release in a separate directory, pass its exact `--pin <release_id>`. Pins still require an active key and the minimum trusted revision. Expiry controls new installs. Offline verification uses local trust and rechecks all selected bytes. An export without `--trust-dir` does not verify signatures.
 
+### Signed HTTPS delivery
+
+Use a fresh directory per snapshot and a dedicated store prefix with one publisher. The digest layout needs a compatible client and a new signed revision. Review the entire manifest and policy for public disclosure. Every delivered layer needs explicit `offline`, `cache` and `redistribute` grants. Use this layout only for objects suitable for one year of public caching. Peer sharing has its own grant.
+
+```bash
+earth3d sign-release --dist dist/example --policy policy.json --key private/publisher.der --delivery-dir snapshot-example
+earth3d publish-release --delivery-dir snapshot-example --trust keys/example.json --region example --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix earth3d
+```
+
+The second command verifies the local snapshot and prints the planned keys offline. Add `--apply` to publish using `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` with list, read and write access. The publisher checks the current signed revision, uploads missing or changed objects, then replaces `earth3d/example/release.json`. Keep older objects available for clients finishing downloads. The command never deletes them. Serialize publishers externally because the version check and final write are separate operations.
+
+Point library clients at the direct HTTPS prefix, such as `https://cdn.example.com/earth3d`. Configure the CDN to revalidate `release.json`, honor byte ranges and preserve archive bytes. The library rejects redirects. Keep one `Library` instance for the session to reuse connections.
+
 ### Bundled Earth
 
 Build a read-only visual base separately from regional subscriptions. Use the [NOAA ETOPO 2022 surface GeoTIFF, 60 arc seconds](https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif) and [NASA Earth Observatory Blue Marble, June 2004 base JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/june/world.200406.3x21600x10800.jpg). The builder checks their SHA-256 digests and uses local GDAL tools with the PROJ EGM2008 and EGM96 grids. The game needs only the signed installation and an independent trust file.

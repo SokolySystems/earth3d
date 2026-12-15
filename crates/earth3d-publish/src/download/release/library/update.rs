@@ -388,7 +388,8 @@ impl Update {
                 .get(*index)
                 .zip(self.verified.manifest.artifacts.get(*index))
                 .ok_or_else(|| reject("missing planned archive"))?;
-            let url = super::publisher::archive_url(root, &source.path)?;
+            let url =
+                super::publisher::archive_url(root, self.verified.publisher_path(source, local))?;
             transfer.check()?;
             transfer.select(&self.verified, local);
             if let Some(ranges) = ranges {

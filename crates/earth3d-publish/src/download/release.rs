@@ -2,6 +2,7 @@
 
 mod archive;
 mod chunks;
+mod delivery;
 mod installation;
 mod landmarks;
 pub mod library;
@@ -20,6 +21,7 @@ use crate::{PublishError, hash_file_sha256};
 use policy::Policy;
 use signature::Envelope;
 
+pub use delivery::{DeliveryPlan, stage_delivery_blocking};
 pub use installation::{install_release_blocking, verify_installation_blocking};
 pub use landmarks::register_landmark_blocking;
 pub use policy::Usage;
@@ -52,6 +54,8 @@ pub enum MapScope {
 struct Payload {
     policy: Policy,
     manifest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<delivery::Layout>,
     #[serde(default, skip_serializing_if = "chunks::Index::is_empty")]
     chunk_sha256_1mib: chunks::Index,
 }
@@ -62,6 +66,7 @@ pub struct VerifiedMap {
     manifest: RegionManifest,
     policy: Policy,
     original: Vec<ArtifactRecord>,
+    layout: Option<delivery::Layout>,
     chunks: chunks::Index,
     id: String,
 }
@@ -221,7 +226,7 @@ pub fn sign_release_blocking(
     policy_path: &Path,
     key_path: &Path,
 ) -> Result<(String, String), PublishError> {
-    sign_blocking(dist, policy_path, key_path, false)
+    sign_blocking(dist, policy_path, key_path, false, None)
 }
 
 /// Sign a release with a 1 MiB range index for large offline PMTiles archives.
@@ -236,30 +241,10 @@ pub fn sign_resumable_release_blocking(
     policy_path: &Path,
     key_path: &Path,
 ) -> Result<(String, String), PublishError> {
-    sign_blocking(dist, policy_path, key_path, true)
+    sign_blocking(dist, policy_path, key_path, true, None)
 }
 
-fn sign_blocking(
-    dist: &Path,
-    policy_path: &Path,
-    key_path: &Path,
-    resumable: bool,
-) -> Result<(String, String), PublishError> {
-    let canonical = |path: &Path| {
-        path.canonicalize().map_err(|source| PublishError::Io {
-            path: path.to_owned(),
-            source,
-        })
-    };
-    if canonical(key_path)?.starts_with(canonical(dist)?) {
-        return Err(reject("private key must be outside the published pack"));
-    }
-    let raw = read_blocking(&dist.join("manifest.json"))?;
-    let mut payload = Payload {
-        chunk_sha256_1mib: chunks::Index::new(),
-        policy: json(&read_blocking(policy_path)?)?,
-        manifest: String::from_utf8(raw).map_err(|e| reject(e.to_string()))?,
-    };
+fn delivery_objects(payload: &Payload) -> Result<Vec<ArtifactRecord>, PublishError> {
     let manifest: RegionManifest = json(payload.manifest.as_bytes())?;
     let offline = |kind| {
         manifest
@@ -279,12 +264,39 @@ fn sign_blocking(
     if scope != MapScope::Detailed {
         objects.extend(landmarks::selected(&manifest, &payload.policy, true)?);
     }
+    Ok(objects)
+}
+
+fn sign_blocking(
+    dist: &Path,
+    policy_path: &Path,
+    key_path: &Path,
+    resumable: bool,
+    destination: Option<&Path>,
+) -> Result<(String, String), PublishError> {
+    let canonical = |path: &Path| {
+        path.canonicalize().map_err(|source| PublishError::Io {
+            path: path.to_owned(),
+            source,
+        })
+    };
+    if canonical(key_path)?.starts_with(canonical(dist)?) {
+        return Err(reject("private key must be outside the published pack"));
+    }
+    let raw = read_blocking(&dist.join("manifest.json"))?;
+    let mut payload = Payload {
+        layout: destination.map(|_| delivery::Layout::Digest),
+        chunk_sha256_1mib: chunks::Index::new(),
+        policy: json(&read_blocking(policy_path)?)?,
+        manifest: String::from_utf8(raw).map_err(|e| reject(e.to_string()))?,
+    };
+    let objects = delivery_objects(&payload)?;
     staging::validate_plan_blocking(dist, &objects)?;
-    for art in objects {
-        archive::check_blocking(dist, &art)?;
+    for art in &objects {
+        archive::check_blocking(dist, art)?;
         let path = dist.join(&art.path);
         if resumable && art.kind != ArtifactKind::Landmark && art.size_bytes > chunks::BYTES {
-            chunks::index_blocking(&path, &art, &mut payload.chunk_sha256_1mib)?;
+            chunks::index_blocking(&path, art, &mut payload.chunk_sha256_1mib)?;
             continue;
         }
         let (size, sha) = hash_file_sha256(&path)?;
@@ -292,12 +304,19 @@ fn sign_blocking(
             return Err(reject(format!("unverified archive {}", art.path)));
         }
     }
+    if destination.is_some() {
+        delivery::admit(&payload, &objects)?;
+    }
     let (envelope, public) = signature::sign_blocking(key_path, encode(&payload)?)?;
     let bytes = encode(&envelope)?;
     if bytes.len() as u64 > MAX_METADATA_BYTES {
         return Err(reject("release exceeds metadata budget"));
     }
-    staging::write_record_blocking(dist, "release.json", bytes.as_bytes())?;
+    if let Some(dir) = destination {
+        delivery::stage_blocking(dist, dir, &objects, bytes.as_bytes())?;
+    } else {
+        staging::write_record_blocking(dist, "release.json", bytes.as_bytes())?;
+    }
     Ok((envelope.id(), public))
 }
 

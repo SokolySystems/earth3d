@@ -67,6 +67,7 @@ impl Receipt {
             policy: payload.policy,
             chunks: payload.chunk_sha256_1mib,
             original,
+            layout: payload.layout,
             id,
         })
     }
@@ -162,7 +163,7 @@ pub fn install_release_blocking(
     let _lock = lock_blocking(dir)?;
     check_revision_blocking(dir, &verified)?;
     for (source, local) in verified.original.iter().zip(&verified.manifest.artifacts) {
-        let url = download_url(root, &source.path)?;
+        let url = download_url(root, verified.publisher_path(source, local))?;
         selection::install_archive_blocking(local, &url, dir)?;
         super::archive::check_blocking(dir, local)?;
     }

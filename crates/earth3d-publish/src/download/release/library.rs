@@ -55,7 +55,7 @@ pub struct Library {
     publisher: ureq::Agent,
 }
 
-fn identifier(id: &str) -> Result<(), PublishError> {
+pub(super) fn identifier(id: &str) -> Result<(), PublishError> {
     if id.len() > 128
         || !id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         || id.ends_with('.')
