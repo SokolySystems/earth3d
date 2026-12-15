@@ -33,3 +33,30 @@ fn separate_imagery_ceiling_supports_approaches_without_an_unbounded_dem() {
     assert!(pyramid(bounds, 11..=13, 11..=16).is_err());
     assert!(pyramid(bounds, 11..=13, RangeInclusive::new(12, 11)).is_err());
 }
+
+#[test]
+fn base_build_rejects_unreviewed_rasters_and_never_promotes_partial_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("unknown.tif");
+    let out = tmp.path().join("base");
+    std::fs::write(&file, b"unreviewed").unwrap();
+    for (z, reason) in [("7", "base zoom"), ("6", "expected SHA-256")] {
+        let args = earth::command()
+            .try_get_matches_from([
+                "build-earth",
+                "--etopo",
+                file.to_str().unwrap(),
+                "--blue-marble",
+                file.to_str().unwrap(),
+                "--max-zoom",
+                z,
+                "--out-dir",
+                out.to_str().unwrap(),
+            ])
+            .unwrap();
+        let error = earth::run_blocking(&args).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        assert!(!out.exists());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+}

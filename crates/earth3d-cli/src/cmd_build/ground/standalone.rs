@@ -29,6 +29,17 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
     let plan = pyramid(b, levels, imagery)?;
     let cache = req_path(m, "cache-dir")?;
     let out = req_path(m, "out-dir")?;
+    build_blocking(region_id, b, &out, |dir, manifest| {
+        plan.write_blocking(&cache, dir, false, manifest, b)
+    })
+}
+
+pub(super) fn build_blocking(
+    region_id: String,
+    b: earth3d_core::GeoBbox,
+    out: &std::path::Path,
+    write: impl FnOnce(&std::path::Path, &mut RegionManifest) -> Result<(), CliError>,
+) -> Result<(), CliError> {
     let created_utc = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .map_err(|e| CliError::Arg(format!("cannot timestamp ground build: {e}")))?;
@@ -56,7 +67,7 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
         viewer: None,
     };
     let io = |source| CliError::Io {
-        path: out.clone(),
+        path: out.to_path_buf(),
         source,
     };
     if out.try_exists().map_err(io)? {
@@ -70,10 +81,10 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     let staging = tempfile::tempdir_in(parent).map_err(io)?;
-    plan.write_blocking(&cache, staging.path(), false, &mut manifest, b)?;
+    write(staging.path(), &mut manifest)?;
     manifest.stats.pmtiles_tile_count = manifest.sources.iter().map(|s| s.feature_count).sum();
     earth3d_publish::write_manifest_and_sidecars(staging.path(), &manifest)?;
-    std::fs::rename(staging.path(), &out).map_err(io)?;
+    std::fs::rename(staging.path(), out).map_err(io)?;
     crate::cmd_release::output_blocking(&serde_json::json!({
         "region_id":manifest.region_id,"tile_count":manifest.stats.pmtiles_tile_count,
         "artifacts":manifest.artifacts,"attribution":manifest.attribution,

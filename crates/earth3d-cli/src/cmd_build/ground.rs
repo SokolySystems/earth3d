@@ -11,6 +11,7 @@ use earth3d_ingest::{
 };
 use earth3d_pack::ground::{GroundLayer, build_ground_blocking};
 use std::{ops::RangeInclusive, path::Path};
+pub(crate) mod earth;
 mod standalone;
 pub(crate) use standalone::{command, run_blocking};
 
@@ -173,11 +174,23 @@ fn append_layer_blocking(
             feature_count: detail,
         });
     }
+    store_blocking(out_dir, manifest, bounds, s, images, &credit, detail)
+}
+
+fn store_blocking(
+    out_dir: &Path,
+    manifest: &mut RegionManifest,
+    bounds: GeoBbox,
+    s: &Source,
+    images: Vec<Vec<u8>>,
+    credit: &str,
+    detail: usize,
+) -> Result<(), CliError> {
     let stats = build_ground_blocking(
         s.layer,
         bounds,
         s.levels.clone(),
-        &credit,
+        credit,
         images,
         &out_dir.join(s.name),
     )?;
@@ -194,11 +207,11 @@ fn append_layer_blocking(
         reference: s.url.clone(),
         feature_count: stats.tile_count - detail,
     });
-    if !manifest.attribution.contains(&credit) {
+    if !manifest.attribution.contains(credit) {
         if !manifest.attribution.is_empty() {
             manifest.attribution.push_str(", ");
         }
-        manifest.attribution.push_str(&credit);
+        manifest.attribution.push_str(credit);
     }
     Ok(())
 }
