@@ -7,6 +7,9 @@ use thiserror::Error;
 /// Errors returned while verifying manifests, computing IPFS CIDs, or uploading to R2/S3.
 #[derive(Debug, Error)]
 pub enum PublishError {
+    /// The recipient revoked the current device download, including publisher fallback.
+    #[error("device download cancelled")]
+    DownloadCancelled,
     /// The publisher, release metadata or requested use violates the trust policy.
     #[error("release rejected: {0}")]
     Release(String),

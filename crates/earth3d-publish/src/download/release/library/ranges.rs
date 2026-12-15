@@ -25,6 +25,16 @@ struct Block {
 }
 
 impl Block {
+    fn verify(&self, art: &ArtifactRecord, bytes: &[u8]) -> Result<(), PublishError> {
+        if digest(bytes) != self.hash {
+            return Err(reject(format!(
+                "chunk mismatch for {} at {}",
+                art.path, self.span.start
+            )));
+        }
+        Ok(())
+    }
+
     // A single publisher request can cover the remaining contiguous run.
     fn run(&self, pending: &[Self], allowance: u64) -> usize {
         pending
@@ -171,6 +181,7 @@ impl Ranges {
         let mut pending = self.blocks.as_slice();
         let mut buf = vec![0; BYTES as usize];
         while let Some((first, rest)) = pending.split_first() {
+            transfer.check()?;
             if first.origin == Origin::Staged {
                 pending = rest;
                 continue;
@@ -188,6 +199,7 @@ impl Ranges {
                 pending = rest;
                 continue;
             }
+            transfer.check()?;
             let run = first.run(pending, transfer.remaining);
             if run == 0 {
                 return Ok(Some(first.span.end - start));
@@ -208,17 +220,13 @@ impl Ranges {
                 .seek(SeekFrom::Start(start))
                 .map_err(|e| io(&self.partial, e))?;
             for block in batch {
+                transfer.check()?;
                 let len = block.span.end - block.span.start;
                 buf.truncate(len as usize);
                 input
                     .read_exact(&mut buf)
                     .map_err(|e| io(Path::new(&art.path), e))?;
-                if digest(&buf) != block.hash {
-                    return Err(reject(format!(
-                        "chunk mismatch for {} at {}",
-                        art.path, block.span.start
-                    )));
-                }
+                block.verify(art, &buf)?;
                 output.write_all(&buf).map_err(|e| io(&self.partial, e))?;
                 if remote {
                     transfer.remaining -= len;

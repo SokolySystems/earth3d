@@ -262,6 +262,10 @@ pub struct Joined {
 }
 
 impl super::LocalMirror for Joined {
+    fn cancelled(&self) -> bool {
+        self.device.shared.closed()
+    }
+
     fn offers(&self, sha: &str) -> bool {
         sha.as_bytes() == self.sha && !self.device.shared.closed()
     }

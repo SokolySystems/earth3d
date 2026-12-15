@@ -389,3 +389,32 @@ fn saved_mirror_refresh_rechecks_the_target_and_resumes_after_restart() {
     );
     assert!(reopened.interests_blocking(BAG).unwrap().is_empty());
 }
+
+#[test]
+fn stopping_during_a_lookup_prevents_fallback_and_activation() {
+    struct CancelOnRead(bool);
+    impl LocalMirror for CancelOnRead {
+        fn cancelled(&self) -> bool {
+            self.0
+        }
+
+        fn read_blocking(&mut self, _: &str, _: u64, _: &mut [u8]) -> usize {
+            self.0 = true;
+            0
+        }
+    }
+    for indexed in [false, true] {
+        let f = authorized(indexed);
+        fs::remove_file(f.site.dist.join("buildings.pmtiles")).unwrap();
+        let mut mirror = CancelOnRead(false);
+        let result =
+            f.library
+                .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, LENGTH, &mut mirror);
+        assert!(mirror.cancelled());
+        assert!(
+            matches!(result, Err(PublishError::DownloadCancelled)),
+            "{result:?}"
+        );
+        assert!(f.library.open_blocking(BAG, REGION).is_err());
+    }
+}

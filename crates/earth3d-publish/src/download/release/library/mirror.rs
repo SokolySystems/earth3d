@@ -10,6 +10,12 @@ use super::{Library, LocalShare, MapScope, Progress, PublishError, Source};
 /// bytes, including short responses, or zero on a miss or loss of consent.
 /// Never reenter the destination library's writer from this callback.
 pub trait LocalMirror {
+    /// A local cancellation ends the installation step, including publisher
+    /// fallback. A peer disconnect alone is a recoverable miss.
+    fn cancelled(&self) -> bool {
+        false
+    }
+
     /// Filter locally before a request. A paired device may offer just one object.
     fn offers(&self, _sha256: &str) -> bool {
         true
@@ -119,9 +125,10 @@ impl Library {
         } else {
             return Ok(None);
         };
-        let update = self.prepare_blocking(app, region, scope, Source::Publisher(publisher))?;
         let mut transfer = Transfer::publisher(limit);
         transfer.mirror = Some(mirror);
+        transfer.check()?;
+        let update = self.prepare_blocking(app, region, scope, Source::Publisher(publisher))?;
         let progress = self.apply_blocking(&slot, region, update, &mut transfer)?;
         Ok(Some(MirrorProgress {
             scope,
@@ -163,6 +170,13 @@ impl Transfer<'_> {
             publisher_requests: 0,
             wait: Duration::ZERO,
         }
+    }
+
+    pub fn check(&self) -> Result<(), PublishError> {
+        if self.mirror.as_ref().is_some_and(|m| m.cancelled()) {
+            return Err(PublishError::DownloadCancelled);
+        }
+        Ok(())
     }
 
     pub fn count_publisher_request(&mut self) {

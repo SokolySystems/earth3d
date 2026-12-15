@@ -258,6 +258,7 @@ impl Library {
         update: Update,
         transfer: &mut Transfer<'_>,
     ) -> Result<Progress, PublishError> {
+        transfer.check()?;
         if !update.plan.fits() {
             return Err(reject(format!(
                 "archive quota exceeded at {} bytes",
@@ -274,6 +275,7 @@ impl Library {
         }
         let limit = transfer.remaining;
         let next_bytes = update.fetch_blocking(&objects, transfer)?;
+        transfer.check()?;
         if next_bytes.is_none() {
             update.activate_blocking(slot, region, &self.keys(region))?;
             super::interest::clear_blocking(slot)?;
@@ -382,6 +384,7 @@ impl Update {
                 .zip(self.verified.manifest.artifacts.get(*index))
                 .ok_or_else(|| reject("missing planned archive"))?;
             let url = download_url(root, &source.path)?;
+            transfer.check()?;
             transfer.select(&self.verified, local);
             if let Some(ranges) = ranges {
                 if let Some(next) = ranges.fetch_blocking(objects, local, &url, transfer)? {
@@ -394,6 +397,7 @@ impl Update {
             {
                 staging::stage_reader_blocking(local, block.as_slice(), objects)?
             } else {
+                transfer.check()?;
                 if transfer.remaining < local.size_bytes {
                     return Ok(Some(local.size_bytes));
                 }
