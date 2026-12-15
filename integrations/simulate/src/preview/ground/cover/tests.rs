@@ -52,7 +52,7 @@ fn categorical_pngs_preserve_land_and_resolve_mixed_shore_texels() {
         &[0, 85, 170, 255].repeat(16384),
     );
     let mask = decode(id, &encoded).unwrap();
-    let out = compose(id, 6, &source, &mask).unwrap();
+    let out = compose(id, 6, &source, &mask, None).unwrap();
     assert_eq!(out.rgba8[4..8], source.rgba8[4..8]);
     assert!(out.rgba8[2] > out.rgba8[0] && out.rgba8[12] > 150);
     assert_ne!(out.rgba8[0..4], out.rgba8[8..12]);

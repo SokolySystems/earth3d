@@ -118,8 +118,14 @@ impl BaseEarth {
         } else {
             resident_limit
         };
-        let mut ground =
-            self.ground_at_blocking(field.lon_deg, field.lat_deg, budget, base_limit, !local)?;
+        let mut ground = self.ground_at_blocking(
+            field.lon_deg,
+            field.lat_deg,
+            budget,
+            base_limit,
+            !local,
+            None,
+        )?;
         let spare = resident_limit.saturating_sub(ground.decoded_bytes);
         let surface = surface_blocking(field, spare)?;
         let bytes = surface.as_ref().map_or(0, |s| s.len() as u64);

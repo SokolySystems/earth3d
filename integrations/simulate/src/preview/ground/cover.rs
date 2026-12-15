@@ -8,6 +8,9 @@ use earth3d_core::{
 use image::{ImageBuffer, Rgba, imageops::interpolate_bilinear};
 use std::collections::BTreeSet;
 
+mod materials;
+use earth3d_core::ground::igbp::{self, Class};
+const IGBP: ArtifactKind = ArtifactKind::IgbpPmtiles;
 const MASK: ArtifactKind = ArtifactKind::CoverPmtiles;
 const SIDE: u32 = 1 << Z;
 const MAX_TILES: u64 = 16;
@@ -44,17 +47,41 @@ impl Ground {
         points: &[[f64; 2]],
         budget: &ReadBudget,
         limit: u64,
+        spacing: Option<f64>,
     ) -> Result<(), GroundError> {
         let Some(map) = base.filter(|map| map.profile(MASK).is_some()) else {
             return Ok(());
         };
         let count = (limit.saturating_sub(self.decoded_bytes) / TILE_BYTES).min(MAX_TILES);
-        let ids = selection(&self.scenery, points, count);
+        let mut ids = selection(&self.scenery, points, count);
         if ids.is_empty() {
             return Ok(());
         }
         let reader = crate::transport::reader_blocking(map, budget, MASK)?;
+        let types = map
+            .profile(IGBP)
+            .map(|_| crate::transport::reader_blocking(map, budget, IGBP))
+            .transpose()?;
+        let room = limit - self.decoded_bytes - ids.len() as u64 * TILE_BYTES;
+        let near = materials::detail(&ids, points, spacing.filter(|_| types.is_some()), room);
+        // All children of a given source tile are contiguous. Only one
+        // decoded classification tile is needed even on long flight plans.
+        ids.sort_by_key(|(tile, _)| materials::ancestor(*tile, igbp::ZOOM));
+        let mut classes = None;
         for (tile, parent) in ids {
+            if let Some(data) = &types {
+                let id = materials::ancestor(tile, igbp::ZOOM);
+                if classes.as_ref().is_none_or(|(loaded, _)| loaded != &id) {
+                    let payload = data
+                        .get_tile(TileCoord::new(id.zoom, id.x, id.y)?)?
+                        .ok_or_else(|| bad(id))?;
+                    let block = decode(id, &payload)?;
+                    if block.iter().any(|&c| Class::decode(c).is_none()) {
+                        return Err(bad(id));
+                    }
+                    classes = Some((id, block));
+                }
+            }
             let bytes = reader
                 .get_tile(TileCoord::new(Z, tile.x, tile.y)?)?
                 .ok_or_else(|| bad(tile))?;
@@ -63,7 +90,20 @@ impl Ground {
                 .scenery
                 .imagery_tile(parent)
                 .ok_or(GroundError::Coverage)?;
-            let raster = compose(tile, parent.zoom, source, &mask)?;
+            let codes = classes.as_ref().map(|(_, v)| v.as_slice());
+            let raster = compose(tile, parent.zoom, source, &mask, codes)?;
+            if let Some(igbp) = codes {
+                for &child in near
+                    .iter()
+                    .filter(|&&child| materials::ancestor(child, Z) == tile)
+                {
+                    let Some(detail) = materials::refine(child, &raster, &mask, igbp)? else {
+                        continue;
+                    };
+                    Arc::make_mut(&mut self.scenery).insert_imagery(child, detail)?;
+                    self.decoded_bytes += TILE_BYTES;
+                }
+            }
             Arc::make_mut(&mut self.scenery).insert_imagery(tile, raster)?;
             self.decoded_bytes += TILE_BYTES;
         }
@@ -124,7 +164,10 @@ fn selection(scenery: &CatalogScenery, points: &[[f64; 2]], count: u64) -> Vec<(
 }
 
 fn bad(tile: TileId) -> GroundError {
-    GroundError::InvalidTile { kind: MASK, tile }
+    GroundError::InvalidTile {
+        kind: if tile.zoom == igbp::ZOOM { IGBP } else { MASK },
+        tile,
+    }
 }
 
 fn decode(tile: TileId, bytes: &[u8]) -> Result<Vec<u8>, GroundError> {
@@ -145,6 +188,7 @@ fn compose(
     zoom: u8,
     source: &ImageryRaster,
     mask: &[u8],
+    codes: Option<&[u8]>,
 ) -> Result<ImageryRaster, GroundError> {
     let photo = ImageBuffer::<Rgba<u8>, _>::from_raw(256, 256, source.rgba8.as_slice())
         .ok_or(GroundError::Coverage)?;
@@ -157,7 +201,15 @@ fn compose(
         let x = at(tile.x, i as u32 % 256);
         let y = at(tile.y, i as u32 / 256);
         let Rgba([r, g, b, _]) = interpolate_bilinear(&photo, x, y).ok_or_else(|| bad(tile))?;
-        pixels.extend(resolve(sample, [r, g, b]));
+        let color = resolve(sample, [r, g, b]);
+        let color = if let Some(codes) = codes
+            && sample == materials::LAND
+        {
+            materials::regional(tile, i, color, codes)
+        } else {
+            color
+        };
+        pixels.extend(color);
         pixels.push(255);
     }
     Ok(ImageryRaster::new(256, 256, pixels)?)

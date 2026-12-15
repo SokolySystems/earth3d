@@ -70,7 +70,36 @@ impl BaseEarth {
         budget: &ReadBudget,
         decoded_limit: u64,
     ) -> Result<RouteScenery, PreviewError> {
-        let ground = self.ground_at_blocking(lon, lat, budget, decoded_limit, true)?;
+        let ground = self.ground_at_blocking(lon, lat, budget, decoded_limit, true, None)?;
+        RouteScenery::assemble_blocking(ground, Vec::new(), Some(&self.0), budget)
+    }
+
+    /// Start a view with a requested spacing in metres per screen pixel at
+    /// its focus. With IGBP coverage and room for a complete neighbourhood,
+    /// resolve nearby visual materials locally. Fields and canopy patterns
+    /// are illustrative and must not be used for flight or terrain queries.
+    ///
+    /// # Errors
+    /// As for [Self::at_blocking]. Rejects non-positive or non-finite spacing.
+    pub fn at_resolution_blocking(
+        &self,
+        lon: f64,
+        lat: f64,
+        metres_per_pixel: f64,
+        budget: &ReadBudget,
+        decoded_limit: u64,
+    ) -> Result<RouteScenery, PreviewError> {
+        if !metres_per_pixel.is_finite() || metres_per_pixel <= 0. {
+            return Err(GroundError::Coverage.into());
+        }
+        let ground = self.ground_at_blocking(
+            lon,
+            lat,
+            budget,
+            decoded_limit,
+            true,
+            Some(metres_per_pixel),
+        )?;
         RouteScenery::assemble_blocking(ground, Vec::new(), Some(&self.0), budget)
     }
 
@@ -81,6 +110,7 @@ impl BaseEarth {
         budget: &ReadBudget,
         decoded_limit: u64,
         allow_cover: bool,
+        spacing: Option<f64>,
     ) -> Result<Ground, GroundError> {
         if !tile_bounds(0, 0, 0).contains_point(lon, lat) {
             return Err(GroundError::Coverage);
@@ -90,7 +120,7 @@ impl BaseEarth {
         let limit = ground::cover::point_limit(cover, decoded_limit);
         let mut ground =
             Ground::from_track_blocking([self.0.as_ref()], &points, budget, limit, None)?;
-        ground.cover_blocking(cover, &points, budget, decoded_limit)?;
+        ground.cover_blocking(cover, &points, budget, decoded_limit, spacing)?;
         Ok(ground)
     }
 
@@ -117,7 +147,7 @@ impl BaseEarth {
         let limit = ground::cover::raster_limit(base, decoded_limit, maps.is_empty());
         let mut ground =
             Ground::from_track_blocking(maps.iter().chain(base), &points, budget, limit, datum)?;
-        ground.cover_blocking(base, &points, budget, decoded_limit)?;
+        ground.cover_blocking(base, &points, budget, decoded_limit, None)?;
         RouteScenery::assemble_blocking(ground, maps, base, budget)
     }
 }

@@ -2,7 +2,7 @@
 use super::*;
 use earth3d_core::ground::COVER_ZOOM;
 
-fn open_cover() -> BaseEarth {
+pub(super) fn open_cover() -> BaseEarth {
     let path = |key| PathBuf::from(std::env::var_os(key).unwrap());
     BaseEarth::open_blocking(&path("SIMULATE_COVER_EARTH"), &path("SIMULATE_COVER_TRUST")).unwrap()
 }
@@ -85,7 +85,7 @@ fn surface_changes_visual_coast_without_changing_elevation() {
     }
 }
 
-fn camera(lat: f64, lon: f64, alt: f64) -> ConformalFrameStamp {
+pub(super) fn camera(lat: f64, lon: f64, alt: f64) -> ConformalFrameStamp {
     let location = Geodetic::from_degrees(lat, lon, alt);
     conformal_stamp_from_vehicle(
         SimInstant::START,
