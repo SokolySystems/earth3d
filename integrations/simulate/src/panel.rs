@@ -1,6 +1,10 @@
 //! Offline scenery controls for a Simulate vector overlay. The host draws the
 //! panel and dispatches one returned job at a time to a blocking worker.
 
+#[cfg(feature = "lan")]
+mod devices;
+#[cfg(feature = "lan")]
+pub use devices::LocalNetwork;
 mod flight;
 pub use flight::GroundCheck;
 mod paint;
@@ -35,6 +39,10 @@ impl Entry {
 }
 
 enum Request {
+    #[cfg(feature = "lan")]
+    Review(String, bool),
+    #[cfg(feature = "lan")]
+    Device(Box<devices::Task>),
     Inspect,
     CheckGround(flight::Check),
     InstallRoute,
@@ -47,6 +55,8 @@ pub struct PanelJob(Request, Option<std::sync::Arc<flight::Flight>>);
 
 /// Updated panel contents, ready to move from the I/O worker to the UI.
 pub struct PanelSnapshot {
+    #[cfg(feature = "lan")]
+    review: Option<devices::Review>,
     status: AppStorage,
     offers: Vec<RegionOffer>,
     coverage: Option<flight::Coverage>,
@@ -55,8 +65,9 @@ pub struct PanelSnapshot {
 
 impl PanelJob {
     /// Read local metadata and apply at most one explicit change. The optional
-    /// local index contains signed releases. Only Download and Install Route
-    /// can use publisher access, even if the host supplies it on every invocation.
+    /// local index contains signed releases. Only Download, Install Route and
+    /// an explicit device download can use publisher access. Offline mode
+    /// declines all network work, including an outstanding invitation.
     ///
     /// # Errors
     ///
@@ -74,12 +85,21 @@ impl PanelJob {
             Request::CheckGround(check) => Some(check.clone()),
             _ => None,
         };
+        #[cfg(feature = "lan")]
+        let review = match &self.0 {
+            Request::Review(region, installed) => {
+                Some(devices::Review::read_blocking(library, region, *installed)?)
+            }
+            _ => None,
+        };
         let notice = self.change_blocking(&mut resources, library, index, access);
         let coverage = flight
             .as_ref()
             .map(|f| f.audit_blocking(library, index, check))
             .transpose()?;
         Ok(PanelSnapshot {
+            #[cfg(feature = "lan")]
+            review,
             status: resources.status_blocking()?,
             coverage,
             offers: library.catalog_blocking(index)?,
@@ -95,6 +115,10 @@ impl PanelJob {
         access: ResourceAccess<'_>,
     ) -> Result<String, PublishError> {
         let (region, tier, download) = match self.0 {
+            #[cfg(feature = "lan")]
+            Request::Review(..) => return Ok(String::new()),
+            #[cfg(feature = "lan")]
+            Request::Device(task) => return task.run_blocking(resources, library, access),
             Request::CheckGround(..) => return Ok("LOCAL GROUND CHECK   NO DOWNLOAD".into()),
             Request::Inspect => {
                 return Ok(if self.1.is_some() {
@@ -121,7 +145,7 @@ impl PanelJob {
         } else {
             ResourceAccess::Offline
         };
-        if download && matches!(access, ResourceAccess::Offline) {
+        if download && !matches!(access, ResourceAccess::Publisher { .. }) {
             return Ok("DOWNLOAD PAUSED BY HOST".into());
         }
         resources.request_blocking(&region, tier)?;
@@ -146,6 +170,8 @@ impl PanelJob {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Control {
+    #[cfg(feature = "lan")]
+    Device(devices::Action),
     Row(usize),
     Previous,
     Next,
@@ -189,6 +215,8 @@ impl Hit {
 /// requests survive closing this view. No network work runs in the draw loop.
 #[derive(Default)]
 pub struct ResourcePanel {
+    #[cfg(feature = "lan")]
+    devices: devices::Devices,
     entries: Vec<(String, Entry)>,
     status: Option<AppStorage>,
     selected: usize,
@@ -229,6 +257,13 @@ impl ResourcePanel {
     /// host diagnostics. The on-screen message never contains paths or URLs.
     pub fn finish(&mut self, result: Result<PanelSnapshot, PublishError>) -> Option<PublishError> {
         self.busy = false;
+        #[cfg(feature = "lan")]
+        let result = {
+            let mut result = result;
+            self.devices
+                .finished(result.as_mut().ok().and_then(|s| s.review.take()));
+            result
+        };
         self.hits.clear();
         let snapshot = match result {
             Ok(snapshot) => snapshot,
@@ -311,6 +346,8 @@ impl ResourcePanel {
         self.hits.clear();
         self.notice.clear();
         match control {
+            #[cfg(feature = "lan")]
+            Control::Device(action) => return self.click_device(action),
             Control::Reload => return self.reload(),
             Control::Map(enabled) => {
                 self.map = enabled;

@@ -13,9 +13,10 @@ description = "Native Simulate OTW preview of a signed offline earth3d subscript
 [features]
 default = ["mlt"]
 mlt = ["maplibre/mlt"]
-lan = ["earth3d-publish/lan"]
+lan = ["earth3d-publish/lan", "dep:rustls"]
 
 [dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 fast-mvt = { version = "0.8", default-features = false, features = ["reader"] }
 glam = "0.33"
 gltf = { version = "1.4", default-features = false }
@@ -38,6 +39,8 @@ tokio = { version = "1", features = ["rt", "sync"] }
 wgpu = "30"
 
 [dev-dependencies]
+pmtiles-write = { package = "pmtiles", version = "0.19", default-features = false, features = ["write"] }
+ring = "0.17"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 tempfile = "3"
 geographiclib-rs = { version = "0.2.7", default-features = false }

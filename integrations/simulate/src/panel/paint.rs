@@ -1,6 +1,8 @@
 //! Flight Hub logical coordinates. Drawing and hit testing share one transform.
 
 mod chart;
+#[cfg(feature = "lan")]
+mod devices;
 
 use super::{Control, Entry, Hit, MapScope, PAGE, ResourcePanel};
 use indicate_instrument_scene::{
@@ -145,6 +147,8 @@ impl Canvas<'_> {
 
     fn summary(&mut self, panel: &ResourcePanel) -> Draw {
         self.text(26., 39., 22., WHITE, "WORLD RESOURCES")?;
+        #[cfg(feature = "lan")]
+        self.device_tab(panel)?;
         for (x, on, label) in [(623., false, "LAYERS"), (789., true, "COVERAGE")] {
             self.button(
                 [x, 20., 154., 36.],
@@ -425,6 +429,8 @@ impl ResourcePanel {
         cursor: Option<[f32; 2]>,
         online: bool,
     ) -> Result<&[VectorVertex], DrawError> {
+        #[cfg(feature = "lan")]
+        self.devices.poll(online);
         let [width, height] = pixels.map(|v| v.max(1) as f32);
         let scale = (width / W).min(height / H);
         let (dw, dh) = (width / scale, height / scale);
@@ -441,25 +447,7 @@ impl ResourcePanel {
         canvas.w.begin_layer(LayerId::Background)?;
         canvas.w.fill_color(BASE)?;
         canvas.w.rect(PaintMode::Fill, 0., 0., dw, dh)?;
-        canvas.summary(self)?;
-        canvas.regions(self)?;
-        if self.map {
-            canvas.chart(self, online)?;
-        } else {
-            canvas.details(self, online)?;
-        }
-        let mode = if online {
-            "DOWNLOADS ENABLED"
-        } else {
-            "LOCAL ONLY"
-        };
-        canvas.text(26., 642., 12., CYAN, mode)?;
-        let message = if self.busy {
-            "CHECKING RESOURCES..."
-        } else {
-            &self.notice
-        };
-        canvas.text(300., 642., 12., WHITE, message)?;
+        canvas.contents(self, online)?;
         canvas.w.end_layer(LayerId::Background)?;
         let hits = canvas.hits;
         let len = canvas.w.finish();
@@ -473,5 +461,33 @@ impl ResourcePanel {
         )?;
         self.hits = hits;
         Ok(&self.vertices)
+    }
+}
+
+impl Canvas<'_> {
+    fn contents(&mut self, panel: &ResourcePanel, online: bool) -> Draw {
+        #[cfg(feature = "lan")]
+        if panel.devices.open() {
+            return self.device_screen(panel, online);
+        }
+        self.summary(panel)?;
+        self.regions(panel)?;
+        if panel.map {
+            self.chart(panel, online)?;
+        } else {
+            self.details(panel, online)?;
+        }
+        let mode = if online {
+            "DOWNLOADS ENABLED"
+        } else {
+            "LOCAL ONLY"
+        };
+        self.text(26., 642., 12., CYAN, mode)?;
+        let message = if self.busy {
+            "CHECKING RESOURCES..."
+        } else {
+            &panel.notice
+        };
+        self.text(300., 642., 12., WHITE, message)
     }
 }

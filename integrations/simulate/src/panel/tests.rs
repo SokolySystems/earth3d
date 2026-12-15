@@ -137,7 +137,7 @@ fn signed_panel_switches_layers_and_renders_the_simulate_overlay() {
     }
 }
 
-fn capture_blocking(vertices: &[sim_render::VectorVertex], name: &str) {
+pub(super) fn capture_blocking(vertices: &[sim_render::VectorVertex], name: &str) {
     let gpu = pollster::block_on(sim_render::HeadlessGpu::new()).unwrap();
     let d = &gpu.device;
     let pass = pollster::block_on(sim_render::VectorScenePass::new(d)).unwrap();

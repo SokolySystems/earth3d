@@ -17,6 +17,9 @@ pub enum ResourceAccess<'a> {
     /// Use only complete, locally available maps accepted by the game's keys.
     #[default]
     Offline,
+    /// Explicitly allow an approved local offer, without publisher access.
+    #[cfg(feature = "lan")]
+    LocalDevices,
     /// The host explicitly permits checking one region at the configured publisher.
     Publisher {
         /// Trusted base directory or HTTPS origin for signed releases.
@@ -119,6 +122,8 @@ impl<'a> WorldResources<'a> {
         let region = self.queue.pop_front()?;
         let (source, limit) = match access {
             ResourceAccess::Offline => (RefreshSource::Shared, 0),
+            #[cfg(feature = "lan")]
+            ResourceAccess::LocalDevices => (RefreshSource::Shared, 0),
             ResourceAccess::Publisher {
                 base,
                 transfer_bytes,

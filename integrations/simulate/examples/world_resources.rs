@@ -1,5 +1,9 @@
 //! Standalone host for the native Simulate world resources panel.
 
+#[cfg(feature = "lan")]
+#[path = "world_resources/network.rs"]
+mod network;
+
 use earth3d_publish::{
     PublishError,
     library::{
@@ -31,6 +35,8 @@ struct Config {
     trust: PathBuf,
     index: Option<PathBuf>,
     publisher: Option<String>,
+    #[cfg(feature = "lan")]
+    devices: Option<network::Policy>,
     limit: u64,
     route: Option<Vec<Waypoint>>,
 }
@@ -43,7 +49,8 @@ impl Config {
         let trust = env::var_os("SIMULATE_EARTH3D_TRUST")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join("keys"));
-        let publisher = if env::var_os("SIMULATE_OFFLINE_SCENERY").is_some() {
+        let offline = env::var_os("SIMULATE_OFFLINE_SCENERY").is_some();
+        let publisher = if offline {
             None
         } else {
             env::var("SIMULATE_EARTH3D_PUBLISHER")
@@ -59,6 +66,12 @@ impl Config {
             root,
             trust,
             publisher,
+            #[cfg(feature = "lan")]
+            devices: (!offline).then(|| network::Policy {
+                interface: env::var("SIMULATE_EARTH3D_LAN_INTERFACE")
+                    .unwrap_or_else(|_| "en0".into()),
+                unmetered: env::args().any(|s| s == "--unmetered-lan"),
+            }),
             limit,
             route: env::var_os("SIMULATE_EARTH3D_ROUTE")
                 .map(PathBuf::from)
@@ -71,10 +84,17 @@ impl Config {
 
     fn run_blocking(&self, job: PanelJob) -> Reply {
         let library = Library::new(&self.root, &self.trust);
+        let local = ResourceAccess::Offline;
+        #[cfg(feature = "lan")]
+        let local = if self.devices.is_some() {
+            ResourceAccess::LocalDevices
+        } else {
+            local
+        };
         let access = self
             .publisher
             .as_deref()
-            .map_or(ResourceAccess::Offline, |base| ResourceAccess::Publisher {
+            .map_or(local, |base| ResourceAccess::Publisher {
                 base,
                 transfer_bytes: self.limit,
             });
@@ -92,6 +112,8 @@ struct App {
     worker: Option<JoinHandle<()>>,
     failure: Option<Failure>,
     check: bool,
+    #[cfg(feature = "lan")]
+    watch: network::Watch,
 }
 
 impl App {
@@ -162,6 +184,12 @@ impl App {
             {
                 events.exit()
             }
+            #[cfg(feature = "lan")]
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if network::input(&mut self.ui, &event.logical_key) {
+                    window.request_redraw();
+                }
+            }
             WindowEvent::Resized(size) => {
                 renderer.resize(size.width, size.height);
                 self.cursor = None;
@@ -198,6 +226,16 @@ impl App {
 }
 
 impl ApplicationHandler<Reply> for App {
+    #[cfg(feature = "lan")]
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if let Some(policy) = &self.config.devices
+            && let Some((window, _)) = &self.surface
+        {
+            self.watch
+                .tick(events, window, &mut self.ui, &self.runtime, policy);
+        }
+    }
+
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.surface.is_none()
             && let Err(e) = self.open(events)
@@ -240,7 +278,11 @@ fn main() -> Result<(), Failure> {
             .ok_or("set SIMULATE_BASE_TRUST for the Earth bundle")?;
         ui = ui.with_base_earth(BaseEarth::open_blocking(path.as_ref(), trust.as_ref())?);
     }
+    #[cfg(feature = "lan")]
+    let watch = network::Watch::new(&mut ui, config.devices.as_ref());
     let mut app = App {
+        #[cfg(feature = "lan")]
+        watch,
         config,
         ui,
         surface: None,
@@ -252,6 +294,8 @@ fn main() -> Result<(), Failure> {
         check: env::args().any(|arg| arg == "--check"),
     };
     let outcome = events.run_app(&mut app);
+    #[cfg(feature = "lan")]
+    app.ui.set_local_network(None);
     runtime.shutdown_timeout(Duration::from_secs(5));
     if let Some(task) = app.worker
         && !task.is_finished()
