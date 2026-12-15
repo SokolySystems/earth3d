@@ -326,7 +326,7 @@ fn minor_roads_and_trees_appear_only_at_street_zooms() {
             .cloned()
             .collect();
         let layers = decode_tiles(&at_zoom);
-        assert_eq!(layers.contains_key("trees"), zoom >= 14, "trees at z{zoom}");
+        assert_eq!(layers.contains_key("trees"), zoom >= 13, "trees at z{zoom}");
         let mut seen: Vec<Value> = Vec::new();
         for (_, attrs) in &layers["roads"] {
             if !seen.contains(&attrs["class"]) {

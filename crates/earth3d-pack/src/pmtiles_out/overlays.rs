@@ -112,7 +112,9 @@ const fn road_min_zoom(class: RoadClass) -> u8 {
 
 const TUNNEL_MIN_ZOOM: u8 = 12;
 const PORTAL_MIN_ZOOM: u8 = 13;
-const TREE_MIN_ZOOM: u8 = 14;
+// The host pins vector data to its resident DEM level. Keep both
+// instance layers in the same street tile to avoid a second fetch.
+const TREE_MIN_ZOOM: u8 = STREET_MIN_ZOOM;
 pub(crate) const STREET_MIN_ZOOM: u8 = 13;
 
 /// Snake-case tag of a unit enum variant, as its serde form spells it.
