@@ -31,7 +31,56 @@ pub enum UpdatePoll {
 pub(super) enum Task {
     Follow(String, MapScope),
     Pause(String),
-    Check(String, Arc<AtomicBool>),
+    Check(String, Check),
+}
+
+pub(super) struct Check {
+    cancel: Arc<AtomicBool>,
+    #[cfg(feature = "lan")]
+    nas: Option<(std::path::PathBuf, Arc<rustls::crypto::CryptoProvider>)>,
+}
+
+impl Check {
+    fn run_blocking(
+        &self,
+        lib: &Library,
+        region: &str,
+        base: &str,
+        limit: u64,
+    ) -> Result<Option<earth3d_publish::library::MirrorProgress>, PublishError> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(PublishError::DownloadCancelled);
+        }
+        #[cfg(feature = "lan")]
+        let mut local = self.nas.as_ref().and_then(|(dir, provider)| {
+            crate::lan::DeviceRegistry::open_blocking(dir, false)
+                .ok()?
+                .preferred_blocking(APP, provider.clone(), Duration::from_secs(3))
+                .ok()
+        });
+        #[cfg(feature = "lan")]
+        let mirror = local
+            .as_mut()
+            .map(|m| m as &mut dyn earth3d_publish::library::LocalMirror);
+        #[cfg(not(feature = "lan"))]
+        let mirror = None;
+        lib.update_followed_with_mirror_blocking(APP, region, base, limit, &self.cancel, mirror)
+    }
+}
+
+fn delivery(report: &earth3d_publish::library::MirrorProgress) -> String {
+    if report.mirror_requests == 0 {
+        format!(
+            "{} TRANSFERRED",
+            paint::size(report.progress.transferred_bytes)
+        )
+    } else {
+        format!(
+            "STEP   NAS {}   ORIGIN {}",
+            paint::size(report.accepted_bytes),
+            paint::size(report.publisher_bytes)
+        )
+    }
 }
 
 impl Task {
@@ -40,8 +89,11 @@ impl Task {
         lib: &Library,
         access: ResourceAccess<'_>,
         delay: &mut Duration,
+        #[cfg(feature = "lan")] device_transfer: &mut Option<
+            Box<earth3d_publish::library::MirrorProgress>,
+        >,
     ) -> Result<String, PublishError> {
-        let (region, cancel, base, transfer_bytes) = match (self, access) {
+        let (region, check, base, transfer_bytes) = match (self, access) {
             (Self::Pause(region), _) => {
                 lib.unfollow_blocking(APP, &region)?;
                 return Ok("AUTOMATIC UPDATES OFF   LOCAL DATA KEPT".into());
@@ -51,43 +103,61 @@ impl Task {
                 return Ok("AUTO UPDATE ON   CHECKING SAVED LAYERS".into());
             }
             (
-                Self::Check(region, cancel),
+                Self::Check(region, check),
                 ResourceAccess::Publisher {
                     base,
                     transfer_bytes,
                 },
-            ) => (region, cancel, base, transfer_bytes),
+            ) => (region, check, base, transfer_bytes),
             _ => return Ok("AUTOMATIC UPDATES PAUSED BY HOST".into()),
         };
-        let result = lib.update_followed_blocking(APP, &region, base, transfer_bytes, &cancel);
-        let p = match result {
+        let result = check.run_blocking(lib, &region, base, transfer_bytes);
+        let report = match result {
             Err(PublishError::DownloadCancelled) => return Ok("UPDATE INTERRUPTED".into()),
             Ok(None) => return Ok("NO AUTOMATIC TRANSFER".into()),
             Err(e) => return Err(e),
             Ok(Some(p)) => p,
         };
-        let name = paint::title(&region, 24);
-        let bytes = paint::size(p.transferred_bytes);
+        let message = Self::notice(&report, &region, transfer_bytes, delay);
+        #[cfg(feature = "lan")]
+        if report.mirror_requests > 0 {
+            *device_transfer = Some(Box::new(report));
+        }
+        Ok(message)
+    }
+
+    fn notice(
+        report: &earth3d_publish::library::MirrorProgress,
+        region: &str,
+        transfer_bytes: u64,
+        delay: &mut Duration,
+    ) -> String {
+        let name = paint::title(region, 21);
+        let bytes = delivery(report);
+        let p = &report.progress;
         if let Some(required) = p.next_bytes {
+            if report.rejected_bytes > 0 && required <= transfer_bytes {
+                *delay = RESUME;
+                return format!("{name}   NAS BLOCK REJECTED   RESUMING FROM ORIGIN");
+            }
             if required > transfer_bytes || p.transferred_bytes == 0 {
-                return Ok(format!(
-                    "{name}   PAUSED   NEXT PART NEEDS {required} BYTES"
-                ));
+                return format!("{name}   PAUSED   NEXT PART NEEDS {required} BYTES");
             }
             *delay = RESUME;
-            return Ok(format!("{name}   {bytes} RECEIVED   RESUMING SHORTLY"));
+            return format!("{name}   {bytes}   RESUMING SHORTLY");
         }
         *delay = REGULAR;
-        Ok(format!(
-            "{name}   REV {} VERIFIED   {bytes} TRANSFERRED",
-            p.plan.revision
-        ))
+        format!("{name}   REV {} VERIFIED   {bytes}", p.plan.revision)
     }
 }
 
 #[derive(Default)]
 pub(super) struct Schedule {
     pub enabled: bool,
+    #[cfg(feature = "lan")]
+    registry: Option<std::path::PathBuf>,
+    #[cfg(feature = "lan")]
+    direct: std::collections::BTreeSet<String>,
     pub active: Option<(String, Arc<AtomicBool>)>,
     pub pause: Option<String>,
     due: BTreeMap<String, Instant>,
@@ -100,6 +170,19 @@ impl Schedule {
             return;
         };
         let delay = result.as_ref().map_or(BACKOFF, |s| s.delay);
+        // A bad block can consume an entire step. Do not keep paying for
+        // that same miss on every resume while a publisher is available.
+        #[cfg(feature = "lan")]
+        if delay == REGULAR {
+            self.direct.remove(&region);
+        } else if result
+            .as_ref()
+            .ok()
+            .and_then(|s| s.device_transfer.as_ref())
+            .is_some_and(|r| r.mirror_requests > r.mirror_hits)
+        {
+            self.direct.insert(region.clone());
+        }
         self.due.insert(region, Instant::now() + delay);
     }
 
@@ -113,6 +196,8 @@ impl Schedule {
             .filter(|(_, entry)| entry.saved.as_ref().is_some_and(|s| s.interest.automatic))
             .map(|(id, _)| (id.clone(), previous.remove(id).unwrap_or(now)))
             .collect();
+        #[cfg(feature = "lan")]
+        self.direct.retain(|region| self.due.contains_key(region));
         self.next = self
             .due
             .iter()
@@ -120,7 +205,7 @@ impl Schedule {
             .map(|(id, due)| (id.clone(), *due));
     }
 
-    fn cancel(&self) {
+    pub(super) fn cancel(&self) {
         if let Some((_, stop)) = &self.active {
             stop.store(true, Ordering::Release);
         }
@@ -133,6 +218,8 @@ impl Schedule {
 
     pub(super) fn reset(&mut self, region: &str) {
         self.due.remove(region);
+        #[cfg(feature = "lan")]
+        self.direct.remove(region);
     }
 }
 
@@ -143,6 +230,18 @@ impl Drop for Schedule {
 }
 
 impl ResourcePanel {
+    /// Allow the worker to read a local NAS preference for Simulate. A device
+    /// must also be enrolled, selected for this app, and permitted by the host.
+    /// No directory is created and no automatic update is enabled here.
+    #[cfg(feature = "lan")]
+    pub fn set_update_registry(&mut self, registry: Option<std::path::PathBuf>) {
+        if self.updates.registry != registry {
+            self.updates.cancel();
+            self.updates.registry = registry;
+            self.updates.direct.clear();
+        }
+    }
+
     /// Enable recurring checks for explicitly opted-in tiers. Revoke on offline,
     /// metered, low-power or flight transitions. Revocation stops the current
     /// job at a transfer boundary without clearing saved preferences.
@@ -197,7 +296,18 @@ impl ResourcePanel {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.updates.active = Some((id.to_owned(), cancel.clone()));
-        self.start(Request::Updates(Task::Check(id.to_owned(), cancel)))
+        let check = Check {
+            cancel,
+            #[cfg(feature = "lan")]
+            nas: self
+                .updates
+                .registry
+                .as_ref()
+                .filter(|_| !self.updates.direct.contains(id))
+                .zip(self.devices.host.as_ref().filter(|n| n.conditions.idle))
+                .map(|(dir, host)| (dir.clone(), host.provider.clone())),
+        };
+        self.start(Request::Updates(Task::Check(id.to_owned(), check)))
             .map_or(UpdatePoll::Idle, UpdatePoll::Run)
     }
 }

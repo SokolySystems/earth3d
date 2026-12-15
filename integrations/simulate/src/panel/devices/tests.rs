@@ -365,3 +365,5 @@ fn stop_search_drops_the_listener_without_retaining_suggestions() {
     show(&mut ui, true, false, "");
     assert!(hit(&ui, Action::Pair(0)).is_none());
 }
+
+mod nas;

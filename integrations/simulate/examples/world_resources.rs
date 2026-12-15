@@ -37,6 +37,8 @@ struct Config {
     publisher: Option<String>,
     #[cfg(feature = "lan")]
     devices: Option<network::Policy>,
+    #[cfg(feature = "lan")]
+    registry: Option<PathBuf>,
     limit: u64,
     route: Option<Vec<Waypoint>>,
 }
@@ -66,6 +68,16 @@ impl Config {
             root,
             trust,
             publisher,
+            #[cfg(feature = "lan")]
+            registry: if offline {
+                None
+            } else {
+                env::var_os("SIMULATE_EARTH3D_MIRROR_STATE")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        env::var_os("HOME").map(|h| PathBuf::from(h).join(".earth3d-mirror"))
+                    })
+            },
             #[cfg(feature = "lan")]
             devices: (!offline).then(|| network::Policy {
                 interface: env::var("SIMULATE_EARTH3D_LAN_INTERFACE")
@@ -295,6 +307,8 @@ fn main() -> Result<(), Failure> {
     }
     #[cfg(feature = "lan")]
     let watch = network::Watch::new(&mut ui, config.devices.as_ref());
+    #[cfg(feature = "lan")]
+    ui.set_update_registry(config.registry.clone());
     let check = env::args().any(|arg| arg == "--check");
     ui.set_update_access(!check && config.publisher.is_some() && config.limit > 0);
     let mut app = App {

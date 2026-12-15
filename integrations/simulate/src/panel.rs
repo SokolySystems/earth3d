@@ -143,7 +143,15 @@ impl PanelJob {
         >,
     ) -> Result<String, PublishError> {
         let (region, tier, download) = match self.0 {
-            Request::Updates(task) => return task.run_blocking(library, access, delay),
+            Request::Updates(task) => {
+                return task.run_blocking(
+                    library,
+                    access,
+                    delay,
+                    #[cfg(feature = "lan")]
+                    device_transfer,
+                );
+            }
             #[cfg(feature = "lan")]
             Request::Review(..) => return Ok(String::new()),
             #[cfg(feature = "lan")]

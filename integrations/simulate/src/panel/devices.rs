@@ -199,6 +199,15 @@ impl ResourcePanel {
         let changed = previous != current && previous.is_some();
         let lost = self.devices.host.as_ref().is_some_and(LocalNetwork::ready)
             && !network.as_ref().is_some_and(LocalNetwork::ready);
+        if self
+            .devices
+            .host
+            .as_ref()
+            .is_some_and(|n| n.conditions.idle)
+            && (changed || network.as_ref().is_none_or(|n| !n.conditions.idle))
+        {
+            self.updates.cancel();
+        }
         if network.is_none() || changed || (!receive && lost) {
             if let Some(live) = &mut self.devices.live {
                 live.stop();

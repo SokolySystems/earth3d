@@ -182,6 +182,10 @@ Set `SIMULATE_EARTH3D_INDEX` to a local directory of signed `<region>/release.js
 
 Choose **Keep updated** to download the selected region and layer set and allow repeated steps while the panel runs. Use an absolute publisher directory or HTTPS base. The panel checks on opening and every six hours, resuming incomplete transfers between checks. The byte allowance resets each step. **Stop auto updates** works offline and keeps installed data. A manual layer request replaces the region’s automatic preference. Changing the publisher requires opting in again.
 
+For automatic downloads via a private NAS, build the panel with `--features lan`. Enroll both devices with `earth3d-mirror pair --listen` and `pair --connect`, checking that the codes match before approving on both. On the NAS use `layers` and `serve --help` to grant specific peers and layers for a bounded session. On the client, if the NAS was enrolled as `nas`, run `earth3d-mirror prefer --app simulate --peer nas --connect 192.168.1.10:8090 --allow-lan` with the actual **serve** address. The panel reads `~/.earth3d-mirror` by default. Set `SIMULATE_EARTH3D_MIRROR_STATE` to match a custom client `--state` directory.
+
+This choice covers all Simulate regions with **Keep updated** enabled. The NAS sees the client IP and requested hashes for eligible layers. The client does not serve data. The publisher still provides signed metadata and missing blocks. Use `earth3d-mirror --offline direct --app simulate` to stop automatic NAS requests or `earth3d-mirror --offline forget --peer nas` to revoke the device.
+
 Open **Coverage** to select a signed region outline, zoom in, then choose **Manage** to change layers. Supply a local GeoJSON LineString or Feature with `SIMULATE_EARTH3D_ROUTE` to check a flight. **Ground** and **Buildings** show separate centreline gaps. Cyan shows signed pack extents and amber marks gaps. Forecasts and buildings describe extents only.
 
 For a bundled fallback in the panel, set `SIMULATE_BASE_EARTH` to the installation directory and `SIMULATE_BASE_TRUST` to its independent trust file. The base stays outside the shared storage quota.
