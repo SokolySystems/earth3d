@@ -24,6 +24,19 @@ pub enum PackError {
         /// Explanation.
         reason: String,
     },
+    /// A vector or mesh payload could not be compressed.
+    #[error("gzip failed for tile z{zoom}/{x}/{y}: {source}")]
+    TileCompression {
+        /// Zoom level.
+        zoom: u8,
+        /// Tile column.
+        x: u32,
+        /// Tile row.
+        y: u32,
+        /// Underlying encoder error.
+        #[source]
+        source: std::io::Error,
+    },
     /// Invalid tile coordinate.
     #[error("invalid tile coordinate z{zoom}/{x}/{y}")]
     Coordinate {

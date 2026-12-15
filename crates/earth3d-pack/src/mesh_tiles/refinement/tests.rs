@@ -433,3 +433,49 @@ fn recentering_across_an_ancestor_edge_preserves_quantized_world_positions() {
             .unwrap();
     }
 }
+
+#[test]
+fn refinement_charges_the_stored_payload_and_keeps_geometry_exact() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let records = (0..128)
+        .map(|i| shifted(f64::from(i) * 0.00003))
+        .collect::<Vec<_>>();
+    let cfg = config();
+    let mut expected = encode_mesh_tiles(&records, &cfg).unwrap();
+    let mut pyramid = Pyramid::default();
+    pyramid
+        .append(&records, &[], &cfg, MeshDetail::Full, None)
+        .unwrap();
+    let mut fast_peak = 0;
+    let mut stored_peak = 0;
+    for (id, bytes) in &pyramid.tiles {
+        let tile = TileCoord::from(*id);
+        let raw = expected.remove(&(tile.z(), tile.x(), tile.y())).unwrap();
+        let mut decoded = vec![];
+        flate2::read::GzDecoder::new(bytes.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, raw);
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&raw).unwrap();
+        let fast = encoder.finish().unwrap();
+        assert!(bytes.len() <= fast.len());
+        fast_peak = fast_peak.max(fast.len());
+        stored_peak = stored_peak.max(bytes.len());
+    }
+    assert!(expected.is_empty());
+    assert!(stored_peak < fast_peak);
+    let limit = MeshTileBudget {
+        gzip_bytes: stored_peak,
+        max_zoom: cfg.zoom,
+        ..MeshTileBudget::default()
+    };
+    let mut bounded = Pyramid::default();
+    let (_, more) = bounded
+        .append(&records, &[], &cfg, MeshDetail::Full, Some(limit))
+        .unwrap();
+    assert!(!more);
+    assert_eq!(bounded.tiles, pyramid.tiles);
+}

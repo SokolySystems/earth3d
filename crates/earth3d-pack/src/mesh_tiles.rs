@@ -9,13 +9,10 @@
 //! no tile at the zoom it asked for.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::Path;
 
 use earth3d_core::{BuildingRecord, GeoBbox, LonLat, MeshSurfaceKind, RoadClass};
 use earth3d_geom::mesh::{BuildingMesh, MeshDetail, generate_mesh};
-use flate2::Compression as GzCompression;
-use flate2::write::GzEncoder;
 use geo_types::{Geometry, MultiPoint, Point};
 use mlt_core::encoder::{EncoderConfig, Network, Profile, WireVersion};
 use mlt_core::{HeightMode, MValue, MValueScope, PropKind, PropValue, TileLayer, ZAxis, ZStep};

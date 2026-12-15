@@ -125,7 +125,7 @@ pub fn build_pmtiles_archive_with_lights(
     cfg: &PmtilesBuildConfig,
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
-    let (tiles, vector_layers) = encode_region_tiles(buildings, overlays, lights, bounds, cfg);
+    let (tiles, vector_layers) = encode_region_tiles(buildings, overlays, lights, bounds, cfg)?;
     let document = ArchiveDocument {
         title: &cfg.title,
         attribution: &cfg.attribution,
@@ -148,7 +148,7 @@ fn encode_region_tiles(
     lights: &[(LonLat, RoadClass)],
     bounds: GeoBbox,
     cfg: &PmtilesBuildConfig,
-) -> (EncodedTiles, Vec<VectorLayerInfo>) {
+) -> Result<(EncodedTiles, Vec<VectorLayerInfo>), PackError> {
     let region = project::MercBox::of_bounds(bounds);
     let projected: Vec<ProjectedBuilding<'_>> = buildings
         .iter()
@@ -197,15 +197,19 @@ fn encode_region_tiles(
     let mut encoded_tiles: EncodedTiles = bin_vec
         .par_iter()
         .filter_map(|(tile, bin)| {
-            let gz = encode_single_tile(*tile, bin, &projected, &features)?;
-            let coord = TileCoord::new(tile.0, tile.1, tile.2).ok()?;
-            Some((TileId::from(coord), gz))
+            let raw = encode_single_tile(*tile, bin, &projected, &features)?;
+            Some((*tile, raw))
         })
-        .collect();
+        .map(|(key @ (zoom, x, y), raw)| {
+            let coord =
+                TileCoord::new(zoom, x, y).map_err(|_| PackError::Coordinate { zoom, x, y })?;
+            Ok((TileId::from(coord), gzip_tile(key, &raw)?))
+        })
+        .collect::<Result<_, PackError>>()?;
     encoded_tiles.sort_by_key(|(tid, _)| *tid);
 
     let layers = layer_infos(projected.len(), &features, cfg);
-    (encoded_tiles, layers)
+    Ok((encoded_tiles, layers))
 }
 
 /// Descriptions of the layers that have features, `buildings` first.
@@ -256,12 +260,25 @@ fn encode_single_tile(
         });
     }
     let raw_mvt = encode_tile(&layers);
-    if raw_mvt.is_empty() {
-        return None;
-    }
-    let mut encoder = GzEncoder::new(Vec::new(), GzCompression::fast());
-    encoder.write_all(&raw_mvt).ok()?;
-    encoder.finish().ok()
+    (!raw_mvt.is_empty()).then_some(raw_mvt)
+}
+
+// Gzip is the unit of a range read. Choose per tile so a denser archive
+// cannot push a sparse tile over its mounted client's byte limit.
+pub(crate) fn gzip_tile((zoom, x, y): (u8, u32, u32), raw: &[u8]) -> Result<Vec<u8>, PackError> {
+    let encode = |level| -> std::io::Result<Vec<u8>> {
+        let mut encoder = GzEncoder::new(Vec::new(), level);
+        encoder.write_all(raw)?;
+        encoder.finish()
+    };
+    let fail = |source| PackError::TileCompression { zoom, x, y, source };
+    let fast = encode(GzCompression::fast()).map_err(fail)?;
+    let dense = encode(GzCompression::new(5)).map_err(fail)?;
+    Ok(if dense.len() < fast.len() {
+        dense
+    } else {
+        fast
+    })
 }
 
 /// What an archive says about itself and its tiles.

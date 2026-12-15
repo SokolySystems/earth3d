@@ -99,9 +99,7 @@ impl Pyramid {
         for (key @ (zoom, x, y), raw) in encoded {
             let fail = |reason| PackError::MeshTile { x, y, reason };
             let coord = TileCoord::new(zoom, x, y).map_err(|e| fail(e.to_string()))?;
-            let mut encoder = GzEncoder::new(Vec::new(), GzCompression::fast());
-            encoder.write_all(&raw).map_err(|e| fail(e.to_string()))?;
-            let data = encoder.finish().map_err(|e| fail(e.to_string()))?;
+            let data = crate::pmtiles_out::gzip_tile(key, &raw)?;
             if let Some(limit) = budget.filter(|_| zoom == cfg.zoom) {
                 let triangles = counts.get(&key).copied().unwrap_or_default();
                 if data.len() > limit.gzip_bytes

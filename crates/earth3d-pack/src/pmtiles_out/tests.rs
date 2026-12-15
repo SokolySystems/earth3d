@@ -10,6 +10,7 @@ use super::*;
 use decode::{Value, decode_tiles};
 
 mod decode;
+mod gzip;
 mod levels;
 
 fn p(lon: f64, lat: f64) -> LonLat {
@@ -215,7 +216,8 @@ fn overlay_layers_carry_their_documented_attributes() {
         &[],
         bounds(),
         &cfg(12, 15),
-    );
+    )
+    .unwrap();
     let layers = decode_tiles(&tiles);
 
     let names: Vec<&str> = infos.iter().map(|l| l.id.as_str()).collect();
@@ -238,15 +240,11 @@ fn overlay_layers_carry_their_documented_attributes() {
             VectorGeometry::Line => 2,
             VectorGeometry::Polygon => 3,
         };
-        let documented: Vec<&str> = info.fields.iter().map(|f| f.name.as_str()).collect();
         for (geom_type, attrs) in features {
             assert_eq!(*geom_type, want, "{} geometry", info.id);
             for key in attrs.keys() {
-                assert!(
-                    documented.contains(&key.as_str()),
-                    "{}.{key} undocumented",
-                    info.id
-                );
+                let documented = info.fields.iter().any(|field| field.name == *key);
+                assert!(documented, "{}.{key} undocumented", info.id);
             }
         }
     }
@@ -301,7 +299,8 @@ fn clipped_walls_share_one_window_profile_across_tile_boundaries() {
         &[],
         bounds(),
         &cfg(13, 15),
-    );
+    )
+    .unwrap();
     assert!(
         tiles
             .iter()
@@ -319,7 +318,8 @@ fn clipped_walls_share_one_window_profile_across_tile_boundaries() {
 #[test]
 fn minor_roads_and_trees_appear_only_at_street_zooms() {
     let fixture = Fixture::new();
-    let (tiles, _) = encode_region_tiles(&[], &fixture.overlays(), &[], bounds(), &cfg(12, 15));
+    let (tiles, _) =
+        encode_region_tiles(&[], &fixture.overlays(), &[], bounds(), &cfg(12, 15)).unwrap();
     let classes = |zoom: u8| -> Vec<Value> {
         let at_zoom: Vec<(TileId, Vec<u8>)> = tiles
             .iter()
@@ -348,7 +348,8 @@ fn empty_overlays_leave_only_the_buildings_layer() {
         &[],
         bounds(),
         &cfg(12, 14),
-    );
+    )
+    .unwrap();
     assert_eq!(infos.len(), 1);
     assert_eq!(
         decode_tiles(&tiles).keys().collect::<Vec<_>>(),
@@ -377,7 +378,7 @@ fn water_reaching_beyond_the_region_is_tiled_only_over_the_region() {
         waters: std::slice::from_ref(&sea),
         ..VectorOverlays::default()
     };
-    let (tiles, _) = encode_region_tiles(&[], &overlays, &[], bounds(), &cfg(14, 14));
+    let (tiles, _) = encode_region_tiles(&[], &overlays, &[], bounds(), &cfg(14, 14)).unwrap();
     // The region spans about 0.01 degrees: one or two z14 tiles a side.
     assert!((1..=4).contains(&tiles.len()), "{} tiles", tiles.len());
     assert_eq!(decode_tiles(&tiles)["water"][0].1["class"], text("ocean"));
@@ -466,7 +467,8 @@ fn curb_point_on_tile_boundary_has_one_owner_at_each_lit_zoom() {
         &[(p(-73.98193359375, 40.745), RoadClass::Arterial)],
         bounds(),
         &cfg(12, 15),
-    );
+    )
+    .unwrap();
     let info = layers.iter().find(|l| l.id == "street_lights").unwrap();
     assert_eq!(
         (info.minzoom, info.maxzoom, info.feature_count),
