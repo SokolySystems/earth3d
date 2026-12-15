@@ -321,6 +321,15 @@ fn verify_vector_cache(mvt: &Value) {
     let returned = &phases[4];
     if native_tier() == CockpitDeviceTier::Desktop {
         assert_eq!(returned["reads"], 0);
+        if require_embedded() {
+            // Turning the head must not rewrite a dense Midtown block as
+            // adjacent terrain leaves or returns to the frame.
+            let turn = &phases[2];
+            assert!(
+                turn["peak_upload_bytes"].as_u64().unwrap() < 2 << 20,
+                "{turn}"
+            );
+        }
     } else {
         // Both constrained tiers put MapLibre under low memory pressure. An
         // out-of-coverage excursion may evict buildings, but coming back must

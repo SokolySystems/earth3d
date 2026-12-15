@@ -253,10 +253,9 @@ fn plugins(
         Box::new(RasterPlugin::<DefaultRasterTransferables>::default()),
         Box::new(VectorPlugin::<DefaultVectorTransferables>::default()),
     ];
+    // Both representations use the same immutable host elevation catalog.
+    list.push(Box::new(grounding::PinnedGround(catalog, format)));
     if format == BuildingFormat::Mlt {
-        // The visual map's only DEM source is the immutable host catalog.
-        // It can cover buildings even when the signed release has no DEM.
-        list.push(Box::new(grounding::PinnedGround(catalog)));
         list.push(Box::new(maplibre::mesh::MeshPlugin::<
             DefaultVectorTransferables,
         >::default()));

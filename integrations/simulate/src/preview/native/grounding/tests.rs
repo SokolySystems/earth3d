@@ -7,7 +7,7 @@ use maplibre::{
 };
 use sim_scenery::TerrariumTile;
 
-fn source() -> DemSource {
+pub(super) fn source() -> DemSource {
     let style: Style = serde_json::from_value(serde_json::json!({
         "version":8,
         "sources":{"dem":{"type":"raster-dem","tiles":["https://sim.catalog/dem/{z}/{x}/{y}"],
@@ -19,7 +19,7 @@ fn source() -> DemSource {
     dem_source(&style).unwrap()
 }
 
-fn tile(x: i32) -> WorldTileCoords {
+pub(super) fn tile(x: i32) -> WorldTileCoords {
     WorldTileCoords {
         x,
         y: 0,
@@ -27,7 +27,7 @@ fn tile(x: i32) -> WorldTileCoords {
     }
 }
 
-fn catalog(east: bool) -> CatalogScenery {
+pub(super) fn catalog(east: bool) -> CatalogScenery {
     let mut catalog = CatalogScenery::new();
     for x in 0..=u32::from(east) {
         let heights = if x == 0 {

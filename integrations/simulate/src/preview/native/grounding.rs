@@ -1,7 +1,7 @@
-//! Bind new mesh payloads to an immutable offline DEM before MapLibre uploads them.
-//! Dynamic ground mode must retain CPU geometry and can rewrite every resident
-//! vertex when unrelated tiles leave the view. Absolute mode can release it.
+//! Bind building payloads to an immutable offline DEM before MapLibre uploads them.
 
+mod footprints;
+use super::BuildingFormat;
 use sim_scenery::{CatalogScenery, TileId, decode_terrarium, encode_terrarium};
 use std::{rc::Rc, sync::Arc};
 
@@ -18,7 +18,7 @@ use maplibre::{
     terrain::source::{DemSource, dem_source},
 };
 
-pub(super) struct PinnedGround(pub(super) Arc<CatalogScenery>);
+pub(super) struct PinnedGround(pub(super) Arc<CatalogScenery>, pub(super) BuildingFormat);
 
 impl Plugin<HeadlessEnvironment> for PinnedGround {
     fn build(
@@ -29,9 +29,14 @@ impl Plugin<HeadlessEnvironment> for PinnedGround {
         _: &mut Renderer,
     ) -> Result<(), PluginError> {
         // The worker messages are ingested in Request. Geometry is still on
-        // the CPU here, before the mesh plugin's Queue systems see it.
+        // the CPU here, before the Queue systems see it.
         let catalog = self.0.clone();
+        let format = self.1;
         schedule.add_system_to_stage(RenderStageLabel::Prepare, move |ctx: &mut MapContext| {
+            if format == BuildingFormat::Mvt {
+                footprints::prepare(ctx, &catalog);
+                return Ok(());
+            }
             let tiles = &mut ctx.world.tiles;
             let incoming: Vec<_> = tiles
                 .pyramid_of::<MeshLayerBucketComponent>()
