@@ -1,14 +1,13 @@
 //! Local discovery never follows URLs from catalogs or flight plans. A
 //! download uses only the caller's publisher and signed relative object names.
 
-use super::super::super::{Payload, Usage, ground_only, json};
+use super::super::super::{Payload, Usage, json};
 use super::super::{
     installation::{self, Admission, Receipt},
-    io, selection_blocking, staging, storage,
+    selection_blocking, storage,
 };
 use super::{Library, MapScope, Options, PublishError, Region, Source, Track, reject};
 use earth3d_core::{ArtifactKind, RegionManifest};
-use std::path::Path;
 
 pub(super) struct Candidate {
     pub region: Region,
@@ -42,7 +41,7 @@ pub(super) fn select_blocking(
                 return Err(reject("expected a local signed release index"));
             }
             for name in storage::directories_blocking(index)? {
-                let Some(mut receipt) = local_blocking(index, &name)? else {
+                let Some(mut receipt) = super::super::catalog::local_blocking(index, &name)? else {
                     continue;
                 };
                 let verified =
@@ -92,31 +91,6 @@ pub(super) fn select_blocking(
     }
     matches.sort_by_key(|item| !item.region.approach);
     Ok(matches)
-}
-
-fn local_blocking(index: &Path, name: &str) -> Result<Option<Receipt>, PublishError> {
-    let dir = index.join(name);
-    staging::validate_destination_blocking(&dir, "release.json")?;
-    let path = dir.join("release.json");
-    if !path.try_exists().map_err(|e| io(&path, e))? {
-        return Ok(None);
-    }
-    let local = path
-        .to_str()
-        .ok_or_else(|| reject("expected UTF-8 release path"))?;
-    let envelope = installation::fetch_release_blocking(&format!("file://{local}"))?;
-    // The untrusted shape chooses the minimum projection only. No coordinates
-    // are consumed before verify_blocking authenticates the complete envelope.
-    let payload: Payload = json(envelope.payload.as_bytes())?;
-    let manifest: RegionManifest = json(payload.manifest.as_bytes())?;
-    Ok(Some(Receipt {
-        scope: if ground_only(&manifest) {
-            MapScope::Ground
-        } else {
-            MapScope::Vector
-        },
-        envelope,
-    }))
 }
 
 // Ground releases have their own region IDs. A city upgrade retains each subscribed layer.

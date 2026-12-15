@@ -4,6 +4,7 @@
 //! application. Readers pin file handles and never acquire the update lock. Keep
 //! trust files, private data, bundled assets and disposable caches outside this root.
 
+mod catalog;
 mod interest;
 mod ranges;
 mod reader;
@@ -20,6 +21,7 @@ use super::installation::{self, Installed, io};
 use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject, staging};
 
 pub use super::archive::ArchiveProfile;
+pub use catalog::{RegionOffer, TierOffer};
 pub use interest::{Interest, Refresh, RefreshSource};
 pub use reader::{LandmarkData, OpenMap};
 pub use storage::{AppStorage, RegionStorage, Storage, Usage};

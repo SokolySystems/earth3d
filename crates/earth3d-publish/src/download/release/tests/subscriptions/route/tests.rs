@@ -333,3 +333,28 @@ fn app_view_excludes_foreign_interests_and_predicts_purge_across_games() {
     );
     assert!(lib.app_storage_blocking(SIM).unwrap().regions.is_empty());
 }
+
+#[test]
+fn catalog_projects_only_trusted_distinct_offline_tiers_and_never_opens_payloads() {
+    let f = Shared::new();
+    let index = Some(Path::new(&f.base));
+    let lib = &f.library;
+    let mut catalog = lib.catalog_blocking(index).unwrap();
+    let offer = catalog.pop().unwrap();
+    assert_eq!(offer.region, REGION);
+    assert_eq!(
+        offer.tiers.iter().map(|t| t.scope).collect::<Vec<_>>(),
+        [Vector, Compact]
+    );
+    assert!(lib.catalog_blocking(None).unwrap().is_empty());
+    assert!(!f.site._temp.path().join("library").exists());
+    let plan = lib.sync_blocking(SIM, REGION, Vector, f.source()).unwrap();
+    assert_eq!(offer.tiers[0].archive_bytes, plan.selected_bytes);
+    fs::remove_file(f.site.dist.join("landmarks.pmtiles")).unwrap();
+    assert_eq!(lib.catalog_blocking(index).unwrap().len(), 1);
+    assert_eq!(lib.catalog_blocking(None).unwrap()[0].tiers.len(), 2);
+    fs::remove_file(&f.site.trust).unwrap();
+    assert!(lib.catalog_blocking(index).unwrap().is_empty());
+    assert!(lib.catalog_blocking(None).unwrap().is_empty());
+    assert_eq!(lib.storage_blocking().unwrap().subscriptions, 1);
+}

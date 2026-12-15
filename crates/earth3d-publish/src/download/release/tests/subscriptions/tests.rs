@@ -465,6 +465,7 @@ fn conflicting_trusted_revisions_do_not_depend_on_client_order() {
     lib.sync_blocking("beta", REGION, Vector, f.source())
         .unwrap();
     lib.set_interest_blocking(BAG, REGION, Vector).unwrap();
+    assert!(lib.catalog_blocking(None).is_err());
     let err = lib.refresh_blocking(BAG, REGION, Local, 0).unwrap_err();
     assert!(err.to_string().contains("conflicting trusted releases"));
     assert!(lib.subscriptions_blocking(BAG).unwrap().is_empty());
