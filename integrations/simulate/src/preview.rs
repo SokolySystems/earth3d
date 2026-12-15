@@ -109,7 +109,7 @@ impl Region {
     /// Verify the installed `simulate` subscription against independently configured
     /// publisher keys. Both formats refer to the same verified release.
     pub fn open_blocking(root: &Path, trust: &Path, region: &str) -> Result<Self, PreviewError> {
-        let map = Library::new(root, trust).open_blocking("simulate", region)?;
+        let map = Library::new(root, trust).open_blocking(crate::resources::APP, region)?;
         Self::from_map(map, region)
     }
 

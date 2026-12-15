@@ -23,7 +23,7 @@ pub fn flight_resources_blocking(
     options: Options,
     source: Source<'_>,
 ) -> Result<Report, PublishError> {
-    library.route_blocking("simulate", &waypoints(plan), options, source)
+    library.route_blocking(crate::resources::APP, &waypoints(plan), options, source)
 }
 
 pub(crate) fn waypoints(plan: &FlightPlan) -> Vec<Waypoint> {

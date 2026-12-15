@@ -2,6 +2,7 @@
 
 mod budget;
 mod preview;
+mod resources;
 mod route;
 mod transport;
 
@@ -11,5 +12,6 @@ pub use preview::{
     LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region, RouteCities,
     RouteScenery, SceneWeather, SceneryBudget, SceneryPools, SceneryStats,
 };
+pub use resources::{ResourceAccess, ResourceStep, WorldResources};
 pub use route::flight_resources_blocking;
 pub use transport::pacing::{CityAdmission, CityStreaming};

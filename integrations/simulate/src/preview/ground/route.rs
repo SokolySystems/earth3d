@@ -102,7 +102,7 @@ pub(in crate::preview) fn open_route_blocking(
         if !include_cities && !has_ground(r.scope) {
             continue;
         }
-        let map = library.open_blocking("simulate", &r.region)?;
+        let map = library.open_blocking(crate::resources::APP, &r.region)?;
         if map.verified().id() != r.release_id || map.verified().scope() != r.scope {
             return Err(GroundError::Changed(r.region.clone()));
         }
