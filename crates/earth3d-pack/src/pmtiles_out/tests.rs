@@ -279,6 +279,30 @@ fn overlay_layers_carry_their_documented_attributes() {
     assert_eq!(mouth["bore_count"], Value::Number(2.0));
     assert_eq!(layers["trees"][0].1["radius_m"], Value::Number(3.5));
     assert_eq!(layers["buildings"][0].1["height"], Value::Number(120.0));
+    assert_eq!(layers["buildings"][0].1["window_v1"], text("62"));
+}
+
+#[test]
+fn clipped_walls_share_one_window_profile_across_tile_boundaries() {
+    let mut part = building();
+    // Put the footprint across the z15 boundary at -73.98193359375.
+    for point in &mut part.footprint.exterior {
+        point.lon += 0.0036;
+    }
+    let (tiles, _) =
+        encode_region_tiles(&[part], &VectorOverlays::default(), bounds(), &cfg(13, 15));
+    assert!(
+        tiles
+            .iter()
+            .filter(|(id, _)| TileCoord::from(*id).z() == 15)
+            .count()
+            >= 2
+    );
+    let layers = decode_tiles(&tiles);
+    for (_, attrs) in &layers["buildings"] {
+        assert_eq!(attrs["window_v1"], text("62"));
+        assert_eq!(attrs["id"], text("ov_test"));
+    }
 }
 
 #[test]

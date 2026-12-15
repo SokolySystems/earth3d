@@ -61,6 +61,7 @@ fn building_attributes(rec: &BuildingRecord) -> Vec<(String, AttributeValue)> {
         f("roof_height", rec.roof_height_m),
         s("roof_rgb", roof_hex),
         s("facade_rgb", facade_hex),
+        s("window_v1", crate::windows::profile(rec)),
         i("style_id", i64::from(rec.facade_style_id)),
         f("floor_h", rec.floor_height_m),
         s("class", rec.class.as_tag().to_string()),

@@ -97,6 +97,11 @@ const BUILDING_FIELDS: &[Field] = &[
     ("roof_height", N, "Height of the roof form in metres"),
     ("roof_rgb", S, "Roof colour as #rrggbb"),
     ("facade_rgb", S, "Facade colour as #rrggbb"),
+    (
+        "window_v1",
+        S,
+        "Inferred window profile as a hex byte, 00 disables lights",
+    ),
     ("style_id", N, "Facade style identifier"),
     ("floor_h", N, "Storey height in metres"),
     ("class", S, "Building use class"),

@@ -10,6 +10,7 @@ pub mod mvt;
 pub mod pmtiles_out;
 pub mod road_glb;
 pub mod tiles3d;
+mod windows;
 
 pub use error::PackError;
 pub use glb::{QuantizedGlbStats, encode_glb_quantized};

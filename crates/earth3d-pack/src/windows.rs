@@ -4,7 +4,11 @@
 
 use earth3d_core::{BuildingClass, BuildingRecord, style::*};
 
-pub(super) fn code(rec: &BuildingRecord) -> u8 {
+pub(crate) fn profile(rec: &BuildingRecord) -> String {
+    format!("{:02x}", code(rec))
+}
+
+pub(crate) fn code(rec: &BuildingRecord) -> u8 {
     let usable = rec.height_m - rec.min_height_m - rec.roof_height_m;
     if !usable.is_finite() || usable < 2.5 {
         return 0;

@@ -3,6 +3,7 @@ use mlt_core::{Decoder, HeightMode, MValue, MValueScope, Parser, PropValue};
 
 use super::*;
 use crate::pmtiles_out::tests::building;
+use crate::windows;
 
 fn gabled() -> BuildingRecord {
     BuildingRecord {

@@ -8,8 +8,6 @@
 //! distant tiles a few zooms coarser than near ones, and draws nothing where a source has
 //! no tile at the zoom it asked for.
 
-mod windows;
-
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
@@ -235,7 +233,7 @@ fn encode_tile(
             .map_err(fail)?
             .property(
                 windows,
-                PropValue::Str(Some(format!("{:02x}", windows::code(rec)).into())),
+                PropValue::Str(Some(crate::windows::profile(rec).into())),
             )
             .map_err(fail)?
             .z(mesh.z)
