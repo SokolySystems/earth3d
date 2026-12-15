@@ -63,8 +63,16 @@ impl Config {
             .map(|value| value.parse::<u64>())
             .transpose()?
             .unwrap_or(64 * 1024 * 1024);
+        let mut library = Library::new(&root, &trust);
+        if let Some(value) = env::var_os("SIMULATE_EARTH3D_DOWNLOAD_BYTES_PER_SECOND") {
+            let rate = value
+                .to_str()
+                .ok_or("invalid archive bytes per second")?
+                .parse()?;
+            library = library.with_download_limit(rate);
+        }
         Ok(Self {
-            library: Library::new(&root, &trust),
+            library,
             publisher,
             #[cfg(feature = "lan")]
             registry: if offline {
@@ -323,6 +331,7 @@ fn main() -> Result<(), Failure> {
     };
     let outcome = events.run_app(&mut app);
     app.ui.set_update_access(false);
+    app.config.library.download_bandwidth().close();
     #[cfg(feature = "lan")]
     app.ui.set_local_network(None);
     runtime.shutdown_timeout(Duration::from_secs(5));

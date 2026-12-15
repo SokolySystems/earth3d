@@ -8,7 +8,7 @@ use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
 use serde_json::json;
 use std::{fs, path::Path};
 
-pub(super) const REGION: &str = "sample-city";
+pub(crate) const REGION: &str = "sample-city";
 const FILE: &str = "buildings.pmtiles";
 
 const PER_TILE: u32 = 1024;
@@ -73,7 +73,7 @@ fn archive(path: &Path, edge: u32) -> ArtifactRecord {
     }
 }
 
-pub(super) fn publish_grid(root: &Path, edge: u32) -> (Library, String) {
+pub(crate) fn publish_grid(root: &Path, edge: u32) -> (Library, String) {
     let parent = root.join("publisher");
     let dir = parent.join(REGION);
     let keys = root.join("keys");

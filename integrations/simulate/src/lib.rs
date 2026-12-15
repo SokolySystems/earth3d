@@ -1,6 +1,7 @@
 //! Offline, visual-only earth3d previews on the native Simulate renderer.
 
 mod budget;
+mod downloads;
 pub mod panel;
 mod preview;
 mod resources;
@@ -8,6 +9,7 @@ mod route;
 mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
+pub use downloads::FlightDownloads;
 #[cfg(feature = "lan")]
 pub use earth3d_publish::library::lan;
 pub use preview::{

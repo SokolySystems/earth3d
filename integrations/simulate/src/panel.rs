@@ -9,7 +9,7 @@ mod updates;
 pub use updates::UpdatePoll;
 mod flight;
 #[cfg(test)]
-mod grid;
+pub(crate) mod grid;
 pub use flight::GroundCheck;
 mod paint;
 pub use paint::DrawError;

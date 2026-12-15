@@ -1,5 +1,6 @@
 //! A turn during cold loading, a jump to Queens, then a return to Midtown.
 //! Presentation time drives credit. GPU waits and readbacks do not earn it.
+mod downloads;
 use super::*;
 use crate::CityStreaming;
 use std::num::NonZeroU64;
@@ -31,7 +32,7 @@ fn render(map: &mut NativeScenery, gpu: &HostGpu, i: u64) -> Value {
     let us = start.elapsed().as_micros();
     let a = map.city_admission().unwrap();
     json!({"us":us,"released":a.released_bytes,"waiting":a.waiting,
-      "promoted":a.promoted,"cancelled":a.cancelled,"limited":a.rate_limited,
+      "spacing":a.spacing,"promoted":a.promoted,"cancelled":a.cancelled,"limited":a.rate_limited,
       "payload":a.payload_bytes,"metadata":a.metadata_bytes,
       "writes":map.frame_stats().upload_bytes,"read":map.read_stats().bytes})
 }
