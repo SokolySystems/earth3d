@@ -8,6 +8,23 @@ fn device() -> (Device, super::super::LinkStop) {
 }
 
 #[test]
+fn discovery_packets_verify_with_the_e3dfind1_wire_algorithm() {
+    let identity = Identity::generate().unwrap();
+    let listener = TcpListener::bind((LOCAL, 0)).unwrap();
+    let SocketAddr::V4(addr) = listener.local_addr().unwrap() else {
+        panic!("IPv4 expected")
+    };
+    let bytes = packet(&identity, addr, epoch().unwrap()).unwrap();
+    let cert = CertificateDer::from(identity.certificate());
+    let (signed, signature) = bytes.split_at(8 + 4 + 2 + 8 + 2 + cert.len());
+    assert!(signed.starts_with(b"E3DFIND1"));
+    webpki::EndEntityCert::try_from(&cert)
+        .unwrap()
+        .verify_signature(webpki::ring::ECDSA_P256_SHA256, signed, signature)
+        .unwrap();
+}
+
+#[test]
 fn signed_invitation_rejects_changed_expired_truncated_and_redirected_packets() {
     let identity = Identity::generate().unwrap();
     let local = UdpSocket::bind((LOCAL, 0)).unwrap().local_addr().unwrap();

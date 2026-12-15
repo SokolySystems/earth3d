@@ -79,9 +79,12 @@ impl Identity {
     ///
     /// Fails if certificate generation fails.
     pub fn generate() -> Result<Self, LanError> {
-        Ok(Self(rcgen::generate_simple_self_signed(vec![
-            NAME.to_owned(),
-        ])?))
+        // E3DFIND1 receivers verify P-256 signatures regardless of the
+        // certificate library's preferred algorithm for new TLS identities.
+        let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let cert =
+            rcgen::CertificateParams::new(vec![NAME.to_owned()])?.self_signed(&signing_key)?;
+        Ok(Self(rcgen::CertifiedKey { cert, signing_key }))
     }
 
     /// Public certificate for authenticated out-of-band exchange with one peer.
