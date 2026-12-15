@@ -34,21 +34,20 @@ impl Mount {
                 .map_err(|source| MapAdapterError::RendererInit { source })?;
         let air = air::Air::default();
         let landmark = landmark::Layer::new(height);
-        let mut map = HeadlessMap::new(
-            self.style,
-            renderer,
-            kernel,
-            plugins(
-                format,
-                scenery.clone(),
-                self.bounds,
-                self.windows,
-                self.streets,
-                air.clone(),
-                landmark.clone(),
-            ),
-        )
-        .map_err(|source| MapAdapterError::Assemble { source })?;
+        let mut layers = plugins(
+            format,
+            scenery.clone(),
+            self.bounds,
+            self.windows,
+            self.streets,
+            air.clone(),
+            landmark.clone(),
+        );
+        if format == BuildingFormat::Mlt && skyline::accepts(&self.style) {
+            layers.push(Box::new(skyline::Reach));
+        }
+        let mut map = HeadlessMap::new(self.style, renderer, kernel, layers)
+            .map_err(|source| MapAdapterError::Assemble { source })?;
         map.set_atmosphere(true);
         map.set_available_memory(tier.available_memory_bytes());
         map.set_drape_budget(tier.otw_drape_budget());

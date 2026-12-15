@@ -13,6 +13,7 @@ pub(super) mod lighting;
 mod mount;
 use mount::Mount;
 mod regional;
+mod skyline;
 mod stereo;
 mod streets;
 use earth3d_maplibre as windows;
@@ -162,7 +163,7 @@ impl Region {
         let source = json!({
             "type":"vector", "tiles":[regional::BUILDINGS],
             "minzoom":zoom,"maxzoom":if self.map.has_mesh_skyline() {profile.max_zoom} else {zoom},
-            "bounds":manifest.bounds,"attribution":manifest.attribution,
+            "bounds":self.mesh_bounds,"attribution":manifest.attribution,
         });
         let mut style = offline_style(endpoints)?;
         style.add_source("earth3d", serde_json::from_value(source)?)?;

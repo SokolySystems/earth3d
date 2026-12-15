@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn only_adjacent_skyline_owners_extend_the_lookup_window() {
+    let selection = [-122.423, 37.781, -122.39, 37.805];
+    let tiles =
+        |[w, s, e, n]: [f64; 4], z| Window::new(GeoBbox::new(w, s, e, n).unwrap(), z).unwrap();
+    let window = tiles(selection, 15);
+    assert!(window.around(5242, 12661, 0).is_none());
+    let mut bounds = selection;
+    for (z, x, y) in [(14, 2621, 6330), (15, 5242, 12660), (16, 10484, 25321)] {
+        include_owner(&mut bounds, window, TileCoord::new(z, x, y).unwrap());
+        assert_eq!(bounds, selection);
+    }
+    for (z, x, y) in [(15, 5242, 12661), (16, 10484, 25322)] {
+        include_owner(&mut bounds, window, TileCoord::new(z, x, y).unwrap());
+        assert!(tiles(bounds, z).around(x, y, 0).is_some());
+        assert_eq!(bounds[..3], selection[..3]);
+        assert!(bounds[3] > selection[3]);
+    }
+}
+
+#[test]
 fn a_run_may_span_zoom_levels_without_scanning_each_tile() {
     let mut sizes = Sizes::default();
     record(&mut sizes, 4, 3, 700).unwrap();

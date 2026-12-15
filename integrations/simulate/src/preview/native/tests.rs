@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn empty_parent_fallback_requires_both_mesh_levels() {
+    for (min, max) in [(15, 16), (15, 15), (16, 16), (14, 16), (15, 17)] {
+        let mut style = offline_style(&SceneryEndpoints::catalog(14, 14)).unwrap();
+        assert!(!skyline::accepts(&style));
+        let spec = json!({
+            "type":"vector", "tiles":[crate::preview::cities::TEMPLATE], "minzoom":min, "maxzoom":max
+        });
+        style
+            .add_source("earth3d", serde_json::from_value(spec).unwrap())
+            .unwrap();
+        assert_eq!(skyline::accepts(&style), (min, max) == (15, 16));
+    }
+}
+
+#[test]
 fn only_known_mesh_encoding_and_bounded_payloads_are_admitted() {
     let profile = ArchiveProfile {
         min_zoom: 12,

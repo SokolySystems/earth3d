@@ -106,6 +106,7 @@ pub struct Region {
     map: Arc<OpenMap>,
     archive: String,
     vector_profile: earth3d_publish::library::ArchiveProfile,
+    mesh_bounds: [f64; 4],
     mesh: Option<(String, earth3d_publish::library::ArchiveProfile)>,
     layer: Value,
     source: Value,
@@ -181,6 +182,7 @@ impl Region {
             .ok_or_else(missing)?
             .clone();
         Ok(Self {
+            mesh_bounds: manifest.bounds,
             map: Arc::new(map),
             mesh,
             vector_profile,

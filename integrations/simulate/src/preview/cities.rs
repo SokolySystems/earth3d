@@ -97,8 +97,12 @@ pub struct RouteCities {
     levels: Levels,
 }
 
+fn union([west, south, east, north]: [f64; 4], [w, s, e, n]: [f64; 4]) -> [f64; 4] {
+    [west.min(w), south.min(s), east.max(e), north.max(n)]
+}
+
 impl RouteCities {
-    fn from_maps_blocking(
+    pub(super) fn from_maps_blocking(
         maps: Vec<OpenMap>,
         credits: Arc<str>,
         budget: &ReadBudget,
@@ -110,8 +114,8 @@ impl RouteCities {
                 continue;
             }
             let name = map.verified().manifest().region_id.clone();
-            let region = Region::from_map(map, &name)?;
-            levels.include_blocking(&region, budget)?;
+            let mut region = Region::from_map(map, &name)?;
+            levels.include_blocking(&mut region, budget)?;
             regions.push(region);
         }
         let mut regions = regions.into_iter();
@@ -121,13 +125,7 @@ impl RouteCities {
         let mut bounds = first.map.verified().manifest().bounds;
         let others: Vec<_> = regions.collect();
         for r in &others {
-            let [w, s, e, n] = r.map.verified().manifest().bounds;
-            bounds = [
-                bounds[0].min(w),
-                bounds[1].min(s),
-                bounds[2].max(e),
-                bounds[3].max(n),
-            ];
+            bounds = union(bounds, r.map.verified().manifest().bounds);
         }
         Ok(Some(Self {
             first,
@@ -200,7 +198,13 @@ impl RouteCities {
         } else {
             TEMPLATE
         };
-        let mut style = self.style(&endpoints, self.first.layer.clone(), (zoom, zoom), template)?;
+        let mut style = self.style(
+            &endpoints,
+            self.first.layer.clone(),
+            (zoom, zoom),
+            template,
+            BuildingFormat::Mvt,
+        )?;
         roads::add(&mut style, self.regions(), lights.zoom)?;
         Ok(Exterior {
             loader,
@@ -216,11 +220,19 @@ impl RouteCities {
         layer: Value,
         (min, max): (u8, u8),
         template: &str,
+        format: BuildingFormat,
     ) -> Result<Style, PreviewError> {
+        let bounds = match format {
+            BuildingFormat::Mlt => self
+                .regions()
+                .map(|r| r.mesh_bounds)
+                .fold(self.bounds, union),
+            BuildingFormat::Mvt => self.bounds,
+        };
         let mut style = offline_style(endpoints)?;
         let source = json!({
             "type":"vector","tiles":[template],"minzoom":min,"maxzoom":max,
-            "bounds":self.bounds,"attribution":self.attribution(),
+            "bounds":bounds,"attribution":self.attribution(),
         });
         style.add_source("earth3d", serde_json::from_value(source)?)?;
         style.add_layer(layer, None)?;
@@ -237,7 +249,10 @@ impl RouteCities {
     ) -> Result<SharedLoader, PreviewError> {
         let mut packs = Vec::new();
         for r in self.regions() {
-            let [w, s, e, n] = r.map.verified().manifest().bounds;
+            let [w, s, e, n] = match format {
+                BuildingFormat::Mlt => r.mesh_bounds,
+                BuildingFormat::Mvt => r.map.verified().manifest().bounds,
+            };
             let bounds = GeoBbox::new(w, s, e, n).ok_or(PreviewError::Levels)?;
             let windows = (min..=max)
                 .map(|z| {

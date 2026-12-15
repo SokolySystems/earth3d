@@ -95,7 +95,7 @@ pub(in crate::preview) struct Levels {
 impl Levels {
     pub(in crate::preview) fn include_blocking(
         &mut self,
-        r: &Region,
+        r: &mut Region,
         budget: &ReadBudget,
     ) -> Result<(), PreviewError> {
         for (kind, sizes) in [
@@ -110,19 +110,20 @@ impl Levels {
 
 fn include_archive_blocking(
     sizes: &mut Sizes,
-    r: &Region,
+    r: &mut Region,
     budget: &ReadBudget,
     kind: ArtifactKind,
 ) -> Result<bool, PreviewError> {
     let Some(profile) = r.map.profile(kind) else {
         return Ok(false);
     };
-    let actual =
-        inspect_blocking(&r.map, budget, kind).map_err(|source| PreviewError::Directory {
+    let actual = inspect_blocking(&r.map, budget, kind, &mut r.mesh_bounds).map_err(|source| {
+        PreviewError::Directory {
             region: r.map.verified().manifest().region_id.clone(),
             kind,
             source,
-        })?;
+        }
+    })?;
     for (z, peak) in sizes.iter_mut().enumerate() {
         let supported = match kind {
             ArtifactKind::Pmtiles => r.map.has_vector_layer(kind, "buildings", z as u8),
@@ -229,15 +230,29 @@ fn inspect_blocking(
     map: &OpenMap,
     budget: &ReadBudget,
     kind: ArtifactKind,
+    mesh_bounds: &mut [f64; 4],
 ) -> PmtResult<Option<Sizes>> {
     let directory = transport::reader_blocking(map, budget, kind)?;
     let header = directory.get_header();
     if header.leaf_length() != 0 {
         return Ok(None);
     }
+    let [w, s, e, n] = map.verified().manifest().bounds;
+    let edge = if kind == ArtifactKind::MeshPmtiles && map.has_mesh_skyline() {
+        GeoBbox::new(w, s, e, n)
+            .and_then(|b| Window::new(b, earth3d_core::vector_layer::SKYLINE_ZOOM))
+    } else {
+        None
+    };
     let mut sizes = Sizes::default();
     for entry in directory.entries() {
         let entry = entry?;
+        if let Some(window) = edge
+            && entry.run_length() == 1
+        {
+            let owner = TileCoord::from(TileId::new(entry.tile_id())?);
+            include_owner(mesh_bounds, window, owner);
+        }
         record(
             &mut sizes,
             entry.tile_id(),
@@ -246,6 +261,26 @@ fn inspect_blocking(
         )?;
     }
     Ok(Some(sizes))
+}
+
+// A whole building intersecting a region can have its midpoint just
+// beyond the selected rectangle. Only extend the renderer lookup window
+// to signed neighbouring owners. Never expand a run into arbitrary work.
+fn include_owner(bounds: &mut [f64; 4], window: Window, owner: TileCoord) {
+    use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ZOOM};
+    if !(SKYLINE_ZOOM..=DETAIL_ZOOM).contains(&owner.z()) {
+        return;
+    }
+    let shift = owner.z() - SKYLINE_ZOOM;
+    let x = owner.x() >> shift;
+    let y = owner.y() >> shift;
+    if window.around(x, y, 1).is_none() {
+        return;
+    }
+    let b = earth3d_core::tile_bounds(owner.z(), owner.x(), owner.y());
+    let lon = (b.min_lon + b.max_lon) * 0.5;
+    let lat = (b.min_lat + b.max_lat) * 0.5;
+    *bounds = union(*bounds, [lon, lat, lon, lat]);
 }
 
 fn record(sizes: &mut Sizes, start: u64, run: u32, length: u32) -> PmtResult<()> {

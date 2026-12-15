@@ -51,6 +51,8 @@ impl History {
             })
             .collect();
         let mut below = 0usize;
+        let mut skyline = 0usize;
+        let mut missing_skyline = 0usize;
         self.previous.resize(drawn.len(), 0);
         self.continuous.resize(drawn.len(), false);
         let clip = clip_from_anchor_enu(view);
@@ -63,16 +65,23 @@ impl History {
                 self.continuous[id] = false;
                 continue;
             }
-            // A distant target below the source minimum cannot request a
-            // skyline. Keep the deficit visible even at a fully settled pose.
-            if drawn[id] == 0
-                && coarse
-                    .iter()
-                    .any(|&(shift, u, v)| x >> shift == u && y >> shift == v)
-            {
+            // Separate z14 fallback from more distant targets that may
+            // legitimately lie outside the skyline footprint.
+            let covering = coarse
+                .iter()
+                .find(|&&(shift, u, v)| x >> shift == u && y >> shift == v);
+            if let Some((1, _, _)) = covering {
+                skyline = skyline.wrapping_add(1);
+                if drawn[id] == 0 {
+                    missing_skyline = missing_skyline.wrapping_add(1);
+                }
+            }
+            if drawn[id] == 0 && covering.is_some() {
                 below = below.wrapping_add(1);
-                self.continuous[id] = false;
-                continue;
+                if !matches!(covering, Some((1, _, _))) {
+                    self.continuous[id] = false;
+                    continue;
+                }
             }
             match drawn[id] {
                 0 if self.continuous[id] => missing = missing.wrapping_add(1),
@@ -97,7 +106,11 @@ impl History {
         if parents > 0 && children > 0 {
             self.mixed = self.mixed.wrapping_add(1);
         }
-        self.rows.push(json!({"below_minzoom":below,"waiting":waiting,"missing":missing,"parents":parents,"children":children,"up":up,"down":down,"calls":calls}));
+        self.rows.push(json!({
+            "below_minzoom":below, "z14_anchors":skyline, "z14_missing":missing_skyline,
+            "waiting":waiting,"missing":missing,"parents":parents,"children":children,
+            "up":up,"down":down,"calls":calls
+        }));
     }
 
     fn report(&self) -> Value {
@@ -106,7 +119,11 @@ impl History {
     fn verify(&self) {
         assert!(self.upgrades > 0 && self.downgrades > 0 && self.mixed > 0);
         assert_eq!(self.gaps, 0);
-        for row in &self.rows[self.rows.len() - 30..] {
+        for row in self.rows[60..90]
+            .iter()
+            .chain(&self.rows[self.rows.len() - 30..])
+        {
+            assert_eq!(row["z14_missing"], 0, "settled skyline {row}");
             assert_eq!(row["waiting"], 0);
             assert!(row["parents"].as_u64().unwrap() > 0);
         }
@@ -234,16 +251,27 @@ fn mesh_flight() {
         tier: CockpitDeviceTier::Desktop,
         budget: ReadBudget::new(2, 2 << 20).unwrap(),
     };
-    let mut map = region
-        .native_scenery_with_budget(
-            gpu.clone(),
-            workers.handle().clone(),
-            SIZE,
-            scene,
-            options,
-            Some(cities::pacing::LIMIT),
+    let route = std::env::var("SIMULATE_MESH_ROUTE").is_ok_and(|v| v == "1");
+    let driver = workers.handle().clone();
+    let limit = Some(cities::pacing::LIMIT);
+    let mut map = if route {
+        let library = Library::new(
+            &path("SIMULATE_EARTH3D_ROOT"),
+            &path("SIMULATE_EARTH3D_TRUST"),
+        );
+        let pack = library.open_blocking(crate::resources::APP, &name).unwrap();
+        let cities = RouteCities::from_maps_blocking(
+            vec![pack],
+            region.attribution().into(),
+            &options.budget,
         )
+        .unwrap()
         .unwrap();
+        cities.native_scenery_with_budget(gpu.clone(), driver, SIZE, scene, options, limit)
+    } else {
+        region.native_scenery_with_budget(gpu.clone(), driver, SIZE, scene, options, limit)
+    }
+    .unwrap();
     assert_eq!(map.format(), BuildingFormat::Mlt);
     assert_eq!(map.building_zoom_range(), Some((15, 16)));
     assert!(map.set_city_streaming(CityStreaming {
@@ -256,7 +284,7 @@ fn mesh_flight() {
         .unwrap();
     let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo);
     let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
-        "buildings":db.points.len(),"reads":summary(map.read_stats()),"stereo":stereo,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
+        "buildings":db.points.len(),"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
     std::fs::write(
         out.join("flight.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

@@ -106,7 +106,13 @@ impl RouteCities {
             .pinned_level(format, target, &options.budget, budget)
             .ok_or(PreviewError::Levels)?;
         let range = self.source_range(format, zoom, &options.budget);
-        let mut style = self.style(&endpoints, layer, range, crate::preview::cities::TEMPLATE)?;
+        let mut style = self.style(
+            &endpoints,
+            layer,
+            range,
+            crate::preview::cities::TEMPLATE,
+            format,
+        )?;
         lighting::configure(&mut style)?;
         let streets = self
             .regions()
