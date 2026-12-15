@@ -92,6 +92,19 @@ fn brighter(off: &[u8], auto: &[u8], rows: std::ops::Range<usize>) -> usize {
         .count()
 }
 
+// White approach lights alone can survive a ridge masking both runway ends.
+fn marker(off: &[u8], auto: &[u8], rows: std::ops::Range<usize>, channel: usize) -> usize {
+    rows.flat_map(|y| (300..332).map(move |x| 4 * (640 * y + x)))
+        .filter(|&i| {
+            let bright = auto[i + channel];
+            let other = auto[i + 1 - channel].max(auto[i + 2]);
+            bright > 65
+                && bright.saturating_sub(other) > 25
+                && bright.saturating_sub(off[i + channel]) > 24
+        })
+        .count()
+}
+
 fn paired(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry, out: &Path) -> Value {
     let mut results = json!({});
     let mut first = 60;
@@ -120,6 +133,8 @@ fn paired(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry, out: &
         results[id]["changed"] = json!(difference(&frames[0], &frames[1]));
         results[id]["runway"] = json!(brighter(&frames[0], &frames[1], 145..180));
         results[id]["approach"] = json!(brighter(&frames[0], &frames[1], 180..230));
+        results[id]["red_end"] = json!(marker(&frames[0], &frames[1], 148..170, 0));
+        results[id]["green_threshold"] = json!(marker(&frames[0], &frames[1], 171..183, 1));
         if let Some(previous) = prior.as_deref() {
             results[id]["weather_pixels"] = json!(difference(previous, &frames[0]));
         }
@@ -180,6 +195,12 @@ fn airport_weather() {
         assert_eq!(pair["auto"]["reads"], 0);
         assert!(pair["runway"].as_u64().unwrap() > 10, "{pair}");
         assert!(pair["approach"].as_u64().unwrap() > 10, "{pair}");
+        for light in ["red_end", "green_threshold"] {
+            assert!(
+                pair[light].as_u64().unwrap() > 3,
+                "{phase} {light} obscured: {pair}"
+            );
+        }
         if phase != "clear" {
             assert!(pair["weather_pixels"].as_u64().unwrap() > 10, "{pair}");
         }

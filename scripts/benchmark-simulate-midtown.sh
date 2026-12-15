@@ -6,6 +6,7 @@
 # Set SIMULATE_REQUIRE_STREETS=1 on packs with street_lights to compare curb emission.
 # Set SIMULATE_REQUIRE_VECTOR_WINDOWS=1 to check the footprint path independently.
 # SIMULATE_KLGA_DIR optionally points to the library/ and trust/ parent for nyc-laguardia.
+# Use --usgs-ground --usgs-3dep for KLGA to resolve the runway ends at night.
 # SIMULATE_NATIVE_TIER=handheld or browser exercises those device budgets on the host GPU.
 set -euo pipefail
 if [[ $# != 3 ]]; then
