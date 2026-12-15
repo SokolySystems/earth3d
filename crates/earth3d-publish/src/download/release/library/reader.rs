@@ -1,7 +1,7 @@
 //! Keep the same open files from digest verification through the last tile read.
 
 use std::io::Seek;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
 use std::sync::Mutex;
 use std::{collections::BTreeMap, fs::File};
@@ -216,6 +216,24 @@ impl Library {
     pub fn open_blocking(&self, app: &str, region: &str) -> Result<OpenMap, PublishError> {
         let dir = self.slot_blocking(app, region)?;
         let map = installation::read_selection_blocking(&dir, &self.keys(region), region)?;
+        OpenMap::pin_blocking(map, &self.objects())
+    }
+}
+
+impl OpenMap {
+    /// Pin a standalone signed installation in place, including on read-only
+    /// media. The host supplies the trust file separately from the bundle.
+    /// No library registration, extraction, network access or lock file is needed.
+    ///
+    /// # Errors
+    ///
+    /// Rejects altered metadata, revoked keys and invalid or missing archives.
+    pub fn bundled_blocking(dir: &Path, trust: &Path, region: &str) -> Result<Self, PublishError> {
+        let map = installation::read_selection_blocking(dir, trust, region)?;
+        Self::pin_blocking(map, dir)
+    }
+
+    fn pin_blocking(map: VerifiedMap, objects: &Path) -> Result<Self, PublishError> {
         let mut files = Vec::new();
         let mut sites = BTreeMap::<String, Site>::new();
         let mut indices = BTreeMap::new();
@@ -234,8 +252,8 @@ impl Library {
                     continue;
                 }
             }
-            staging::validate_destination_blocking(&self.objects(), &art.path)?;
-            let path = self.objects().join(&art.path);
+            staging::validate_destination_blocking(objects, &art.path)?;
+            let path = objects.join(&art.path);
             let mut file = File::open(&path).map_err(|e| io(&path, e))?;
             let description = archive::check_reader_blocking(&mut file, &path, art)?;
             file.rewind().map_err(|e| io(&path, e))?;

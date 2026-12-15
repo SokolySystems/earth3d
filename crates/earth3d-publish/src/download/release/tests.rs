@@ -352,3 +352,28 @@ fn trusted_export_refuses_unsigned_neighbours_and_revocation_before_replacing_ca
 }
 
 mod subscriptions;
+
+#[test]
+fn bundled_map_pins_the_verified_installation_and_rechecks_keys_on_reopen() {
+    let f = Site::new();
+    let (_, key) = f.sign().unwrap();
+    f.trust(&[&key], 1);
+    let installed = f.install(MapScope::Vector, None).unwrap();
+    fs::remove_dir_all(&f.dist).unwrap();
+    let open = || library::OpenMap::bundled_blocking(&f.dir, &f.trust, REGION);
+    let pinned = open().unwrap();
+    let path = f.dir.join(&installed.manifest().artifacts[0].path);
+    fs::rename(&path, f.dir.join("previous.pmtiles")).unwrap();
+    fs::write(&path, b"broken").unwrap();
+    assert!(open().is_err());
+    let mut bytes = [0; 8];
+    pinned
+        .read_range_blocking(ArtifactKind::Pmtiles, 0, &mut bytes)
+        .unwrap();
+    assert_eq!(&bytes, b"PMTiles\x03");
+    fs::remove_file(&path).unwrap();
+    fs::rename(f.dir.join("previous.pmtiles"), path).unwrap();
+    assert!(open().is_ok());
+    f.trust(&[&key], 2);
+    assert!(open().is_err());
+}
