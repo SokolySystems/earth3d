@@ -14,9 +14,22 @@ SIMULATE_EARTH3D_TRUST=$(cd "$2" && pwd)
 SIMULATE_LANDMARK_DIR=$(cd "$3" && pwd)
 SIMULATE_HARBOUR_DEM=$(cd "$4" && pwd)
 mkdir -- "$5"
-SIMULATE_VISUAL_OUT_DIR=$(cd "$5" && pwd)
+output=$(cd "$5" && pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/simulate}"
-cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
-    -- --ignored --exact preview::tests::flight::native::landmark::harbour_replay
-cat "$SIMULATE_VISUAL_OUT_DIR/harbour.json"
-echo
+run_harbour_replay() {
+    SIMULATE_VISUAL_OUT_DIR=$1
+    cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
+        -- --ignored --exact preview::tests::flight::native::landmark::harbour_replay
+    cat "$SIMULATE_VISUAL_OUT_DIR/harbour.json"
+    echo
+}
+
+# The first format pays for shared GPU initialization. Start a fresh process for each order.
+unset SIMULATE_MLT_FIRST
+run_harbour_replay "$output"
+mkdir -- "$output/mlt-first"
+export SIMULATE_MLT_FIRST=1
+run_harbour_replay "$output/mlt-first"
+for capture in {mvt,mlt}-{noon,dusk,night,rain,limited,reload}.png; do
+    cmp "$output/$capture" "$output/mlt-first/$capture"
+done

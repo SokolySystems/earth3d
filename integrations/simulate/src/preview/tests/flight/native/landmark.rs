@@ -205,7 +205,12 @@ fn harbour_replay() {
     let out = file("SIMULATE_VISUAL_OUT_DIR");
     let scenery = harbour();
     let mut report = json!({"release":region.release_id(),"attribution":region.attribution(),"adapter":gpu.adapter.get_info().name,"near":NEAR.0,"far":FAR.0,"viewport":SIZE,"samples":60,"formats":{}});
-    for preferred in [BuildingFormat::Mvt, BuildingFormat::Mlt] {
+    let mut order = [BuildingFormat::Mvt, BuildingFormat::Mlt];
+    if std::env::var_os("SIMULATE_MLT_FIRST").is_some() {
+        order.reverse();
+    }
+    let mut rendered = Vec::new();
+    for preferred in order {
         let options = NativeOptions {
             preferred,
             tier: CockpitDeviceTier::Desktop,
@@ -225,7 +230,10 @@ fn harbour_replay() {
                 )
                 .unwrap()
         });
-        report["formats"][format!("{preferred:?}")] = metrics;
+        let label = format!("{preferred:?}");
+        rendered.push(label.clone());
+        report["order"] = json!(rendered);
+        report["formats"][label] = metrics;
         fs::write(
             out.join("harbour.json"),
             serde_json::to_vec_pretty(&report).unwrap(),
@@ -235,6 +243,7 @@ fn harbour_replay() {
     assert!(report["formats"]["Mvt"].is_object());
     if cfg!(feature = "mlt") {
         assert!(report["formats"]["Mlt"].is_object());
+        assert_eq!(rendered, order.map(|format| format!("{format:?}")));
     }
     for metrics in report["formats"].as_object().unwrap().values() {
         verify(metrics);
