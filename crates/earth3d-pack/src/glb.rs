@@ -28,13 +28,57 @@ pub(crate) struct PosBounds {
 pub fn encode_glb_quantized(
     mesh: &BuildingMesh,
 ) -> Result<(Vec<u8>, QuantizedGlbStats), PackError> {
+    encode(mesh, None)
+}
+
+/// Shared opaque surface properties for one batched, vertex-coloured landmark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LandmarkSurface {
+    /// Perceptual roughness.
+    pub roughness: f32,
+    /// Metallic fraction.
+    pub metallic: f32,
+    /// Preserve back faces of thin structures.
+    pub double_sided: bool,
+}
+
+/// Encodes a Y-up static landmark without procedural building attributes.
+///
+/// # Errors
+///
+/// Returns [`PackError::Glb`] for incomplete geometry or invalid indices.
+pub fn encode_landmark_glb(
+    mesh: &BuildingMesh,
+    surface: LandmarkSurface,
+) -> Result<Vec<u8>, PackError> {
+    if mesh.positions.len() != mesh.normals.len()
+        || mesh.positions.len() != mesh.colors.len()
+        || !mesh.indices.len().is_multiple_of(3)
+        || mesh
+            .indices
+            .iter()
+            .any(|&i| i as usize >= mesh.positions.len())
+    {
+        return Err(PackError::Glb("inconsistent landmark attributes".into()));
+    }
+    encode(mesh, Some(surface)).map(|(bytes, _)| bytes)
+}
+
+fn encode(
+    mesh: &BuildingMesh,
+    surface: Option<LandmarkSurface>,
+) -> Result<(Vec<u8>, QuantizedGlbStats), PackError> {
     if mesh.positions.is_empty() || mesh.indices.is_empty() {
         return Err(PackError::Glb(
             "cannot encode empty BuildingMesh".to_string(),
         ));
     }
     let v_count = mesh.positions.len();
-    let bounds = compute_pos_bounds(&mesh.positions);
+    let mut bounds = compute_pos_bounds(&mesh.positions);
+    if surface.is_some() {
+        // Non-uniform node scale would rotate the baked normals of diagonal struts.
+        bounds.scale = [bounds.scale.into_iter().fold(0.0, f32::max); 3];
+    }
 
     let mut bin = Vec::new();
     let pos_off = bin.len();
@@ -51,28 +95,26 @@ pub fn encode_glb_quantized(
     }
     let col_len = bin.len() - col_off;
 
-    let uv_off = bin.len();
-    write_quantized_uvs(&mesh.uvs, &mut bin);
-    let uv_len = bin.len() - uv_off;
-
-    let fid_off = bin.len();
-    for &fid in &mesh.feature_ids {
-        bin.extend_from_slice(&(fid as f32).to_le_bytes());
+    let mut views = vec![
+        (pos_off, pos_len, 8),
+        (norm_off, norm_len, 4),
+        (col_off, col_len, 4),
+    ];
+    if surface.is_none() {
+        let uv_off = bin.len();
+        write_quantized_uvs(&mesh.uvs, &mut bin);
+        views.push((uv_off, bin.len() - uv_off, 4));
+        let fid_off = bin.len();
+        for &fid in &mesh.feature_ids {
+            bin.extend_from_slice(&(fid as f32).to_le_bytes());
+        }
+        views.push((fid_off, bin.len() - fid_off, 4));
     }
-    let fid_len = bin.len() - fid_off;
 
     let idx_off = bin.len();
     let use_u16 = v_count <= 65_535;
-    for &idx in &mesh.indices {
-        if use_u16 {
-            let short = u16::try_from(idx)
-                .map_err(|_| PackError::Glb("index overflow for u16".to_string()))?;
-            bin.extend_from_slice(&short.to_le_bytes());
-        } else {
-            bin.extend_from_slice(&idx.to_le_bytes());
-        }
-    }
-    let idx_len = bin.len() - idx_off;
+    write_indices(&mesh.indices, use_u16, &mut bin)?;
+    views.push((idx_off, bin.len() - idx_off, 0));
     pad_to_4(&mut bin, 0x00);
 
     let json_val = build_gltf_json(
@@ -82,14 +124,8 @@ pub fn encode_glb_quantized(
         bin.len(),
         &bounds,
         (qmin, qmax),
-        [
-            (pos_off, pos_len, 8),
-            (norm_off, norm_len, 4),
-            (col_off, col_len, 4),
-            (uv_off, uv_len, 4),
-            (fid_off, fid_len, 4),
-            (idx_off, idx_len, 0),
-        ],
+        &views,
+        surface,
     );
     let mut json_bytes = json_val.to_string().into_bytes();
     pad_to_4(&mut json_bytes, 0x20);
@@ -101,6 +137,19 @@ pub fn encode_glb_quantized(
         byte_len: glb.len(),
     };
     Ok((glb, stats))
+}
+
+fn write_indices(indices: &[u32], use_u16: bool, bin: &mut Vec<u8>) -> Result<(), PackError> {
+    for &idx in indices {
+        if use_u16 {
+            let short = u16::try_from(idx)
+                .map_err(|_| PackError::Glb("index overflow for u16".to_string()))?;
+            bin.extend_from_slice(&short.to_le_bytes());
+        } else {
+            bin.extend_from_slice(&idx.to_le_bytes());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn compute_pos_bounds(positions: &[[f32; 3]]) -> PosBounds {
@@ -179,25 +228,29 @@ fn build_gltf_accessors(
     i_count: usize,
     use_u16: bool,
     (qmin, qmax): ([i16; 3], [i16; 3]),
+    index: usize,
 ) -> serde_json::Value {
     let idx_comp = if use_u16 { 5123 } else { 5125 };
-    serde_json::json!([
-        {
+    let mut accessors = vec![
+        serde_json::json!({
             "bufferView": 0, "componentType": 5122, "count": v_count, "type": "VEC3",
             "min": qmin, "max": qmax
-        },
-        {
+        }),
+        serde_json::json!({
             "bufferView": 1, "componentType": 5120, "normalized": true,
             "count": v_count, "type": "VEC3"
-        },
-        {
+        }),
+        serde_json::json!({
             "bufferView": 2, "componentType": 5121, "normalized": true,
             "count": v_count, "type": "VEC4"
-        },
-        { "bufferView": 3, "componentType": 5122, "count": v_count, "type": "VEC2" },
-        { "bufferView": 4, "componentType": 5126, "count": v_count, "type": "SCALAR" },
-        { "bufferView": 5, "componentType": idx_comp, "count": i_count, "type": "SCALAR" }
-    ])
+        }),
+    ];
+    if index == 5 {
+        accessors.push(serde_json::json!({ "bufferView": 3, "componentType": 5122, "count": v_count, "type": "VEC2" }));
+        accessors.push(serde_json::json!({ "bufferView": 4, "componentType": 5126, "count": v_count, "type": "SCALAR" }));
+    }
+    accessors.push(serde_json::json!({ "bufferView": index, "componentType": idx_comp, "count": i_count, "type": "SCALAR" }));
+    serde_json::Value::Array(accessors)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -208,13 +261,20 @@ fn build_gltf_json(
     bin_len: usize,
     bounds: &PosBounds,
     qbounds: ([i16; 3], [i16; 3]),
-    views: [(usize, usize, usize); 6],
+    views: &[(usize, usize, usize)],
+    surface: Option<LandmarkSurface>,
 ) -> serde_json::Value {
+    let index = views.len() - 1;
+    let attributes = if surface.is_some() {
+        serde_json::json!({"POSITION": 0, "NORMAL": 1, "COLOR_0": 2})
+    } else {
+        serde_json::json!({"POSITION": 0, "NORMAL": 1, "COLOR_0": 2, "TEXCOORD_0": 3, "_FEATURE_ID_0": 4})
+    };
     let buffer_views: Vec<serde_json::Value> = views
         .iter()
         .enumerate()
         .map(|(idx, &(off, len, stride))| {
-            let target = if idx == 5 { 34_963 } else { 34_962 };
+            let target = if idx == index { 34_963 } else { 34_962 };
             let mut obj = serde_json::json!({
                 "buffer": 0,
                 "byteOffset": off,
@@ -238,25 +298,23 @@ fn build_gltf_json(
         "scenes": [{ "nodes": [0] }],
         "nodes": [{ "mesh": 0, "translation": bounds.min, "scale": bounds.scale }],
         "materials": [{
-            "name": "earth3d_building_pbr",
+            "name": if surface.is_some() { "earth3d_landmark_pbr" } else { "earth3d_building_pbr" },
             "alphaMode": "OPAQUE",
             "pbrMetallicRoughness": {
                 "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                "metallicFactor": 0.1,
-                "roughnessFactor": 0.78
+                "metallicFactor": surface.map_or(0.1, |s| s.metallic),
+                "roughnessFactor": surface.map_or(0.78, |s| s.roughness)
             },
-            "doubleSided": false
+            "doubleSided": surface.is_some_and(|s| s.double_sided)
         }],
         "meshes": [{
             "primitives": [{
-                "attributes": {
-                    "POSITION": 0, "NORMAL": 1, "COLOR_0": 2, "TEXCOORD_0": 3, "_FEATURE_ID_0": 4
-                },
-                "indices": 5,
+                "attributes": attributes,
+                "indices": index,
                 "material": 0
             }]
         }],
-        "accessors": build_gltf_accessors(v_count, i_count, use_u16, qbounds),
+        "accessors": build_gltf_accessors(v_count, i_count, use_u16, qbounds, index),
         "bufferViews": buffer_views,
         "buffers": [{ "byteLength": bin_len }]
     })

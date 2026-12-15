@@ -20,6 +20,7 @@ earth3d-ingest.workspace = true
 earth3d-pack.workspace = true
 earth3d-publish.workspace = true
 flate2.workspace = true
+glam.workspace = true
 gltf.workspace = true
 serde.workspace = true
 serde_json.workspace = true

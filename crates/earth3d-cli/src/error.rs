@@ -19,6 +19,15 @@ pub enum CliError {
         #[source]
         source: std::io::Error,
     },
+    /// Invalid authoring asset.
+    #[error("cannot read landmark {path}: {source}")]
+    Landmark {
+        /// Input GLB.
+        path: PathBuf,
+        /// Parser failure.
+        #[source]
+        source: gltf::Error,
+    },
     /// Ingestion error.
     #[error(transparent)]
     Ingest(#[from] earth3d_ingest::IngestError),

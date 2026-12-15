@@ -15,6 +15,7 @@ mod frame;
 mod glb;
 mod i3s;
 mod instances;
+mod landmark;
 mod legacy_gltf;
 mod merge;
 mod modernize;
@@ -49,6 +50,7 @@ pub use self::footprint::{
 };
 use self::frame::translation_matrix;
 use self::i3s::{I3sNodes, convert_node, plan_i3s, scene_ground};
+pub use self::landmark::{LandmarkPlacement, LandmarkPrototype, instance_landmark};
 use self::plan::{PlannedTile, TilesetPlan, plan_mirror};
 pub use self::rehost::{RehostObject, RehostPlan, plan_rehost, point_index_at_copy, rehost_index};
 pub use self::untextured::UntexturedFeatures;

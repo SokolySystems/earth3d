@@ -3806,6 +3806,12 @@
         obj.castShadow = lit;
         obj.receiveShadow = lit;
         if (role === "buildings") obj.layers.enable(OCCLUDER_LAYER);
+        if (role === "landmark" && survey) {
+          obj.customDepthMaterial = survey.shadow;
+          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+            if (mat) mat.onBeforeCompile = bindSurvey;
+          }
+        }
         if (role === "mesh" && obj.material) {
           obj.material = Array.isArray(obj.material) ? obj.material.map(photographMaterial) : photographMaterial(obj.material);
           // Exporters ship helper surfaces (collision floors) as fully transparent meshes;
@@ -3979,6 +3985,11 @@
         if (survey && !survey.enabled && layer.role === "mesh") continue;
         layer.tiles.setResolutionFromRenderer(camera, renderer);
         layer.tiles.update();
+        // REPLACE can make the child visible after the final download event.
+        if (layer.shown !== layer.tiles.visibleTiles.size) {
+          layer.shown = layer.tiles.visibleTiles.size;
+          updateStatusLine();
+        }
       }
     }
 

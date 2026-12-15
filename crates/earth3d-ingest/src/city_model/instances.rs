@@ -282,21 +282,26 @@ pub(super) fn attach_instances(
         .map(|p| identity(&p.matrix).then_some(p.node).ok_or_else(refuse))
         .collect::<Result<_, _>>()?;
     for node in nodes {
-        let attributes = json!({
-            "TRANSLATION": tile.push_f32_accessor(&transforms.translations, "VEC3", 3),
-            "ROTATION": tile.push_f32_accessor(&transforms.rotations, "VEC4", 4),
-            "SCALE": tile.push_f32_accessor(&transforms.scales, "VEC3", 3),
-        });
-        if let Some(node) = tile
-            .array_mut("nodes")
-            .and_then(|n| n.get_mut(node))
-            .and_then(Value::as_object_mut)
-        {
-            node.insert(
-                "extensions".into(),
-                json!({ GPU_INSTANCING: { "attributes": attributes } }),
-            );
-        }
+        attach_node(tile, node, transforms);
+    }
+    Ok(())
+}
+
+pub(super) fn attach_node(tile: &mut Gltf, node: usize, transforms: &InstanceTransforms) {
+    let attributes = json!({
+        "TRANSLATION": tile.push_f32_accessor(&transforms.translations, "VEC3", 3),
+        "ROTATION": tile.push_f32_accessor(&transforms.rotations, "VEC4", 4),
+        "SCALE": tile.push_f32_accessor(&transforms.scales, "VEC3", 3),
+    });
+    if let Some(node) = tile
+        .array_mut("nodes")
+        .and_then(|n| n.get_mut(node))
+        .and_then(Value::as_object_mut)
+    {
+        node.insert(
+            "extensions".into(),
+            json!({ GPU_INSTANCING: { "attributes": attributes } }),
+        );
     }
     tile.use_extension(GPU_INSTANCING);
     if let Some(required) = tile.array_mut("extensionsRequired")
@@ -304,5 +309,4 @@ pub(super) fn attach_instances(
     {
         required.push(Value::String(GPU_INSTANCING.into()));
     }
-    Ok(())
 }
