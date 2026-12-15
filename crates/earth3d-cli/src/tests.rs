@@ -187,3 +187,19 @@ fn route_download_requires_explicit_install_and_local_metadata() {
         "--fit-quota"
     ]));
 }
+
+#[test]
+fn offline_interests_never_accept_a_publisher_or_transfer_budget() {
+    let refresh = ["library", "refresh", "--app", "sim"];
+    assert!(parse(&refresh).is_err());
+    let local = [&refresh[..], &["--offline"]].concat();
+    assert!(parse(&local).is_ok());
+    assert!(parse(&[&local[..], &["--publisher", "dist"]].concat()).is_err());
+    assert!(parse(&[&local[..], &["--transfer-bytes", "30"]].concat()).is_err());
+    let want = [
+        "library", "want", "--app", "sim", "--region", "nyc", "--scope", "compact",
+    ];
+    assert!(parse(&want).is_ok());
+    assert!(parse(&[&want[..], &["--publisher", "dist"]].concat()).is_err());
+    assert!(parse(&["library", "interests", "--app", "sim"]).is_ok());
+}

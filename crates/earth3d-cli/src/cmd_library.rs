@@ -9,7 +9,7 @@ use clap::{Arg, ArgGroup, ArgMatches, Command};
 use earth3d_core::ArtifactKind;
 use earth3d_publish::{
     download::release::MapScope,
-    library::{Library, Source},
+    library::{Library, Progress, RefreshSource, Source},
 };
 use serde_json::json;
 
@@ -38,22 +38,25 @@ fn consumer(name: &'static str) -> Command {
         .arg(required("region"))
 }
 
+fn desired(name: &'static str) -> Command {
+    consumer(name).arg(
+        Arg::new("scope")
+            .long("scope")
+            .default_value("vector")
+            .value_parser([
+                "vector",
+                "compact",
+                "silhouette",
+                "city",
+                "ground",
+                "scenery",
+                "detailed",
+            ]),
+    )
+}
+
 fn request(name: &'static str) -> Command {
-    consumer(name)
-        .arg(
-            Arg::new("scope")
-                .long("scope")
-                .default_value("vector")
-                .value_parser([
-                    "vector",
-                    "compact",
-                    "silhouette",
-                    "city",
-                    "ground",
-                    "scenery",
-                    "detailed",
-                ]),
-        )
+    desired(name)
         .arg(publisher())
         .arg(
             Arg::new("from-app")
@@ -65,6 +68,25 @@ fn request(name: &'static str) -> Command {
                 .args(["publisher", "from-app"])
                 .required(true),
         )
+}
+
+fn refresh_command() -> Command {
+    Command::new("refresh")
+        .about("Update an app's subscriptions at their saved detail levels")
+        .arg(required("app"))
+        .arg(publisher())
+        .arg(
+            Arg::new("offline")
+                .long("offline")
+                .action(clap::ArgAction::SetTrue)
+                .help("Discover complete signed maps from local apps without network access"),
+        )
+        .group(
+            ArgGroup::new("refresh-source")
+                .args(["publisher", "offline"])
+                .required(true),
+        )
+        .arg(transfer_limit().conflicts_with("offline"))
 }
 
 pub(crate) fn command() -> Command {
@@ -84,19 +106,22 @@ pub(crate) fn command() -> Command {
                 .help("Trusted region keys (defaults to keys under the library root)"),
         )
         .subcommand(route::command())
+        .subcommand(
+            desired("want")
+                .about("Remember a region and target tier without contacting a publisher"),
+        )
+        .subcommand(
+            Command::new("interests")
+                .arg(required("app"))
+                .about("Show desired tiers and active selections, including paused installs"),
+        )
         .subcommand(request("plan").about("Estimate incremental archive bytes without installing"))
         .subcommand(
             request("subscribe")
                 .about("Install or change a region and detail level")
                 .arg(transfer_limit().conflicts_with("from-app")),
         )
-        .subcommand(
-            Command::new("refresh")
-                .about("Update an app's subscriptions at their saved detail levels")
-                .arg(required("app"))
-                .arg(publisher().required(true))
-                .arg(transfer_limit()),
-        )
+        .subcommand(refresh_command())
         .subcommand(
             Command::new("list")
                 .arg(required("app"))
@@ -170,7 +195,8 @@ fn select_blocking(lib: &Library, args: &ArgMatches, plan_only: bool) -> Result<
         Source::Installed(arg(args, "from-app")?)
     };
     if !plan_only && let Some(&limit) = args.get_one::<u64>("transfer-bytes") {
-        return limited_blocking(lib, app, region, scope, source, limit).map(|_| ());
+        let progress = lib.sync_limited_blocking(app, region, scope, source, limit)?;
+        return progress_blocking(region, scope, &progress);
     }
     let plan = if plan_only {
         lib.plan_blocking(app, region, scope, source)?
@@ -180,21 +206,40 @@ fn select_blocking(lib: &Library, args: &ArgMatches, plan_only: bool) -> Result<
     output_blocking(&json!({"region":region, "scope":scope, "fits":plan.fits(), "plan":plan}))
 }
 
-fn limited_blocking(
-    lib: &Library,
-    app: &str,
-    region: &str,
-    scope: MapScope,
-    source: Source<'_>,
-    limit: u64,
-) -> Result<u64, CliError> {
-    let progress = lib.sync_limited_blocking(app, region, scope, source, limit)?;
+fn progress_blocking(region: &str, scope: MapScope, progress: &Progress) -> Result<(), CliError> {
     output_blocking(&json!({
         "region":region, "scope":scope, "complete":progress.next_bytes.is_none(),
         "transferred_bytes":progress.transferred_bytes, "next_bytes":progress.next_bytes,
         "plan":progress.plan
-    }))?;
-    Ok(limit - progress.transferred_bytes)
+    }))
+}
+
+fn refresh_blocking(lib: &Library, a: &ArgMatches) -> Result<(), CliError> {
+    let app = arg(a, "app")?;
+    let source = if a.get_flag("offline") {
+        RefreshSource::Shared
+    } else {
+        RefreshSource::Publisher(arg(a, "publisher")?)
+    };
+    let mut remaining = a
+        .get_one::<u64>("transfer-bytes")
+        .copied()
+        .unwrap_or(u64::MAX);
+    for target in lib.interests_blocking(app)? {
+        let region = &target.region;
+        let Some(result) = lib.refresh_blocking(app, region, source, remaining)? else {
+            continue;
+        };
+        if let Some(progress) = result.progress {
+            remaining -= progress.transferred_bytes;
+            progress_blocking(region, result.scope, &progress)?;
+        } else {
+            output_blocking(
+                &json!({"region":region,"scope":result.scope,"complete":false,"local_match":false,"transferred_bytes":0}),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn read_blocking(lib: &Library, args: &ArgMatches) -> Result<(), CliError> {
@@ -248,27 +293,14 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
     match m.subcommand() {
         Some(("route", a)) => route::run_blocking(&lib, a),
         Some((op @ ("plan" | "subscribe"), a)) => select_blocking(&lib, a, op == "plan"),
-        Some(("refresh", a)) => {
-            let app = arg(a, "app")?;
-            let source = Source::Publisher(arg(a, "publisher")?);
-            let mut allowance = a.get_one::<u64>("transfer-bytes").copied();
-            for sub in lib.subscriptions_blocking(app)? {
-                if let Some(limit) = allowance {
-                    allowance = Some(limited_blocking(
-                        &lib,
-                        app,
-                        &sub.region,
-                        sub.scope,
-                        source,
-                        limit,
-                    )?);
-                    continue;
-                }
-                let plan = lib.sync_blocking(app, &sub.region, sub.scope, source)?;
-                output_blocking(&json!({"region":sub.region, "scope":sub.scope, "plan":plan}))?;
-            }
-            Ok(())
+        Some(("refresh", a)) => refresh_blocking(&lib, a),
+        Some(("want", a)) => {
+            let (app, region) = (arg(a, "app")?, arg(a, "region")?);
+            let scope = crate::cmd_release::scope(a)?;
+            lib.set_interest_blocking(app, region, scope)?;
+            output_blocking(&json!({"app":app,"region":region,"scope":scope}))
         }
+        Some(("interests", a)) => output_blocking(&json!(lib.interests_blocking(arg(a, "app")?)?)),
         Some(("list", a)) => output_blocking(&json!(lib.subscriptions_blocking(arg(a, "app")?)?)),
         Some(("open", a)) => {
             let map = lib.open_blocking(arg(a, "app")?, arg(a, "region")?)?;

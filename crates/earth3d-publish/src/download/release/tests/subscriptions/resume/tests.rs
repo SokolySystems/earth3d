@@ -299,3 +299,48 @@ fn paused_bytes_never_authorize_an_update_after_publisher_revocation() {
     assert_eq!(status.subscriptions, 0);
     assert!(!f.stored().exists());
 }
+
+#[test]
+fn another_application_can_finish_an_indexed_transfer_without_changing_the_first_target() {
+    use crate::library::RefreshSource::{Publisher, Shared as Local};
+    let f = Shared::indexed();
+    let first = f.step(BYTES);
+    assert_eq!(first.next_bytes, Some(BYTES));
+    let root = f.site._temp.path();
+    let lib = Library::new(&root.join("library"), &root.join("keys"));
+    let target = lib.interests_blocking(SIM).unwrap().pop().unwrap();
+    assert!(target.pending && target.active.is_none());
+    lib.set_interest_blocking(BAG, REGION, Vector).unwrap();
+    let offline = || {
+        lib.refresh_blocking(BAG, REGION, Local, 0)
+            .unwrap()
+            .unwrap()
+            .progress
+    };
+    assert!(offline().is_none());
+    let finished = lib
+        .refresh_blocking(BAG, REGION, Publisher(&f.base), LENGTH - BYTES)
+        .unwrap()
+        .unwrap()
+        .progress
+        .unwrap();
+    assert_eq!(finished.transferred_bytes, LENGTH - BYTES);
+    assert_eq!(finished.plan.reused_bytes, BYTES);
+    assert!(lib.subscriptions_blocking(SIM).unwrap().is_empty());
+    assert!(lib.interests_blocking(SIM).unwrap()[0].pending);
+    fs::remove_dir_all(&f.site.dist).unwrap();
+    let adopted = lib
+        .refresh_blocking(SIM, REGION, Local, 0)
+        .unwrap()
+        .unwrap()
+        .progress
+        .unwrap();
+    assert_eq!(adopted.transferred_bytes, 0);
+    assert_eq!(adopted.plan.reused_bytes, LENGTH);
+    assert!(!lib.interests_blocking(SIM).unwrap()[0].pending);
+    let stats = lib.storage_blocking().unwrap();
+    assert_eq!(
+        (stats.stored_bytes, stats.partial_bytes, stats.subscriptions),
+        (LENGTH, 0, 2)
+    );
+}

@@ -93,7 +93,7 @@ pub(super) struct Update {
 }
 
 impl Library {
-    fn prepare_blocking(
+    pub(super) fn prepare_blocking(
         &self,
         app: &str,
         region: &str,
@@ -142,6 +142,26 @@ impl Library {
     ) -> Result<Update, PublishError> {
         let verified =
             receipt.verify_blocking(region, &self.keys(region), Admission::Update(None))?;
+        self.assess_verified_blocking(
+            slot,
+            receipt,
+            verified,
+            publisher,
+            objects,
+            (stored, quota_bytes),
+        )
+    }
+
+    pub(super) fn assess_verified_blocking(
+        &self,
+        slot: &Path,
+        receipt: Receipt,
+        verified: VerifiedMap,
+        publisher: Option<String>,
+        objects: &mut Objects,
+        (stored, quota_bytes): (u64, Option<u64>),
+    ) -> Result<Update, PublishError> {
+        let region = verified.manifest.region_id.as_str();
         check_revision_blocking(slot, &verified)?;
         let plan = Plan {
             revision: verified.revision(),
@@ -210,6 +230,8 @@ impl Library {
     /// Fetch at most `limit` archive payload bytes and pause before the next
     /// indivisible range. Repeat with the same selection to resume. The signed
     /// release is rechecked each time and is outside the payload allowance.
+    /// Once a publisher transfer is admitted the requested tier is saved
+    /// for [Self::refresh_blocking], even on a first-install interruption.
     ///
     /// # Errors
     ///
@@ -225,6 +247,16 @@ impl Library {
         let slot = self.slot_blocking(app, region)?;
         let _writer = self.writer_blocking()?;
         let update = self.prepare_blocking(app, region, scope, source)?;
+        self.apply_blocking(&slot, region, update, limit)
+    }
+
+    pub(super) fn apply_blocking(
+        &self,
+        slot: &Path,
+        region: &str,
+        update: Update,
+        limit: u64,
+    ) -> Result<Progress, PublishError> {
         if !update.plan.fits() {
             return Err(reject(format!(
                 "archive quota exceeded at {} bytes",
@@ -233,6 +265,12 @@ impl Library {
         }
         let objects = self.objects();
         create_dir_blocking(&objects)?;
+        // Do not authorize a later publisher download for a failed
+        // local-only adoption. Publisher transfers can pause before activation.
+        staging::validate_destination_blocking(slot, super::interest::FILE)?;
+        if update.publisher.is_some() && !update.complete() {
+            super::interest::save_blocking(slot, update.receipt.scope)?;
+        }
         let mut remaining = limit;
         let next_bytes = update.fetch_blocking(&objects, &mut remaining)?;
         if next_bytes.is_some() {
@@ -242,7 +280,8 @@ impl Library {
                 next_bytes,
             });
         }
-        update.activate_blocking(&slot, region, &self.keys(region))?;
+        update.activate_blocking(slot, region, &self.keys(region))?;
+        super::interest::clear_blocking(slot)?;
         Ok(Progress {
             plan: update.plan,
             transferred_bytes: limit - remaining,
@@ -252,6 +291,10 @@ impl Library {
 }
 
 impl Update {
+    pub(super) fn complete(&self) -> bool {
+        self.missing.is_empty()
+    }
+
     pub(super) fn into_request(
         self,
         costs: &mut std::collections::BTreeMap<String, u64>,

@@ -4,6 +4,7 @@
 //! application. Readers pin file handles and never acquire the update lock. Keep
 //! trust files, private data, bundled assets and disposable caches outside this root.
 
+mod interest;
 mod ranges;
 mod reader;
 pub mod route;
@@ -19,6 +20,7 @@ use super::installation::{self, Installed, io};
 use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject, staging};
 
 pub use super::archive::ArchiveProfile;
+pub use interest::{Interest, Refresh, RefreshSource};
 pub use reader::{LandmarkData, OpenMap};
 pub use storage::Storage;
 pub use update::{Plan, Progress, Source};
@@ -115,7 +117,7 @@ impl Library {
         installation::lock_blocking(&self.root)
     }
 
-    /// Return this client's desired regions and scopes without contacting a publisher.
+    /// Return this client's installed regions and scopes without contacting a publisher.
     /// Use [`Self::open_blocking`] to authenticate an actual rendering selection.
     ///
     /// # Errors
@@ -139,7 +141,7 @@ impl Library {
         Ok(subscriptions)
     }
 
-    /// Release only this application's reference. Objects remain until explicit purge.
+    /// Remove this application's target and selection. Objects remain until explicit purge.
     ///
     /// # Errors
     ///
@@ -148,8 +150,10 @@ impl Library {
         let dir = self.slot_blocking(app, region)?;
         let _writer = self.writer_blocking()?;
         let path = dir.join("manifest.json");
-        if selection_blocking(&dir, region)?.is_none() {
-            return Ok(false);
+        let active = selection_blocking(&dir, region)?.is_some();
+        let pending = interest::clear_blocking(&dir)?;
+        if !active {
+            return Ok(pending);
         }
         fs::remove_file(&path).map_err(|e| io(&path, e))?;
         Ok(true)

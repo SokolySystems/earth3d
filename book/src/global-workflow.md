@@ -139,13 +139,19 @@ Applications under one OS user can share a library. The CLI uses `~/Library/Appl
 ```bash
 earth3d library plan --app viewer --region example --scope compact --publisher dist
 earth3d library subscribe --app viewer --region example --scope compact --publisher dist
-earth3d library subscribe --app simulator --region example --scope vector --from-app viewer
+earth3d library want --app simulator --region example --scope vector
+earth3d library refresh --app simulator --offline
+earth3d library interests --app simulator
 earth3d library refresh --app viewer --publisher dist
 earth3d library status
 earth3d library remove --app viewer --region example
 earth3d library purge
 ```
 
-The publisher base contains `<region>/release.json` and its archives. A refresh checks saved selections at their existing detail levels. Only missing or damaged archives are transferred. A retry can reuse each completed archive. Local adoption with `--from-app` never contacts a publisher. Use `library quota --bytes <n>` to limit archive bytes across applications. Allow room for staging updates. The limit excludes control files and filesystem overhead. Removal drops one reference. Explicit purge unlinks only objects with no remaining references.
+Use `want` to save a target without downloading. `interests` shows pending requests alongside the active tiers that `list` reports. Offline refresh selects the newest complete, locally available revision accepted by the calling app’s trust policy for each target. A local miss keeps the current selection and target. Use `subscribe --from-app <app>` to choose a specific donor.
+
+The publisher base contains `<region>/release.json` and its archives. An admitted publisher transfer saves its requested tier before fetching missing payloads. To resume even a first install, repeat `refresh --app <app> --publisher <base> --transfer-bytes <n>`. The allowance covers all regions in the call. If a fresh allowance is below `next_bytes`, increase it to fit the next signed range or whole archive. Removal clears both the target and the active reference.
+
+Use `library quota --bytes <n>` to limit archive bytes across applications. Allow room for staging updates. The limit excludes control files and filesystem overhead. Explicit purge unlinks only objects with no remaining references.
 
 For native clients, create `earth3d_publish::library::Library::new(root, trust_dir)`. Call `open_blocking(app, region)` on an I/O worker once per map revision and share the returned `OpenMap`. Mount `documents()` at a local virtual origin, resolve exact archive paths with `archive_for_path`, and fill caller-owned buffers with `read_range_blocking(kind, offset, buffer)`. Display the attribution from `verified().manifest()`. Keep the snapshot for in-flight reads when switching revisions. The CLI equivalents `library open` and `library read` reopen and verify a selection per invocation.
