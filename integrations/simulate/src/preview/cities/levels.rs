@@ -4,38 +4,49 @@ use super::*;
 use earth3d_core::ArtifactKind;
 use pmtiles::{PmtError, PmtResult, TileCoord, TileId};
 
-use std::{collections::BTreeMap, ops::Range};
 type Sizes = [u64; 23];
 
-pub(in crate::preview) struct FootprintLevels(Sizes);
-
-impl FootprintLevels {
-    // Single-region previews open on a worker before the view has a device.
-    // As with release verification, finish all directory I/O before rendering.
-    pub(in crate::preview) fn inspect_blocking(
-        region: &Region,
-    ) -> Result<Option<Self>, PreviewError> {
-        let kind = ArtifactKind::Pmtiles;
-        let budget = ReadBudget::for_tier(CockpitDeviceTier::Handheld);
-        let (sizes, _) = inspect_blocking(&region.map, &budget, kind).map_err(|source| {
-            PreviewError::Directory {
-                region: region.map.verified().manifest().region_id.clone(),
-                kind,
-                source,
-            }
-        })?;
-        Ok(sizes.map(|mut sizes| {
-            for (z, n) in sizes.iter_mut().enumerate() {
-                if !region.map.has_vector_layer(kind, "buildings", z as u8) {
-                    *n = u64::MAX;
-                }
-            }
-            Self(sizes)
-        }))
-    }
-}
-
 impl Region {
+    // A large leaf hierarchy cannot establish tighter per-level bounds. Keep
+    // the normal transport checks and avoid fetching leaves during startup.
+    pub(in crate::preview) fn inspect_levels_blocking(&mut self) -> Result<(), PreviewError> {
+        let budget = ReadBudget::for_tier(CockpitDeviceTier::Handheld);
+        let mut levels = Box::<Levels>::default();
+        if !include_archive_blocking(&mut levels.vector, self, &budget, ArtifactKind::Pmtiles)? {
+            return Ok(());
+        }
+        // Optional mesh directory failures must not block a valid footprint view.
+        if self.mesh.is_some()
+            && include_archive_blocking(&mut levels.mesh, self, &budget, ArtifactKind::MeshPmtiles)
+                .is_err()
+        {
+            self.mesh = None;
+        }
+        self.levels = Some(levels);
+        Ok(())
+    }
+
+    pub(in crate::preview) fn regional_zoom(
+        &self,
+        format: BuildingFormat,
+        target: u8,
+        budget: &ReadBudget,
+        limit: Option<SceneryBudget>,
+    ) -> u8 {
+        let (Some(levels), Some(limit)) = (&self.levels, limit) else {
+            return target;
+        };
+        let kind = match format {
+            BuildingFormat::Mvt => ArtifactKind::Pmtiles,
+            BuildingFormat::Mlt => ArtifactKind::MeshPmtiles,
+        };
+        let lights = |z| self.map.has_vector_layer(kind, "street_lights", z);
+        levels
+            .select(format, target, budget, Some(limit))
+            .filter(|&z| z >= target && (!lights(target) || lights(z)))
+            .unwrap_or(target)
+    }
+
     pub(in crate::preview) fn otw_zoom(
         &self,
         dem: u8,
@@ -43,11 +54,11 @@ impl Region {
         budget: &ReadBudget,
     ) -> Result<Option<u8>, PreviewError> {
         let pinned = self.pinned_zoom(dem);
-        if let (Some(target), Some(levels)) = (pinned, &self.otw_levels) {
+        if let (Some(target), Some(levels)) = (pinned, &self.levels) {
             let limit = u64::from(budget.capacity_bytes()).min(transport::MAX_RANGE);
             // Allow two neighbouring tiles to share the pool during a turn.
             // A single indivisible tile may still use the entire allowance.
-            return prefer_small(&levels.0, target, limit, limit / 2)
+            return prefer_small(&levels.vector, target, limit, limit / 2)
                 .map(Some)
                 .ok_or_else(|| PreviewError::RangeLimit {
                     region: self.map.verified().manifest().region_id.clone(),
@@ -66,14 +77,13 @@ impl Region {
 }
 
 #[derive(Default)]
-pub(super) struct Levels {
+pub(in crate::preview) struct Levels {
     vector: Sizes,
     mesh: Sizes,
-    payloads: BTreeMap<(String, bool), Range<u64>>,
 }
 
 impl Levels {
-    pub(super) fn include_blocking(
+    pub(in crate::preview) fn include_blocking(
         &mut self,
         r: &Region,
         budget: &ReadBudget,
@@ -82,35 +92,40 @@ impl Levels {
             (ArtifactKind::Pmtiles, &mut self.vector),
             (ArtifactKind::MeshPmtiles, &mut self.mesh),
         ] {
-            let Some(profile) = r.map.profile(kind) else {
-                continue;
-            };
-            let (actual, payload) = inspect_blocking(&r.map, budget, kind).map_err(|source| {
-                PreviewError::Directory {
-                    region: r.map.verified().manifest().region_id.clone(),
-                    kind,
-                    source,
-                }
-            })?;
-            self.payloads.insert(
-                (r.release_id().to_owned(), kind == ArtifactKind::MeshPmtiles),
-                payload,
-            );
-            for (z, peak) in sizes.iter_mut().enumerate() {
-                let supported = match kind {
-                    ArtifactKind::Pmtiles => r.map.has_vector_layer(kind, "buildings", z as u8),
-                    _ => (profile.min_zoom..=profile.max_zoom).contains(&(z as u8)),
-                };
-                let size = actual
-                    .as_ref()
-                    .and_then(|a| a.get(z).copied())
-                    .or(profile.max_tile_bytes);
-                let required = size.filter(|&n| supported && n > 0).unwrap_or(u64::MAX);
-                *peak = (*peak).max(required);
-            }
+            include_archive_blocking(sizes, r, budget, kind)?;
         }
         Ok(())
     }
+}
+
+fn include_archive_blocking(
+    sizes: &mut Sizes,
+    r: &Region,
+    budget: &ReadBudget,
+    kind: ArtifactKind,
+) -> Result<bool, PreviewError> {
+    let Some(profile) = r.map.profile(kind) else {
+        return Ok(false);
+    };
+    let actual =
+        inspect_blocking(&r.map, budget, kind).map_err(|source| PreviewError::Directory {
+            region: r.map.verified().manifest().region_id.clone(),
+            kind,
+            source,
+        })?;
+    for (z, peak) in sizes.iter_mut().enumerate() {
+        let supported = match kind {
+            ArtifactKind::Pmtiles => r.map.has_vector_layer(kind, "buildings", z as u8),
+            _ => (profile.min_zoom..=profile.max_zoom).contains(&(z as u8)),
+        };
+        let size = actual
+            .as_ref()
+            .and_then(|a| a.get(z).copied())
+            .or(profile.max_tile_bytes);
+        let required = size.filter(|&n| supported && n > 0).unwrap_or(u64::MAX);
+        *peak = (*peak).max(required);
+    }
+    Ok(actual.is_some())
 }
 
 impl RouteCities {
@@ -130,9 +145,21 @@ impl RouteCities {
         budget: &ReadBudget,
         limit: Option<SceneryBudget>,
     ) -> Option<u8> {
+        self.levels.select(format, target, budget, limit)
+    }
+}
+
+impl Levels {
+    fn select(
+        &self,
+        format: BuildingFormat,
+        target: u8,
+        budget: &ReadBudget,
+        limit: Option<SceneryBudget>,
+    ) -> Option<u8> {
         let sizes = match format {
-            BuildingFormat::Mvt => &self.levels.vector,
-            BuildingFormat::Mlt => &self.levels.mesh,
+            BuildingFormat::Mvt => &self.vector,
+            BuildingFormat::Mlt => &self.mesh,
         };
         let cap = u64::from(budget.capacity_bytes()).min(transport::MAX_RANGE);
         match limit {
@@ -144,18 +171,6 @@ impl RouteCities {
                 transport::pacing::allowance(b) / transport::pacing::expansion(format),
             ),
         }
-    }
-
-    pub(super) fn payload(
-        &self,
-        r: &Region,
-        format: BuildingFormat,
-    ) -> Result<Range<u64>, PreviewError> {
-        self.levels
-            .payloads
-            .get(&(r.release_id().to_owned(), format == BuildingFormat::Mlt))
-            .cloned()
-            .ok_or(PreviewError::Levels)
     }
 }
 
@@ -189,16 +204,11 @@ fn inspect_blocking(
     map: &OpenMap,
     budget: &ReadBudget,
     kind: ArtifactKind,
-) -> PmtResult<(Option<Sizes>, Range<u64>)> {
+) -> PmtResult<Option<Sizes>> {
     let directory = transport::reader_blocking(map, budget, kind)?;
     let header = directory.get_header();
-    let offset = header.data_offset();
-    let payload = offset
-        ..offset
-            .checked_add(header.data_length())
-            .ok_or(PmtError::InvalidEntry)?;
     if header.leaf_length() != 0 {
-        return Ok((None, payload));
+        return Ok(None);
     }
     let mut sizes = Sizes::default();
     for entry in directory.entries() {
@@ -210,7 +220,7 @@ fn inspect_blocking(
             entry.length(),
         )?;
     }
-    Ok((Some(sizes), payload))
+    Ok(Some(sizes))
 }
 
 fn record(sizes: &mut Sizes, start: u64, run: u32, length: u32) -> PmtResult<()> {

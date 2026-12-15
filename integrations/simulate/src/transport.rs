@@ -21,7 +21,7 @@ pub(super) struct Offline {
     pub(super) catalog: CatalogTileLoader,
     pub(super) map: Arc<OpenMap>,
     pub(super) archive: String,
-    pub(super) gate: Option<pacing::Gate>,
+    pub(super) gate: Option<pacing::Sender>,
     pub(super) street_archive: Option<String>,
 }
 
@@ -48,8 +48,14 @@ impl HttpClient for Offline {
             .strip_prefix("https://sim.earth3d")
             .and_then(|path| self.map.archive_for_path(path))
             .ok_or_else(missing)?;
-        if let Some(gate) = &self.gate {
-            gate.wait(range).await?;
+        if let Some(sender) = &self.gate {
+            let format = match kind {
+                ArtifactKind::MeshPmtiles => crate::BuildingFormat::Mlt,
+                ArtifactKind::Pmtiles => crate::BuildingFormat::Mvt,
+                _ => return Err(missing()),
+            };
+            let payload = self.map.tile_payload(kind).ok_or_else(missing)?;
+            sender.gate(format, payload).wait(range).await?;
         }
         let map = Arc::clone(&self.map);
         let worker = tokio::runtime::Handle::try_current().map_err(SourceFetchError::temporary)?;

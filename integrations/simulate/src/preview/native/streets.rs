@@ -74,6 +74,7 @@ impl Region {
             Source::Footprints(zoom) => {
                 let mut spec = self.source.clone();
                 if let Some(fields) = spec.as_object_mut() {
+                    fields.insert("tiles".into(), json!([regional::STREETS]));
                     fields.insert("minzoom".into(), zoom.into());
                     fields.insert("maxzoom".into(), zoom.into());
                 }

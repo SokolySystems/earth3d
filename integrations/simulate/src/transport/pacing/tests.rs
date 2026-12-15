@@ -25,9 +25,9 @@ fn payload(length: u64) -> ByteRange {
 
 #[test]
 fn metadata_bypasses_and_cancelled_reads_cost_nothing() {
-    let (mut c, s) = Controller::new(BuildingFormat::Mvt);
-    let a = s.gate(100..200);
-    let b = s.gate(100..500);
+    let (mut c, s) = Controller::new();
+    let a = s.gate(BuildingFormat::Mvt, 100..200);
+    let b = s.gate(BuildingFormat::Mvt, 100..500);
     assert!(poll(Box::pin(a.wait(payload(10))).as_mut()).is_ready());
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
     for offset in [0, 99, 200] {
@@ -68,9 +68,9 @@ fn metadata_bypasses_and_cancelled_reads_cost_nothing() {
 
 #[test]
 fn repeated_overages_allow_indivisible_tiles_and_shutdown_wakes_waiters() {
-    let (mut c, s) = Controller::new(BuildingFormat::Mlt);
+    let (mut c, s) = Controller::new();
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
-    let gate = s.gate(100..500);
+    let gate = s.gate(BuildingFormat::Mlt, 100..500);
     let mut large = Box::pin(gate.wait(payload(21)));
     let mut small = Box::pin(gate.wait(payload(2)));
     assert!(poll(large.as_mut()).is_pending());
@@ -107,9 +107,9 @@ fn city_expansion_reserves_one_more_submission_then_expires() {
 }
 
 fn check_spacing(format: BuildingFormat, length: u64) {
-    let (mut c, s) = Controller::new(format);
+    let (mut c, s) = Controller::new();
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
-    let gate = s.gate(100..500);
+    let gate = s.gate(format, 100..500);
     let mut first = Box::pin(gate.wait(payload(length)));
     let mut second = Box::pin(gate.wait(payload(length)));
     assert!(poll(first.as_mut()).is_pending());
@@ -127,8 +127,8 @@ fn check_spacing(format: BuildingFormat, length: u64) {
 
 #[test]
 fn read_credit_tracks_presentation_time_and_never_charges_cancellation() {
-    let (mut c, s) = Controller::new(BuildingFormat::Mlt);
-    let gate = s.gate(100..200);
+    let (mut c, s) = Controller::new();
+    let gate = s.gate(BuildingFormat::Mlt, 100..200);
     let policy = CityStreaming {
         bytes_per_second: std::num::NonZeroU64::new(4),
         prioritize_view: false,
@@ -162,12 +162,12 @@ fn read_credit_tracks_presentation_time_and_never_charges_cancellation() {
 
 #[test]
 fn idle_credit_is_bounded_and_disabling_releases_the_queue() {
-    let (mut c, s) = Controller::new(BuildingFormat::Mlt);
+    let (mut c, s) = Controller::new();
     c.configure(CityStreaming {
         bytes_per_second: std::num::NonZeroU64::new(40),
         prioritize_view: false,
     });
-    let gate = s.gate(100..200);
+    let gate = s.gate(BuildingFormat::Mlt, 100..200);
     c.advance(None, 0, Duration::ZERO, [None, None]);
     let mut first = Box::pin(gate.wait(payload(10)));
     let mut second = Box::pin(gate.wait(payload(1)));
@@ -179,4 +179,38 @@ fn idle_credit_is_bounded_and_disabling_releases_the_queue() {
     c.configure(CityStreaming::default());
     c.advance(None, 0, Duration::MAX, [None, None]);
     assert!(matches!(poll(second.as_mut()), Poll::Ready(Ok(()))));
+}
+
+#[test]
+fn mesh_and_fallback_streets_share_one_queue_with_distinct_costs() {
+    let (mut c, s) = Controller::new();
+    let step = |c: &mut Controller| c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    step(&mut c);
+    let mesh = s.gate(BuildingFormat::Mlt, 100..500);
+    let street = s.gate(BuildingFormat::Mvt, 200..600);
+    let mut building = Box::pin(mesh.wait(payload(12)));
+    let mut lamps = Box::pin(street.wait(ByteRange {
+        offset: 200,
+        length: 5,
+    }));
+    assert!(poll(building.as_mut()).is_pending());
+    // The same offset is a directory read in the separate footprint file.
+    assert!(matches!(
+        poll(Box::pin(street.wait(payload(7))).as_mut()),
+        Poll::Ready(Ok(()))
+    ));
+    assert!(poll(lamps.as_mut()).is_pending());
+    step(&mut c);
+    assert!(matches!(poll(building.as_mut()), Poll::Ready(Ok(()))));
+    assert_eq!(c.last.estimated_bytes, 12 * 16);
+    assert_eq!(c.last.metadata_bytes, 7);
+    assert_eq!(c.last.waiting, 1);
+    step(&mut c);
+    assert!(c.last.spacing);
+    assert!(poll(lamps.as_mut()).is_pending());
+    step(&mut c);
+    assert!(matches!(poll(lamps.as_mut()), Poll::Ready(Ok(()))));
+    assert_eq!(c.last.estimated_bytes, 5 * 32);
+    assert_eq!(c.last.payload_bytes, 17);
+    assert_eq!(c.waiting(), 0);
 }

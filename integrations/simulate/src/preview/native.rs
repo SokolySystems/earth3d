@@ -12,6 +12,7 @@ mod cities;
 pub(super) mod lighting;
 mod mount;
 use mount::Mount;
+mod regional;
 mod stereo;
 mod streets;
 use earth3d_maplibre as windows;
@@ -144,22 +145,22 @@ impl Region {
     fn native_style(
         &self,
         format: BuildingFormat,
-        tier: CockpitDeviceTier,
+        zoom: Option<u8>,
         endpoints: &SceneryEndpoints,
     ) -> Result<(Style, String), PreviewError> {
         if format == BuildingFormat::Mvt {
             let layer = self.extrusions(self.has_vector_windows());
-            let zoom = self.footprint_zoom(tier, endpoints.dem_maxzoom);
-            let style = self.vector_style(endpoints, layer, None, zoom)?;
+            let style =
+                self.vector_style(endpoints, layer, Some(regional::BUILDINGS.into()), zoom)?;
             return Ok((style, self.archive.clone()));
         }
         let (archive, profile) = self.mesh.as_ref().ok_or_else(|| {
             PreviewError::Buildings(self.map.verified().manifest().region_id.clone())
         })?;
         let manifest = self.map.verified().manifest();
-        let zoom = mesh_zoom(profile);
+        let zoom = zoom.unwrap_or_else(|| mesh_zoom(profile));
         let source = json!({
-            "type":"vector", "tiles":[format!("pmtiles://{archive}/{{z}}/{{x}}/{{y}}")],
+            "type":"vector", "tiles":[regional::BUILDINGS],
             "minzoom":zoom,"maxzoom":zoom,
             "bounds":manifest.bounds,"attribution":manifest.attribution,
         });
@@ -179,31 +180,54 @@ impl Region {
         scenery: Arc<CatalogScenery>,
         options: NativeOptions,
     ) -> Result<NativeScenery, PreviewError> {
+        self.native_scenery_with_budget(gpu, workers, size, scenery, options, None)
+    }
+
+    /// Choose a full-detail tile level before creating the renderer, then pace
+    /// uploads using the same target. A tile can exceed the soft upload limit.
+    /// Changing the target later only changes admission, not the mounted zoom.
+    pub fn native_scenery_with_budget(
+        &self,
+        gpu: HostGpu,
+        workers: Handle,
+        size: [u32; 2],
+        scenery: Arc<CatalogScenery>,
+        options: NativeOptions,
+        limit: Option<SceneryBudget>,
+    ) -> Result<NativeScenery, PreviewError> {
         let format = self.select_format(&options)?;
-        let tier = options.tier;
         let budget = &options.budget;
         let endpoints = catalog_endpoints(&scenery);
-        let (mut style, archive) = self.native_style(format, tier, &endpoints)?;
+        let target = match format {
+            BuildingFormat::Mvt => self.footprint_zoom(options.tier, endpoints.dem_maxzoom),
+            BuildingFormat::Mlt => self.mesh.as_ref().map(|(_, p)| mesh_zoom(p)),
+        };
+        let zoom = target.map(|z| self.regional_zoom(format, z, budget, limit));
+        let (mut style, archive) = self.native_style(format, zoom, &endpoints)?;
         lighting::configure(&mut style)?;
         let streets = self.add_streets(&mut style, format, budget, endpoints.dem_maxzoom)?;
+        let (controller, sender) = transport::pacing::Controller::new();
         let loader = transport::Offline {
             budget: budget.clone(),
             catalog: CatalogTileLoader::new(scenery.clone()),
             map: self.map.clone(),
             archive,
-            gate: None,
+            gate: Some(sender),
             street_archive: matches!(streets, streets::Source::Footprints(_))
                 .then(|| self.archive.clone()),
         };
-        Mount {
+        let mut map = Mount {
             style,
-            loader: SharedLoader::new(loader),
+            loader: regional::loader(loader),
             format,
             bounds: self.map.verified().manifest().bounds,
             windows: self.has_vector_windows(),
             streets: streets != streets::Source::Disabled,
         }
-        .create(gpu, workers, size, scenery, options)
+        .create(gpu, workers, size, scenery, options)?;
+        map.pacer = Some(controller);
+        map.set_scenery_budget(limit);
+        Ok(map)
     }
 }
 

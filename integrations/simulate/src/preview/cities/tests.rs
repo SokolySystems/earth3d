@@ -100,7 +100,7 @@ fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
     };
     use maplibre::io::source_client::ByteRange;
     use std::task::{Context, Waker};
-    let (mut c, s) = Controller::new(BuildingFormat::Mvt);
+    let (mut c, s) = Controller::new();
     c.configure(CityStreaming {
         prioritize_view: true,
         bytes_per_second: std::num::NonZeroU64::new(4),
@@ -109,7 +109,7 @@ fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
     let step =
         |c: &mut Controller, ms| c.advance(None, 0, Duration::from_millis(ms), [None, Some(&eye)]);
     let mut cx = Context::from_waker(Waker::noop());
-    let gate = s.gate(100..200);
+    let gate = s.gate(BuildingFormat::Mvt, 100..200);
     let fetch = |lon, lat| {
         let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, 15);
         Box::pin(TILE.scope(

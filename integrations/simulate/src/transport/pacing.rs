@@ -15,7 +15,7 @@ use std::{
 pub use stream::CityStreaming;
 use tokio::sync::{mpsc, oneshot};
 
-/// Building payloads released ahead of a native route submission. Decoding
+/// Building payloads released ahead of a native scenery submission. Decoding
 /// is asynchronous. See SceneryStats for actual GPU writes across both eyes.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CityAdmission {
@@ -90,25 +90,25 @@ struct Traffic {
 pub(crate) struct Sender {
     tx: mpsc::Sender<Request>,
     traffic: Arc<Traffic>,
-    factor: u64,
 }
 
-#[derive(Clone)]
-pub(crate) struct Gate {
-    sender: Sender,
+pub(crate) struct Gate<'a> {
+    sender: &'a Sender,
+    factor: u64,
     payload: Range<u64>,
 }
 
 impl Sender {
-    pub(crate) fn gate(&self, payload: Range<u64>) -> Gate {
+    pub(crate) fn gate(&self, format: BuildingFormat, payload: Range<u64>) -> Gate<'_> {
         Gate {
-            sender: self.clone(),
+            sender: self,
+            factor: expansion(format),
             payload,
         }
     }
 }
 
-impl Gate {
+impl Gate<'_> {
     pub(crate) async fn wait(&self, range: ByteRange) -> Result<(), SourceFetchError> {
         let traffic = &self.sender.traffic;
         if !self.payload.contains(&range.offset) {
@@ -120,7 +120,7 @@ impl Gate {
             return Ok(());
         }
         let (ready, rx) = oneshot::channel();
-        let bytes = range.length.saturating_mul(self.sender.factor);
+        let bytes = range.length.saturating_mul(self.factor);
         let closed = || SourceFetchError::temporary(std::io::Error::other("city view closed"));
         self.sender
             .tx
@@ -148,13 +148,12 @@ pub(crate) struct Controller {
 }
 
 impl Controller {
-    pub(crate) fn new(format: BuildingFormat) -> (Self, Sender) {
+    pub(crate) fn new() -> (Self, Sender) {
         let (tx, rx) = mpsc::channel(MAX_PENDING);
         let traffic = Arc::new(Traffic::default());
         let sender = Sender {
             tx,
             traffic: traffic.clone(),
-            factor: expansion(format),
         };
         (
             Self {

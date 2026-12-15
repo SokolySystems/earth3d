@@ -5,8 +5,7 @@ mod levels;
 use super::*;
 use earth3d_core::{GeoBbox, ground::Window};
 use earth3d_publish::{download::release::MapScope, library::route::Report};
-pub(super) use levels::FootprintLevels;
-use levels::Levels;
+pub(super) use levels::Levels;
 use maplibre::io::source_client::{HttpClient, SourceFetchError};
 
 /// Ground and optional cities pinned to a single offline flight selection.
@@ -251,9 +250,7 @@ impl RouteCities {
                 catalog: CatalogTileLoader::new(scenery.clone()),
                 map: r.map.clone(),
                 archive: archive.clone(),
-                gate: sender
-                    .map(|s| self.payload(r, format).map(|p| s.gate(p)))
-                    .transpose()?,
+                gate: sender.cloned(),
                 street_archive: None,
             };
             packs.push(Pack {

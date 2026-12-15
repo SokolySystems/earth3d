@@ -112,7 +112,7 @@ pub struct Region {
     otw_street_limit: Option<u64>,
     otw_roads: bool,
     otw_windows: bool,
-    otw_levels: Option<cities::FootprintLevels>,
+    levels: Option<Box<cities::Levels>>,
 }
 
 impl Region {
@@ -126,7 +126,7 @@ impl Region {
             .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
             .is_some()
         {
-            snapshot.otw_levels = cities::FootprintLevels::inspect_blocking(&snapshot)?;
+            snapshot.inspect_levels_blocking()?;
         }
         Ok(snapshot)
     }
@@ -190,7 +190,7 @@ impl Region {
             otw_street_limit: None,
             otw_roads: false,
             otw_windows: false,
-            otw_levels: None,
+            levels: None,
         })
     }
 

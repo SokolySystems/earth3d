@@ -93,7 +93,7 @@ impl RouteCities {
         if streets {
             streets::add_layer(&mut style, "earth3d")?;
         }
-        let (controller, sender) = transport::pacing::Controller::new(format);
+        let (controller, sender) = transport::pacing::Controller::new();
         let mut map = Mount {
             style,
             loader: self.loader(&scenery, &options.budget, format, zoom, Some(&sender))?,
@@ -110,8 +110,8 @@ impl RouteCities {
 }
 
 impl NativeScenery {
-    /// Configure route payload scheduling independently of GPU limits.
-    /// Returns false for a single-region view without a route queue.
+    /// Configure single-region or route payload scheduling independently of GPU limits.
+    /// Returns whether a scheduler is attached.
     /// Changes apply on the next submission and leave in-flight reads alone.
     pub fn set_city_streaming(&mut self, policy: crate::CityStreaming) -> bool {
         let Some(pacer) = self.pacer.as_mut() else {
@@ -122,7 +122,7 @@ impl NativeScenery {
         true
     }
 
-    /// Estimated building work released before the last route submission.
+    /// Estimated building work released before the last scenery submission.
     /// Unscheduled requests bypass the queue and are excluded from the count.
     #[must_use]
     pub fn city_admission(&self) -> Option<crate::CityAdmission> {
