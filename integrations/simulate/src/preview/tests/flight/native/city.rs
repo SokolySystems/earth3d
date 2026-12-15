@@ -2,6 +2,8 @@
 use super::super::weather::conditions;
 use super::*;
 
+mod drapes;
+
 const SIZE: [u32; 2] = [1280, 720];
 
 #[derive(Clone, Copy)]
@@ -157,7 +159,7 @@ fn city_replay() {
         if region.select_format(&options).unwrap() != preferred {
             continue;
         }
-        let (metrics, night) = capture(&gpu, pose, &out, || {
+        let create = || {
             region
                 .native_scenery(
                     gpu.clone(),
@@ -167,7 +169,14 @@ fn city_replay() {
                     options.clone(),
                 )
                 .unwrap()
-        });
+        };
+        let (mut metrics, night) = capture(&gpu, pose, &out, create);
+        if std::env::var("SIMULATE_CHECK_DRAPES").as_deref() == Ok("1") {
+            assert_eq!(ground["source"], "pmtiles");
+            assert!(ground["imagery_tiles"].as_u64().unwrap() > 0);
+            assert!(matches!(native_tier(), CockpitDeviceTier::Desktop));
+            metrics["drapes"] = drapes::replay(create(), &gpu, pose, &out);
+        }
         report["formats"][format!("{preferred:?}")] = metrics;
         if let Some(pixels) = vector.as_deref() {
             report["night_format_difference_pixels"] = json!(difference(pixels, &night));
@@ -186,5 +195,8 @@ fn city_replay() {
     }
     for metrics in report["formats"].as_object().unwrap().values() {
         verify_city(metrics);
+        if metrics["drapes"].is_object() {
+            drapes::verify(&metrics["drapes"]);
+        }
     }
 }

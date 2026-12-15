@@ -384,6 +384,16 @@ impl NativeScenery {
         stats
     }
 
+    /// Visible terrain textures still loading or queued for repaint on the
+    /// primary view. The second eye reuses that coverage. A host can defer
+    /// a still capture until this settles without blocking the flight loop.
+    /// Zero before the first render and for permanent ancestor fallbacks.
+    pub fn pending_drapes(&self) -> Result<usize, MapAdapterError> {
+        self.map
+            .view_slot_pending_drapes(self.slot)
+            .map_err(|source| MapAdapterError::MultiView { source })
+    }
+
     /// Archive activity across views sharing this budget.
     #[must_use]
     pub fn read_stats(&self) -> ReadStats {
