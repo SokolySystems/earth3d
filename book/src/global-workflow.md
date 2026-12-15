@@ -143,7 +143,9 @@ earth3d publish-release --delivery-dir snapshot-example --trust keys/example.jso
 
 The second command verifies the local snapshot and prints the planned keys offline. Add `--apply` to publish using `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` with list, read and write access. The publisher checks the current signed revision, uploads missing or changed objects, then replaces `earth3d/example/release.json`. Keep older objects available for clients finishing downloads. The command never deletes them. Serialize publishers externally because the version check and final write are separate operations.
 
-Point library clients at the direct HTTPS prefix, such as `https://cdn.example.com/earth3d`. Configure the CDN to revalidate `release.json`, honor byte ranges and preserve archive bytes. The library rejects redirects. Keep one `Library` instance for the session to reuse connections.
+Point library clients at the direct HTTPS prefix, such as `https://cdn.example.com/earth3d`. Configure the CDN to revalidate `release.json`, honor byte ranges and preserve archive bytes. The library rejects redirects. Keep one `Library` instance for the session to reuse connections and revalidate signed metadata with ETags. The client checks signatures, trust and expiry on reuse.
+
+Add `--traffic` to `earth3d library` to write a JSON summary to stderr while keeping stdout available for data. Supply both `--usd-per-million-gets` and `--usd-per-gb` (decimal GB) to estimate delivery cost. Add `--flight-hours` for cost per hour. The CLI reports one command and `Library::delivery_traffic()` covers one library instance. Estimates use logical publisher GETs and body bytes read, including partial reads. Mirror traffic is reported separately. Headers, internal retries, unread bytes, storage, free tiers and origin charges are outside this estimate.
 
 ### Bundled Earth
 

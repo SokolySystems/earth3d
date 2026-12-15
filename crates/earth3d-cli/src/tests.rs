@@ -210,3 +210,36 @@ fn library_status_can_scope_usage_without_changing_the_global_default() {
     assert!(parse(&["library", "status", "--app", "simulate"]).is_ok());
     assert!(parse(&["library", "status", "--app"]).is_err());
 }
+
+#[test]
+fn delivery_pricing_needs_both_rates_and_explicit_reporting() {
+    let args = ["library", "status"];
+    let parse_with = |extra: &[&str]| parse(&[&args[..], extra].concat());
+    let prices = [
+        "--traffic",
+        "--usd-per-gb",
+        "0.05",
+        "--usd-per-million-gets",
+        "2",
+    ];
+    assert!(parse_with(&["--traffic"]).is_ok());
+    assert!(parse_with(&prices).is_ok());
+    assert!(parse_with(&prices[1..]).is_err());
+    assert!(parse_with(&prices[..3]).is_err());
+    assert!(parse_with(&["--traffic", "--usd-per-million-gets", "1"]).is_err());
+    assert!(parse_with(&["--traffic", "--flight-hours", "1"]).is_err());
+    assert!(parse_with(&[&prices[..], &["--flight-hours", "0.4"]].concat()).is_ok());
+    for n in ["-1", "NaN", "inf", "0"] {
+        assert!(parse_with(&[&prices[..], &["--flight-hours", n]].concat()).is_err());
+    }
+    assert!(
+        parse_with(&[
+            "--traffic",
+            "--usd-per-gb",
+            "NaN",
+            "--usd-per-million-gets",
+            "2"
+        ])
+        .is_err()
+    );
+}

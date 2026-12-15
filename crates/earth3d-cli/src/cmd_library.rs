@@ -1,6 +1,7 @@
 //! Application-scoped selection and explicit maintenance of shared offline maps.
 
 mod route;
+mod traffic;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -91,6 +92,7 @@ fn refresh_command() -> Command {
 
 pub(crate) fn command() -> Command {
     Command::new("library")
+        .args(traffic::args())
         .about("Manage this user's shared library of signed offline maps")
         .subcommand_required(true)
         .arg(
@@ -298,10 +300,19 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
         .ok_or_else(|| CliError::Arg("cannot locate user data directory, supply --root".into()))?;
     let keys = opt_path(m, "trust-dir").unwrap_or_else(|| root.join("keys"));
     let lib = Library::new(&root, &keys);
+    let result = dispatch_blocking(m, &lib);
+    if m.get_flag("traffic") {
+        let report = traffic::report_blocking(m, lib.delivery_traffic());
+        return result.and(report);
+    }
+    result
+}
+
+fn dispatch_blocking(m: &ArgMatches, lib: &Library) -> Result<(), CliError> {
     match m.subcommand() {
-        Some(("route", a)) => route::run_blocking(&lib, a),
-        Some((op @ ("plan" | "subscribe"), a)) => select_blocking(&lib, a, op == "plan"),
-        Some(("refresh", a)) => refresh_blocking(&lib, a),
+        Some(("route", a)) => route::run_blocking(lib, a),
+        Some((op @ ("plan" | "subscribe"), a)) => select_blocking(lib, a, op == "plan"),
+        Some(("refresh", a)) => refresh_blocking(lib, a),
         Some(("want", a)) => {
             let (app, region) = (arg(a, "app")?, arg(a, "region")?);
             let scope = crate::cmd_release::scope(a)?;
@@ -317,7 +328,7 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
                 &json!({"release_id": info.id(), "revision":info.revision(), "manifest":info.manifest(), "landmarks":map.landmark_ids().collect::<Vec<_>>(), "documents":map.documents()?}),
             )
         }
-        Some(("read", a)) => read_blocking(&lib, a),
+        Some(("read", a)) => read_blocking(lib, a),
         Some(("remove", a)) => {
             let removed = lib.remove_blocking(arg(a, "app")?, arg(a, "region")?)?;
             output_blocking(&json!({"removed":removed}))
