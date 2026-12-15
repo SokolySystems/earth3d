@@ -66,8 +66,6 @@ fn append_explicit_lod2(
     let mut vert_cache: std::collections::HashMap<Lod2VertKey, u32> =
         std::collections::HashMap::new();
     let mut flat_top_y = f32::NEG_INFINITY;
-    let mut flat_sum_xz = [0.0_f32; 2];
-    let mut flat_count = 0_u32;
 
     for (tri, &kind) in lod2.triangles.iter().zip(lod2.surface_kinds.iter()) {
         if kind == MeshSurfaceKind::Ground {
@@ -93,13 +91,8 @@ fn append_explicit_lod2(
         } else {
             [normal.x, normal.y, normal.z]
         };
-        if kind == MeshSurfaceKind::Roof && normal.y > 0.92 {
-            track_flat_roof(
-                &mut flat_top_y,
-                &mut flat_sum_xz,
-                &mut flat_count,
-                [p0, p1, p2],
-            );
+        if kind == MeshSurfaceKind::Roof {
+            flat_top_y = flat_top_y.max(p0.y).max(p1.y).max(p2.y);
         }
         let is_wall = kind == MeshSurfaceKind::Wall || normal.y.abs() < 0.52;
         let (rgba, tangent) = lod2_surface_style(rec, facade, wall_alpha, kind, normal, is_wall);
@@ -116,25 +109,8 @@ fn append_explicit_lod2(
             kind,
         );
     }
-    if flat_count > 0 && flat_top_y > base_y_local + 20.0 {
-        let cx = flat_sum_xz[0] / (flat_count as f32);
-        let cz = flat_sum_xz[1] / (flat_count as f32);
-        append_rooftop_superstructures(rec, origin, flat_top_y, Some([cx, cz]), feature_id, mesh);
-    }
-}
-
-fn track_flat_roof(flat_top_y: &mut f32, sum_xz: &mut [f32; 2], count: &mut u32, pts: [Vec3; 3]) {
-    let tri_y = (pts[0].y + pts[1].y + pts[2].y) / 3.0;
-    let cx = (pts[0].x + pts[1].x + pts[2].x) / 3.0;
-    let cz = (pts[0].z + pts[1].z + pts[2].z) / 3.0;
-    if tri_y > *flat_top_y + 0.5 {
-        *flat_top_y = tri_y;
-        *sum_xz = [cx, cz];
-        *count = 1;
-    } else if (tri_y - *flat_top_y).abs() <= 0.5 {
-        sum_xz[0] += cx;
-        sum_xz[1] += cz;
-        *count = count.wrapping_add(1);
+    if flat_top_y > base_y_local + 20.0 {
+        append_rooftop_superstructures(rec, origin, flat_top_y, None, feature_id, mesh);
     }
 }
 
@@ -297,6 +273,7 @@ fn append_procedural_building(
     append_skirt_and_walls(
         rec, &ext_en, &holes_en, ground_y, base_y, eave_y, wall_rgba, feature_id, mesh,
     );
+    let start = mesh.indices.len();
     append_roof_geometry(
         &ext_en,
         &holes_en,
@@ -308,7 +285,9 @@ fn append_procedural_building(
         feature_id,
         mesh,
     );
-    append_rooftop_superstructures(rec, origin, top_y, None, feature_id, mesh);
+    if mesh.indices.len() > start {
+        append_rooftop_superstructures(rec, origin, eave_y, None, feature_id, mesh);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

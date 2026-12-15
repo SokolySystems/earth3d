@@ -3,16 +3,18 @@
 
 use earth3d_core::{
     BuildingRecord, FACADE_STYLE_COMMERCIAL_GLASS, FACADE_STYLE_LANDMARK_STONE,
-    FACADE_STYLE_RESIDENTIAL_BRICK, MeshSurfaceKind, RoofShape, geodetic_to_enu,
-    style::RegionArchetype,
+    FACADE_STYLE_RESIDENTIAL_BRICK, RoofShape, style::RegionArchetype,
 };
 use glam::Vec3;
+
+mod support;
+use support::Deck;
 
 use crate::bridge_mesh::towers::push_oriented_box;
 use crate::mesh::BuildingMesh;
 
-/// Appends compact 3D rooftop penthouses, HVAC equipment, and water tanks on tall flat roofs.
-#[allow(clippy::too_many_arguments)]
+/// Appends equipment supported by a tall flat roof. For surveyed buildings
+/// the feature's triangles must already be at the end of the mesh.
 pub fn append_rooftop_superstructures(
     rec: &BuildingRecord,
     origin: (f64, f64, f64),
@@ -24,14 +26,18 @@ pub fn append_rooftop_superstructures(
     if rec.is_part || rec.roof_shape != RoofShape::Flat || rec.height_m < 32.0 {
         return;
     }
-    let Some((cx, cz, span_x, span_z)) = compute_footprint_span(rec, origin, center_xz) else {
+    let Some(deck) = Deck::new(rec, origin, flat_top_y, feature_id, mesh) else {
         return;
     };
+    let [cx, cz] = center_xz.unwrap_or(deck.center);
+    let [span_x, span_z] = deck.span;
+    let flat_top_y = deck.base_y;
     let min_span = span_x.min(span_z);
     if min_span < 16.5 {
         return;
     }
-    let seed = hash_id(&rec.id, feature_id);
+    // A feature's tile-local index varies with batching and zoom.
+    let seed = hash_id(&rec.id);
     let wall_rgb = match rec.facade_style_id {
         FACADE_STYLE_COMMERCIAL_GLASS => [146, 152, 160, 3],
         FACADE_STYLE_LANDMARK_STONE => [164, 156, 144, 6],
@@ -52,36 +58,79 @@ pub fn append_rooftop_superstructures(
         -0.12
     } * (span_z - pd).max(0.0);
 
-    append_penthouse_and_cap(
-        cx + ox,
-        flat_top_y,
-        cz + oz,
-        pw,
-        ph,
-        pd,
-        wall_rgb,
-        rec.height_m >= 65.0,
-        feature_id,
-        mesh,
-    );
-
+    let cap = rec.height_m >= 65.0;
+    let margin = if cap { 0.35 } else { 0.0 };
+    let main_size = [pw + margin, pd + margin];
+    let main = deck.offset([cx, cz], [ox, oz], main_size);
+    if let Some([ox, oz]) = main {
+        append_penthouse_and_cap(
+            cx + ox,
+            flat_top_y,
+            cz + oz,
+            pw,
+            ph,
+            pd,
+            wall_rgb,
+            cap,
+            feature_id,
+            mesh,
+        );
+    }
     if min_span >= 18.0 {
-        if water_tank_allowed(rec, seed) {
-            append_water_tank(cx - ox * 1.4, flat_top_y, cz - oz * 1.4, feature_id, mesh);
-        } else if rec.height_m >= 32.0 {
-            push_oriented_box(
-                mesh,
-                Vec3::new(cx - ox * 1.25, flat_top_y + 1.1, cz - oz * 1.25),
-                Vec3::X,
-                Vec3::Y,
-                Vec3::Z,
-                3.4,
-                2.2,
-                2.4,
-                [122, 128, 134, 4],
-                feature_id,
-            );
-        }
+        append_secondary(
+            &deck,
+            [cx, cz],
+            main.unwrap_or([ox, oz]),
+            main.map(|_| main_size),
+            water_tank_allowed(rec, seed),
+            feature_id,
+            mesh,
+        );
+    }
+}
+
+fn append_secondary(
+    deck: &Deck,
+    [cx, cz]: [f32; 2],
+    [ox, oz]: [f32; 2],
+    main: Option<[f32; 2]>,
+    tank: bool,
+    feature_id: u32,
+    mesh: &mut BuildingMesh,
+) {
+    let flat_top_y = deck.base_y;
+    let size = if tank { [2.9, 2.9] } else { [3.4, 2.4] };
+    // Leave room between the two housings even on a narrow roof.
+    let shift = |delta: f32, width: f32, other: f32| {
+        let gap = if main.is_some() {
+            (width + other) * 0.5 + 0.25
+        } else {
+            0.0
+        };
+        delta - delta.signum() * (delta.abs() * 2.25).max(gap)
+    };
+    let main_size = main.unwrap_or_default();
+    let dx = shift(ox, main_size[0], size[0]);
+    let dz = shift(oz, main_size[1], size[1]);
+    let (x, z) = (cx + dx, cz + dz);
+    if !deck.supports([x, z], size) {
+        return;
+    }
+    if tank {
+        append_water_tank(x, flat_top_y, z, feature_id, mesh);
+    } else {
+        push_oriented_box(
+            mesh,
+            Vec3::new(x, flat_top_y + 1.1, z),
+            Vec3::X,
+            Vec3::Y,
+            Vec3::Z,
+            size[0],
+            2.2,
+            size[1],
+            [122, 128, 134, 4],
+            feature_id,
+        );
     }
 }
 
@@ -168,7 +217,6 @@ fn append_water_tank(cx: f32, base_y: f32, cz: f32, fid: u32, mesh: &mut Buildin
         cedar_rgba,
         fid,
     );
-    let _ = MeshSurfaceKind::Roof;
     push_oriented_box(
         mesh,
         Vec3::new(cx, base_y + 5.1, cz),
@@ -183,36 +231,8 @@ fn append_water_tank(cx: f32, base_y: f32, cz: f32, fid: u32, mesh: &mut Buildin
     );
 }
 
-fn compute_footprint_span(
-    rec: &BuildingRecord,
-    origin: (f64, f64, f64),
-    center_xz: Option<[f32; 2]>,
-) -> Option<(f32, f32, f32, f32)> {
-    let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
-    let (mut min_z, mut max_z) = (f32::INFINITY, f32::NEG_INFINITY);
-    if rec.footprint.exterior.len() < 3 {
-        return None;
-    }
-    for pt in &rec.footprint.exterior {
-        let enu = geodetic_to_enu(pt.lon, pt.lat, origin.2, origin);
-        let x = enu[0] as f32;
-        let z = -(enu[1] as f32);
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
-        min_z = min_z.min(z);
-        max_z = max_z.max(z);
-    }
-    let sx = (max_x - min_x).max(0.0);
-    let sz = (max_z - min_z).max(0.0);
-    let (cx, cz) = match center_xz {
-        Some([x, z]) => (x, z),
-        None => (0.5 * (min_x + max_x), 0.5 * (min_z + max_z)),
-    };
-    Some((cx, cz, sx, sz))
-}
-
-fn hash_id(id: &str, seed: u32) -> u32 {
-    let mut h = 2_166_136_261_u32 ^ seed;
+fn hash_id(id: &str) -> u32 {
+    let mut h = 2_166_136_261_u32;
     for &b in id.as_bytes() {
         h ^= u32::from(b);
         h = h.wrapping_mul(16_777_619);

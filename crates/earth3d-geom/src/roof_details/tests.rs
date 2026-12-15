@@ -106,3 +106,131 @@ fn emits_penthouse_and_tank_above_flat_roof() {
         "expected penthouse above 58m roof, got {max_y}"
     );
 }
+
+const ORIGIN: (f64, f64, f64) = (-73.99, 40.74, 0.0);
+
+// A broad lower setback with one or more rectangular terraces at the summit.
+// Units are fractions of the footprint, independent of latitude.
+fn terraces(patches: &[[f64; 4]]) -> BuildingRecord {
+    use earth3d_core::{Lod2Mesh, MeshSurfaceKind};
+    let mut rec = brick_midrise("terraces", ORIGIN.0, ORIGIN.1);
+    let mut mesh = Lod2Mesh {
+        vertices: vec![],
+        triangles: vec![],
+        surface_kinds: vec![],
+    };
+    let mut rect = |[west, south, east, north]: [f64; 4], h| {
+        let i = mesh.vertices.len() as u32;
+        for [x, y] in [[west, south], [east, south], [east, north], [west, north]] {
+            mesh.vertices
+                .push([ORIGIN.0 + x * 0.0004, ORIGIN.1 + y * 0.0004, h]);
+        }
+        mesh.triangles
+            .extend([[i, i + 1, i + 2], [i, i + 2, i + 3]]);
+        mesh.surface_kinds.extend([MeshSurfaceKind::Roof; 2]);
+    };
+    rect([0., 0., 1., 1.], 48.);
+    for patch in patches {
+        rect(*patch, 58.);
+    }
+    rec.explicit_lod2 = Some(mesh);
+    rec
+}
+
+#[test]
+fn a_tower_tip_cannot_carry_equipment_sized_for_the_podium() {
+    let tower = terraces(&[[0.49, 0.49, 0.51, 0.51]]);
+    let mesh = crate::generate_tile_mesh(&[&tower], ORIGIN);
+    assert_eq!(mesh.indices.len(), 4 * 3);
+    let highest = mesh
+        .positions
+        .iter()
+        .map(|v| v[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!((highest - 58.).abs() < 0.01);
+}
+
+#[test]
+fn disconnected_terraces_cannot_borrow_support_from_another_feature() {
+    let split = terraces(&[[0., 0., 0.12, 1.], [0.88, 0., 1., 1.]]);
+    let full = terraces(&[[0., 0., 1., 1.]]);
+    let mesh = crate::generate_tile_mesh(&[&full, &split], ORIGIN);
+    assert!(
+        mesh.positions
+            .iter()
+            .zip(&mesh.feature_ids)
+            .any(|(p, &id)| id == 0 && p[1] > 60.)
+    );
+    assert!(
+        mesh.positions
+            .iter()
+            .zip(&mesh.feature_ids)
+            .all(|(p, &id)| id != 1 || p[1] <= 58.01)
+    );
+}
+
+#[test]
+fn a_small_courtyard_inside_the_equipment_base_disqualifies_it() {
+    let mut rec = brick_midrise("atrium", ORIGIN.0, ORIGIN.1);
+    rec.facade_style_id = FACADE_STYLE_COMMERCIAL_GLASS;
+    let hole = rec
+        .footprint
+        .exterior
+        .iter()
+        .map(|v| LonLat {
+            lon: ORIGIN.0 + 0.00019 + (v.lon - ORIGIN.0) * 0.05,
+            lat: ORIGIN.1 + 0.00019 + (v.lat - ORIGIN.1) * 0.05,
+        })
+        .collect();
+    rec.footprint.interiors.push(hole);
+    let deck = Deck::new(&rec, ORIGIN, 58., 0, &BuildingMesh::default()).unwrap();
+    assert!(!deck.supports(deck.center, [12., 12.]));
+    assert!(deck.supports([5., -5.], [6., 6.]));
+    let mesh = crate::generate_tile_mesh(&[&rec], ORIGIN);
+    assert!(mesh.positions.iter().all(|v| v[1] < 60.5));
+}
+
+#[test]
+fn flat_cap_with_nonzero_roof_height_supports_the_housing_at_the_eaves() {
+    let mut rec = brick_midrise("flat", ORIGIN.0, ORIGIN.1);
+    rec.roof_height_m = 5.;
+    rec.facade_style_id = FACADE_STYLE_COMMERCIAL_GLASS;
+    let mesh = crate::generate_tile_mesh(&[&rec], ORIGIN);
+    let peak = mesh
+        .positions
+        .iter()
+        .map(|p| p[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        (56.0..58.0).contains(&peak),
+        "expected equipment on 53m cap, got {peak}"
+    );
+}
+
+#[test]
+fn equipment_stays_put_when_features_are_rebatched() {
+    let a = terraces(&[[0., 0., 1., 1.]]);
+    let b = brick_midrise("another", ORIGIN.0, ORIGIN.1);
+    let alone = crate::generate_tile_mesh(&[&a], ORIGIN);
+    let mixed = crate::generate_tile_mesh(&[&b, &a], ORIGIN);
+    let from_batch: Vec<_> = mixed
+        .positions
+        .iter()
+        .zip(&mixed.feature_ids)
+        .filter_map(|(v, &id)| (id == 1).then_some(*v))
+        .collect();
+    assert!(alone.positions.iter().any(|p| p[1] > 60.));
+    assert_eq!(alone.positions, from_batch);
+}
+
+#[test]
+fn an_asymmetric_roof_can_support_the_opposite_corner() {
+    let rec = terraces(&[[0., 0., 0.6, 1.], [0.6, 0., 1., 0.2]]);
+    let mesh = crate::generate_tile_mesh(&[&rec], ORIGIN);
+    let deck = Deck::new(&rec, ORIGIN, 58., 0, &mesh).unwrap();
+    assert!(!deck.supports([25., -24.], [6., 6.]));
+    assert_eq!(
+        deck.offset([17., -22.], [8., -2.], [6., 6.]),
+        Some([-8., -2.])
+    );
+}
