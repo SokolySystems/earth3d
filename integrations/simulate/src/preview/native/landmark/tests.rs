@@ -124,10 +124,17 @@ fn projected_error_is_finite_and_independent_of_near_clip() {
     let mut layer = Layer::new(720);
     layer.sites = LandmarkSet::new([fixture(408).unwrap()]);
     let measure = |eye: &ConformalFrameStamp| {
-        layer.update(eye, 1., DVec3::Z);
+        layer.update(eye, None, 1., DVec3::Z);
         let state = layer.frame.borrow();
         let frame = state.visible.first().unwrap();
-        assert!(frame.params.iter().all(|n| n.is_finite()));
+        assert!(
+            frame
+                .params
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|n| n.is_finite())
+        );
         frame.error_px
     };
     let first = measure(&eye);
@@ -173,7 +180,7 @@ fn collection(budget: LandmarkBudget) -> Layer {
     let mut layer = Layer::new(1440);
     layer.sites = LandmarkSet::new([40.751, 40.7505, 40.75].map(|lat| placed(lat, [0, 1, 2])));
     layer.budget = budget;
-    layer.update(&crate::preview::tests::midtown_eye(), 0., DVec3::Z);
+    layer.update(&crate::preview::tests::midtown_eye(), None, 0., DVec3::Z);
     assert_eq!(layer.frame.borrow().visible.len(), 3);
     layer
 }
@@ -297,4 +304,49 @@ fn deferred_palette_preserves_coverage_and_unlocks_detail_next_frame() {
     );
     assert_eq!(warm.cost.upload_bytes, 0);
     assert_eq!(warm.cost.triangles, 6);
+}
+
+#[test]
+fn pair_reserves_both_eyes_and_charges_only_changed_transforms() {
+    let mut layer = collection(LandmarkBudget::UNLIMITED);
+    let left = crate::preview::tests::midtown_eye();
+    let mut right = left;
+    right.external_view.frustum.top *= 0.8;
+    let mono_error = layer.frame.borrow().visible[0].error_px;
+    layer.update(&left, Some(&right), 0., DVec3::Z);
+    let previous = {
+        let view = layer.frame.borrow();
+        assert!(view.visible[0].error_px > mono_error);
+        let plan = schedule::Plan::build(&view, |_| None, |_| false);
+        assert_eq!(plan.cost.resident_bytes, 180 + 6 * 96);
+        assert_eq!(plan.cost.upload_bytes, plan.cost.resident_bytes);
+        assert_eq!(plan.cost.triangles, 12);
+        assert_eq!(plan.cost.draws, 6);
+        view.visible.iter().map(|v| v.params).collect::<Vec<_>>()
+    };
+    right.external_view.frustum.top *= 0.95;
+    layer.budget.upload_bytes = 3 * 96;
+    layer.update(&left, Some(&right), 0., DVec3::Z);
+    let view = layer.frame.borrow();
+    let plan = schedule::Plan::build(&view, |i| Some((previous[i], true)), |_| true);
+    assert_eq!(plan.cost.upload_bytes, 3 * 96);
+    assert_eq!(plan.active.len(), 3);
+}
+
+#[test]
+fn right_only_placements_do_not_charge_an_invisible_primary() {
+    let layer = collection(LandmarkBudget::UNLIMITED);
+    let right = crate::preview::tests::midtown_eye();
+    let mut left = right;
+    left.external_view.frustum.far = 10.;
+    layer.update(&left, Some(&right), 0., DVec3::Z);
+    let view = layer.frame.borrow();
+    assert!(
+        view.visible
+            .iter()
+            .all(|v| matches!(v.params, [None, Some(_)]))
+    );
+    let plan = schedule::Plan::build(&view, |_| None, |_| false);
+    assert_eq!(plan.cost.resident_bytes, 180 + 3 * 96);
+    assert_eq!(plan.cost.draws, 3);
 }

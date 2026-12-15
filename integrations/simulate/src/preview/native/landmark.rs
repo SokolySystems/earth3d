@@ -180,7 +180,7 @@ fn anchor(bytes: &[u8]) -> Result<(Geodetic, DVec3, f64, f64), LandmarkError> {
 /// Geometry issued through the MapLibre pass and buffer traffic for the latest frame.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct LandmarkStats {
-    /// Number of placements drawn in this frame.
+    /// Unique placements drawn in either eye.
     pub drawn_sites: usize,
     /// Visible placements omitted to enforce the view's limits.
     pub deferred_sites: usize,
@@ -194,7 +194,7 @@ pub struct LandmarkStats {
     pub fine: bool,
     /// Instanced draw calls.
     pub draws: u32,
-    /// Triangles including repeated instances.
+    /// Triangles including repeated instances and both eyes.
     pub triangles: u64,
     /// Allocated geometry and uniform bytes, including cached inactive detail.
     pub resident_bytes: u64,
@@ -205,6 +205,7 @@ pub struct LandmarkStats {
 }
 
 type Params = [f32; 24];
+type Projections = [Option<Params>; 2];
 
 /// Immutable placements prepared on a worker, shareable across camera views.
 /// Geometry and appearance are interned independently so different night
@@ -271,7 +272,7 @@ struct Frame {
 
 struct Candidate {
     index: usize,
-    params: Params,
+    params: Projections,
     diameter: f64,
     error_px: f64,
 }
@@ -284,7 +285,13 @@ impl Layer {
         }
     }
 
-    pub(super) fn update(&self, eye: &ConformalFrameStamp, daylight: f32, sun: DVec3) {
+    pub(super) fn update(
+        &self,
+        eye: &ConformalFrameStamp,
+        right: Option<&ConformalFrameStamp>,
+        daylight: f32,
+        sun: DVec3,
+    ) {
         let mut frame = self.frame.borrow_mut();
         frame.sites = self.sites.clone();
         frame.budget = self.budget;
@@ -292,57 +299,79 @@ impl Layer {
         if self.sites.0.is_empty() {
             return;
         }
-        let projection = clip_from_anchor_enu(eye);
-        let f = eye.external_view.frustum;
-        // EyeFrustum stores tangents, both positive for a symmetric eye.
-        let focal = f64::from(self.height) / (f.top + f.bottom);
-        if !focal.is_finite() || focal <= 0. {
-            return;
-        }
+        let eyes = [Some(eye), right].map(|eye| {
+            let eye = eye?;
+            let f = eye.external_view.frustum;
+            let focal = f64::from(self.height) / (f.top + f.bottom);
+            (focal.is_finite() && focal > 0.).then(|| (eye, clip_from_anchor_enu(eye), focal))
+        });
+        let emission = if self.lights_off { 0. } else { 1. - daylight };
         for (index, asset) in self.sites.0.iter().enumerate() {
-            let site = &asset.0;
-            let Some(offset) = local_enu_from_geodetic(eye, &site.origin, 0.) else {
-                continue;
-            };
-            let basis =
-                anchor_enu_from_local_enu(eye, site.origin.lat_deg(), site.origin.lon_deg());
-            let center = offset + basis * site.center;
-            let clip = projection * center.extend(1.);
-            let diameter = 2. * site.radius * focal / clip.w.max(f.near);
-            if clip.w + site.radius < f.near
-                || diameter < 1.
-                || clip.w - site.radius > f.far
-                || [0, 1].into_iter().any(|i| {
-                    projection.row(i).dot(center.extend(1.)).abs()
-                        > clip.w + site.radius * (projection.row(i).truncate().length() + 1.)
-                })
-            {
-                continue;
-            }
-            let error_px = site.error * focal / (clip.w - site.radius).max(f.near);
-            let m = projection * DMat4::from_translation(offset) * DMat4::from_mat3(basis);
-            let dir = (site.from_ecef * sun).normalize_or(DVec3::Z);
-            let mut params = [0.; 24];
-            let (matrix, light) = params.split_at_mut(16);
-            matrix.copy_from_slice(&m.as_mat4().to_cols_array());
-            light.copy_from_slice(&[
-                dir.x as f32,
-                dir.y as f32,
-                dir.z as f32,
-                daylight,
-                if self.lights_off { 0. } else { 1. - daylight },
-                0.,
-                0.,
-                0.,
-            ]);
-            frame.visible.push(Candidate {
+            let mut candidate = Candidate {
                 index,
-                params,
-                diameter,
-                error_px,
-            });
+                params: [None; 2],
+                diameter: 0.,
+                error_px: 0.,
+            };
+            // A single representation must satisfy the more demanding eye,
+            // even when a silhouette only enters the secondary frustum.
+            for (params, view) in candidate.params.iter_mut().zip(eyes) {
+                if let Some(view) = view
+                    && let Some((values, diameter, error)) =
+                        project(view, &asset.0, sun, daylight, emission)
+                {
+                    *params = Some(values);
+                    candidate.diameter = candidate.diameter.max(diameter);
+                    candidate.error_px = candidate.error_px.max(error);
+                }
+            }
+            if candidate.params.iter().any(Option::is_some) {
+                frame.visible.push(candidate);
+            }
         }
     }
+}
+
+fn project(
+    (eye, projection, focal): (&ConformalFrameStamp, DMat4, f64),
+    site: &Asset,
+    sun: DVec3,
+    daylight: f32,
+    emission: f32,
+) -> Option<(Params, f64, f64)> {
+    let f = eye.external_view.frustum;
+    let offset = local_enu_from_geodetic(eye, &site.origin, 0.)?;
+    let basis = anchor_enu_from_local_enu(eye, site.origin.lat_deg(), site.origin.lon_deg());
+    let center = offset + basis * site.center;
+    let clip = projection * center.extend(1.);
+    let diameter = 2. * site.radius * focal / clip.w.max(f.near);
+    if clip.w + site.radius < f.near
+        || diameter < 1.
+        || clip.w - site.radius > f.far
+        || [0, 1].into_iter().any(|i| {
+            projection.row(i).dot(center.extend(1.)).abs()
+                > clip.w + site.radius * (projection.row(i).truncate().length() + 1.)
+        })
+    {
+        return None;
+    }
+    let error_px = site.error * focal / (clip.w - site.radius).max(f.near);
+    let m = projection * DMat4::from_translation(offset) * DMat4::from_mat3(basis);
+    let dir = (site.from_ecef * sun).normalize_or(DVec3::Z);
+    let mut params = [0.; 24];
+    let (matrix, light) = params.split_at_mut(16);
+    matrix.copy_from_slice(&m.as_mat4().to_cols_array());
+    light.copy_from_slice(&[
+        dir.x as f32,
+        dir.y as f32,
+        dir.z as f32,
+        daylight,
+        emission,
+        0.,
+        0.,
+        0.,
+    ]);
+    Some((params, diameter, error_px))
 }
 
 impl Plugin<HeadlessEnvironment> for Layer {
@@ -356,7 +385,9 @@ impl Plugin<HeadlessEnvironment> for Layer {
         world.resources.insert(gpu::State::default());
         let frame = self.frame.clone();
         schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
-            if let Some(state) = ctx.world.resources.get_mut::<gpu::State>() {
+            if super::stereo::eye_index(&ctx.world) == 0
+                && let Some(state) = ctx.world.resources.get_mut::<gpu::State>()
+            {
                 state.prepare(&ctx.renderer, &frame.borrow());
             }
             Ok(())

@@ -9,7 +9,7 @@ const FULL: LandmarkBudget = LandmarkBudget {
     draws: 12,
 };
 
-fn collection_blocking(region: &Region, separate: bool) -> LandmarkSet {
+pub(super) fn collection_blocking(region: &Region, separate: bool) -> LandmarkSet {
     let sites = ["test-center", "test-west", "harbour-wheel"]
         .into_iter()
         .map(|id| {

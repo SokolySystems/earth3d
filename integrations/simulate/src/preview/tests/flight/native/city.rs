@@ -9,11 +9,15 @@ pub(super) struct Pose(pub(super) [f64; 5]);
 
 impl Pose {
     pub(super) fn eye(self, ns: u64) -> ConformalFrameStamp {
+        self.offset_eye(ns, 0.)
+    }
+
+    pub(super) fn offset_eye(self, ns: u64, lateral_m: f64) -> ConformalFrameStamp {
         let [lat, lon, msl, heading, pitch] = self.0;
         let undulation = egm96_undulation_m(lat.to_radians(), lon.to_radians());
         let geo = Geodetic::from_degrees(lat, lon, msl + undulation);
         let camera = VehicleState::level_flight(&geo, heading.to_radians(), 70.0);
-        let mount = CameraMount::oblique(DVec3::ZERO, 0.0, pitch.to_radians(), 0.0);
+        let mount = CameraMount::oblique(DVec3::Y * lateral_m, 0.0, pitch.to_radians(), 0.0);
         conformal_stamp_from_vehicle(
             SimInstant::from_nanos(ns),
             &camera,

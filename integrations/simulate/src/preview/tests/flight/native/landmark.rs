@@ -3,6 +3,7 @@ use super::super::weather::conditions;
 use super::{city::Pose, *};
 use std::fs;
 mod cluster;
+mod stereo;
 
 const SIZE: [u32; 2] = [1280, 720];
 const NEAR: Pose = Pose([60.16645, 24.95992, 62., 341.5, -15.]);
@@ -251,7 +252,10 @@ fn harbour_replay() {
                 )
                 .unwrap()
         };
-        let metrics = if multi {
+        let metrics = if std::env::var_os("SIMULATE_LANDMARK_STEREO").is_some() {
+            report["samples"] = json!(stereo::SAMPLES);
+            stereo::replay(&region, &gpu, &out, create)
+        } else if multi {
             cluster::replay(&region, &gpu, &out, create())
         } else {
             let sample = replay(&region, &gpu, &out, create);

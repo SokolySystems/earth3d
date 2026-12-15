@@ -14,10 +14,15 @@ pub(super) struct State {
     pub(super) stats: LandmarkStats,
 }
 
-struct Resident {
+struct Uniform {
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     last: Option<Params>,
+}
+
+#[derive(Default)]
+struct Resident {
+    eyes: [Option<Uniform>; 2],
     detailed: bool,
     active: bool,
 }
@@ -37,7 +42,13 @@ impl State {
             frame,
             |index| {
                 let resident = self.placements.get(&index)?;
-                Some((resident.last?, resident.detailed))
+                Some((
+                    resident
+                        .eyes
+                        .each_ref()
+                        .map(|e| e.as_ref().and_then(|u| u.last)),
+                    resident.detailed,
+                ))
             },
             |id| self.buffers.contains_key(&id),
         );
@@ -48,10 +59,7 @@ impl State {
         self.stats.draws = plan.cost.draws;
         for (index, pick) in plan.active {
             let pipeline = self.pipeline.get_or_insert_with(|| compile(renderer));
-            let site = self
-                .placements
-                .entry(index)
-                .or_insert_with(|| Resident::new(&renderer.device, pipeline));
+            let site = self.placements.entry(index).or_default();
             site.detailed = pick.fine;
             site.active = true;
             self.stats.fine_sites = self.stats.fine_sites.saturating_add(usize::from(pick.fine));
@@ -64,16 +72,19 @@ impl State {
                     upload(renderer, stream)
                 });
             }
-            let params = pick.candidate.params;
-            if site.last != Some(params) {
-                renderer.queue.write_buffer(
-                    &site.uniform,
-                    0,
-                    params.map(f32::to_le_bytes).as_flattened(),
-                );
-                site.last = Some(params);
-                self.stats.upload_bytes =
-                    self.stats.upload_bytes.saturating_add(site.uniform.size());
+            for (entry, params) in site.eyes.iter_mut().zip(pick.candidate.params) {
+                let Some(params) = params else { continue };
+                let eye = entry.get_or_insert_with(|| Uniform::new(&renderer.device, pipeline));
+                if eye.last != Some(params) {
+                    renderer.queue.write_buffer(
+                        &eye.uniform,
+                        0,
+                        params.map(f32::to_le_bytes).as_flattened(),
+                    );
+                    eye.last = Some(params);
+                    self.stats.upload_bytes =
+                        self.stats.upload_bytes.saturating_add(eye.uniform.size());
+                }
             }
         }
         for (id, stream) in plan.staged {
@@ -103,11 +114,7 @@ impl State {
             .count();
         self.stats.palette_buffers = self.buffers.len() - self.stats.geometry_buffers;
         self.stats.resident_bytes = self.buffers.values().map(wgpu::Buffer::size).sum::<u64>()
-            + self
-                .placements
-                .values()
-                .map(|p| p.uniform.size())
-                .sum::<u64>();
+            + self.placements.values().map(Resident::bytes).sum::<u64>();
     }
 
     fn trim(&mut self, plan: &Plan<'_>, limit: u64) {
@@ -128,7 +135,16 @@ impl State {
         });
         self.placements.retain(|id, site| {
             site.active = false;
-            plan.active.contains_key(id) || retain(site.uniform.size())
+            if let Some(pick) = plan.active.get(id) {
+                for (entry, params) in site.eyes.iter_mut().zip(&pick.candidate.params) {
+                    if params.is_none() {
+                        *entry = None;
+                    }
+                }
+                true
+            } else {
+                retain(site.bytes())
+            }
         });
     }
 }
@@ -147,6 +163,12 @@ fn upload(renderer: &Renderer, level: &Stream) -> wgpu::Buffer {
 }
 
 impl Resident {
+    fn bytes(&self) -> u64 {
+        self.eyes.iter().flatten().map(|u| u.uniform.size()).sum()
+    }
+}
+
+impl Uniform {
     fn new(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("landmark placement and lighting"),
@@ -163,11 +185,9 @@ impl Resident {
             }],
         });
         Self {
-            active: false,
             uniform,
             group,
             last: None,
-            detailed: false,
         }
     }
 }
@@ -190,10 +210,14 @@ pub(super) fn draw<'a>(pass: &mut TrackedRenderPass<'a>, world: &'a World) {
         return;
     }
     pass.set_pipeline(pipeline);
+    let eye = super::super::stereo::eye_index(world);
     for (&index, site) in &state.placements {
         if !site.active {
             continue;
         }
+        let Some(Some(view)) = site.eyes.get(eye) else {
+            continue;
+        };
         let Some(asset) = state.sites.0.get(index) else {
             continue;
         };
@@ -208,7 +232,7 @@ pub(super) fn draw<'a>(pass: &mut TrackedRenderPass<'a>, world: &'a World) {
         ) else {
             continue;
         };
-        pass.set_bind_group(0, &site.group, &[]);
+        pass.set_bind_group(0, &view.group, &[]);
         for batch in &level.batches {
             for (slot, range) in batch.vertices.iter().enumerate() {
                 let source = if slot == 5 { palette } else { buffer };

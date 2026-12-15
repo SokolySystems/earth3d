@@ -1,10 +1,10 @@
 //! Select a complete frame before evicting or uploading anything. Geometry is
-//! charged once per buffer, transforms and draw work once per visible placement.
+//! charged once per buffer, transforms and draw work per visible eye.
 
-use super::{BufferId, Candidate, Frame, Level, Params, Stream};
+use super::{BufferId, Candidate, Frame, Level, Params, Projections, Stream};
 use std::collections::BTreeMap;
 
-/// Aggregate limits for landmarks in a single scenery view. The host reserves
+/// Aggregate limits for landmarks in a mono or stereo frame. The host reserves
 /// these resources from its frame budget after allowing for terrain and buildings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LandmarkBudget {
@@ -41,17 +41,18 @@ pub(super) struct Pick<'a> {
     pub level: &'a Level,
     pub fine: bool,
     cold: [bool; 2],
-    changed: bool,
+    changed: u32,
 }
 
 impl Pick<'_> {
     fn charge(self, references: &BTreeMap<BufferId, usize>) -> LandmarkBudget {
         let uniform = std::mem::size_of::<Params>() as u64;
+        let eyes = self.candidate.params.iter().flatten().count() as u32;
         let mut cost = LandmarkBudget {
-            resident_bytes: uniform,
+            resident_bytes: uniform * u64::from(eyes),
             upload_bytes: uniform * u64::from(self.changed),
-            triangles: self.level.triangles,
-            draws: self.level.batches.len() as u32,
+            triangles: self.level.triangles * u64::from(eyes),
+            draws: self.level.batches.len() as u32 * eyes,
         };
         for (stream, cold) in self.level.streams().into_iter().zip(self.cold) {
             if !references.contains_key(&stream.id) {
@@ -85,7 +86,7 @@ pub(super) struct Plan<'a> {
 impl<'a> Plan<'a> {
     pub(super) fn build(
         frame: &'a Frame,
-        previous: impl Fn(usize) -> Option<(Params, bool)>,
+        previous: impl Fn(usize) -> Option<(Projections, bool)>,
         cached: impl Fn(BufferId) -> bool,
     ) -> Self {
         let mut requests = Vec::with_capacity(frame.visible.len());
@@ -95,7 +96,13 @@ impl<'a> Plan<'a> {
             };
             let last = previous(view.index);
             let detailed = last.is_some_and(|(_, fine)| fine);
-            let changed = last.is_none_or(|(params, _)| params != view.params);
+            let previous_params = last.map_or([None; 2], |(params, _)| params);
+            let changed = view
+                .params
+                .iter()
+                .zip(&previous_params)
+                .filter(|(now, was)| now.is_some() && now != was)
+                .count() as u32;
             let pick = |level: &'a Level, fine| Pick {
                 candidate: view,
                 level,

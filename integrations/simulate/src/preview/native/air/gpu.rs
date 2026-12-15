@@ -7,7 +7,7 @@ use maplibre::render::{
 
 #[derive(Default)]
 pub(super) struct State {
-    gpu: Option<Gpu>,
+    gpu: [Option<Gpu>; 2],
     pipeline: Option<wgpu::RenderPipeline>,
 }
 
@@ -20,12 +20,19 @@ struct Gpu {
 }
 
 impl State {
-    pub(super) fn prepare(&mut self, renderer: &Renderer, params: Option<Params>) {
+    pub(super) fn prepare(&mut self, renderer: &Renderer, pair: [Option<Params>; 2], index: usize) {
+        if pair[1].is_none() {
+            self.gpu[1] = None;
+        }
+        let Some(gpu) = self.gpu.get_mut(index) else {
+            return;
+        };
+        let params = pair.get(index).copied().flatten();
         let (Some(values), Initialized(depth)) =
             (params, &renderer.resources.depth_readout_texture)
         else {
             // Release the previous depth attachment, but keep the compiled shader.
-            self.gpu = None;
+            *gpu = None;
             return;
         };
         let texture = depth.texture();
@@ -33,19 +40,19 @@ impl State {
             .usage()
             .contains(wgpu::TextureUsages::TEXTURE_BINDING)
         {
-            self.gpu = None;
+            *gpu = None;
             return;
         }
-        if self.gpu.as_ref().is_none_or(|g| g.depth != *texture) {
+        if gpu.as_ref().is_none_or(|g| g.depth != *texture) {
             let pipeline = self.pipeline.get_or_insert_with(|| {
                 compile(
                     &renderer.device,
                     renderer.resources.surface.surface_format(),
                 )
             });
-            self.gpu = Some(Gpu::new(&renderer.device, texture, pipeline.clone()));
+            *gpu = Some(Gpu::new(&renderer.device, texture, pipeline.clone()));
         }
-        if let Some(g) = &mut self.gpu
+        if let Some(g) = gpu
             && g.last != Some(values)
         {
             renderer
@@ -128,13 +135,23 @@ fn compile(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPi
 
 pub(super) struct Pass;
 
-pub(super) fn active(world: &World) -> bool {
+pub(super) fn draws(world: &World) -> u32 {
+    world
+        .resources
+        .get::<State>()
+        .map_or(0, |s| s.gpu.iter().flatten().count() as u32 * 2)
+}
+
+fn active(world: &World) -> bool {
     prepared(world).is_some()
 }
 
 fn prepared(world: &World) -> Option<&Gpu> {
     let state = world.resources.get::<State>()?;
-    state.gpu.as_ref()
+    state
+        .gpu
+        .get(super::super::stereo::eye_index(world))?
+        .as_ref()
 }
 
 impl Node for Pass {

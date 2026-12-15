@@ -22,13 +22,20 @@ type Params = [f32; 20];
 #[derive(Clone, Default)]
 pub(super) struct Air {
     pub(super) weather: WeatherRenderFrame,
-    inputs: Rc<Cell<Option<Params>>>,
+    inputs: Rc<Cell<[Option<Params>; 2]>>,
 }
 
 impl Air {
-    pub(super) fn update(&self, eye: &ConformalFrameStamp, daylight: f32) -> bool {
-        self.inputs.set(parameters(&self.weather, eye, daylight));
-        self.inputs.get().is_some()
+    pub(super) fn update(
+        &self,
+        eye: &ConformalFrameStamp,
+        right: Option<&ConformalFrameStamp>,
+        daylight: f32,
+    ) -> bool {
+        let pair = [Some(eye), right]
+            .map(|view| view.and_then(|v| parameters(&self.weather, v, daylight)));
+        self.inputs.set(pair);
+        pair[0].is_some()
     }
 }
 
@@ -107,8 +114,9 @@ impl Plugin<HeadlessEnvironment> for Air {
         world.resources.insert(gpu::State::default());
         let inputs = self.inputs.clone();
         schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
+            let index = super::stereo::eye_index(&ctx.world);
             if let Some(state) = ctx.world.resources.get_mut::<gpu::State>() {
-                state.prepare(&ctx.renderer, inputs.get());
+                state.prepare(&ctx.renderer, inputs.get(), index);
             }
             Ok(())
         })?;
@@ -120,5 +128,5 @@ impl Plugin<HeadlessEnvironment> for Air {
 }
 
 pub(super) fn extra_draws(ctx: &MapContext) -> u32 {
-    if gpu::active(&ctx.world) { 2 } else { 0 }
+    gpu::draws(&ctx.world)
 }

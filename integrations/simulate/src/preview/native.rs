@@ -6,6 +6,7 @@ mod grounding;
 mod landmark;
 pub use landmark::{Landmark, LandmarkBudget, LandmarkError, LandmarkSet, LandmarkStats};
 pub(super) mod lighting;
+mod stereo;
 mod streets;
 mod windows;
 
@@ -207,6 +208,8 @@ impl Region {
             map,
             workers,
             slot,
+            size,
+            right: None,
             lighting: lighting::Buildings::default(),
             air,
             landmark,
@@ -274,6 +277,8 @@ pub struct NativeScenery {
     map: HeadlessMap,
     workers: Handle,
     slot: ViewSlotId,
+    size: PhysicalSize,
+    right: Option<ViewSlotId>,
     lighting: lighting::Buildings,
     air: air::Air,
     landmark: landmark::Layer,
@@ -294,7 +299,7 @@ impl NativeScenery {
         self.set_landmarks(LandmarkSet::new(site), LandmarkBudget::UNLIMITED);
     }
 
-    /// Bind one prepared collection and enforce a shared per-view landmark allocation.
+    /// Bind one prepared collection and enforce one landmark allocation across both eyes.
     /// Rebinding a different collection discards stale buffers on the next frame.
     pub fn set_landmarks(&mut self, sites: LandmarkSet, budget: LandmarkBudget) {
         self.landmark.sites = sites;
@@ -357,29 +362,7 @@ impl NativeScenery {
         timestamp: Duration,
         eye: ConformalFrameStamp,
     ) -> Result<(), MapAdapterError> {
-        let _context = self.workers.enter();
-        let anchor = eye.external_view.anchor.position;
-        let daylight = self
-            .lighting
-            .apply(&mut self.map, anchor.latitude, anchor.longitude);
-        self.landmark.update(&eye, daylight, self.lighting.sun());
-        // The scene depth attachment may be discarded unless a consumer requests it.
-        let depth = self.air.update(&eye, daylight);
-        self.map
-            .set_view_slot_depth_readout(self.slot, depth)
-            .map_err(|source| MapAdapterError::MultiView { source })?;
-        self.map
-            .run_multi_view_frame(MultiViewFrame {
-                timestamp,
-                opaque_environment: true,
-                request_overscan: TruthSceneConfig::default().request_overscan,
-                slots: vec![ViewSlotEntry {
-                    slot: self.slot,
-                    view: SlotView::External(eye.external_view),
-                    policy: CoveringPolicy::Independent,
-                }],
-            })
-            .map_err(|source| MapAdapterError::MultiView { source })
+        self.render_views(timestamp, eye, None)
     }
 
     /// Renderer counters for the last submitted frame.
@@ -406,9 +389,13 @@ impl NativeScenery {
 
     /// Synchronous screenshot for offline diagnostics.
     pub fn read_rgba_blocking(&self) -> Result<Vec<u8>, PreviewError> {
+        self.read_slot_blocking(self.slot)
+    }
+
+    fn read_slot_blocking(&self, slot: ViewSlotId) -> Result<Vec<u8>, PreviewError> {
         let texture = self
             .map
-            .view_slot_color_texture(self.slot)
+            .view_slot_color_texture(slot)
             .ok_or(PreviewError::NoFrame)?;
         Ok(readback::read_blocking(
             &self.map,
