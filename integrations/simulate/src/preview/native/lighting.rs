@@ -24,11 +24,16 @@ pub(super) struct Buildings {
     sky: Option<([f64; 3], CelestialTwilight)>,
     last: Option<Light>,
     windows_disabled: bool,
+    streets_disabled: bool,
 }
 
 impl Buildings {
     pub(super) fn set_window_lights(&mut self, enabled: bool) {
         self.windows_disabled = !enabled;
+    }
+
+    pub(super) fn set_street_lights(&mut self, enabled: bool) {
+        self.streets_disabled = !enabled;
     }
 
     pub(super) fn set_sky(&mut self, sky: &CelestialSkyInput<'_>) {
@@ -38,6 +43,9 @@ impl Buildings {
     pub(super) fn apply(&mut self, map: &mut HeadlessMap, latitude: f64, longitude: f64) {
         let Some((sun, band)) = self.sky else { return };
         let mut light = local_light(latitude, longitude, sun, band);
+        if self.streets_disabled {
+            light.streets = 0.0;
+        }
         if self.windows_disabled {
             light.emission = 0.0;
         }
@@ -46,6 +54,9 @@ impl Buildings {
             map.set_global_state(INTENSITY, json!(light.intensity));
             if self.last.is_none_or(|last| last.emission != light.emission) {
                 map.set_global_state(EMISSION, json!(light.emission));
+            }
+            if self.last.is_none_or(|last| last.streets != light.streets) {
+                map.set_global_state(super::streets::STREETS, json!(light.streets));
             }
             self.last = Some(light);
         }
@@ -58,6 +69,7 @@ struct Light {
     polar: f64,
     intensity: f64,
     emission: f64,
+    streets: f64,
 }
 
 fn local_light(lat: f64, lon: f64, [x, y, z]: [f64; 3], band: CelestialTwilight) -> Light {
@@ -76,6 +88,7 @@ fn local_light(lat: f64, lon: f64, [x, y, z]: [f64; 3], band: CelestialTwilight)
     let ambient = f64::from(band.night_brightness);
     let quantize = |v: f64| (v * 4.0).round() / 4.0;
     Light {
+        streets: ((1.0 - daylight) * 64.0).round() / 64.0,
         emission: ((1.0 - daylight) * 1024.0).round() / 1024.0,
         azimuth: quantize(180.0 + east.atan2(north).to_degrees()),
         polar: quantize(180.0 - daylight * (90.0 + elevation)),

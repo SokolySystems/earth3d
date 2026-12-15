@@ -1,4 +1,4 @@
-//! Shade opaque walls in their original MapLibre draw. Keep its
+//! Shade walls and curb lights in their original MapLibre draws. Keep
 //! tile selection, vertex buffers, clipping, depth and upload accounting.
 
 mod pipeline;
@@ -23,14 +23,18 @@ use maplibre::{
 };
 use std::rc::Rc;
 
-pub(super) struct Facades(pub(super) [f64; 4]);
+pub(super) struct Facades {
+    pub(super) bounds: [f64; 4],
+    pub(super) vector_windows: bool,
+}
 
 struct Material {
     layout: wgpu::BindGroupLayout,
-    pipelines: [Option<wgpu::RenderPipeline>; 4],
+    pipelines: [Option<wgpu::RenderPipeline>; 6],
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     parameters: [f32; 4],
+    streets: f32,
 }
 
 impl Material {
@@ -47,10 +51,11 @@ impl Plugin<HeadlessEnvironment> for Facades {
         _: &mut World,
         _: &mut Renderer,
     ) -> Result<(), PluginError> {
-        let origin = anchor(self.0);
+        let origin = anchor(self.bounds);
+        let vector_windows = self.vector_windows;
         let mut items = Vec::new();
         schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
-            queue(ctx, origin, &mut items)
+            queue(ctx, origin, vector_windows, &mut items)
         })?;
         Ok(())
     }
@@ -85,20 +90,35 @@ enum Surface {
     Vector,
     Uniform,
     Compact,
+    Lamp,
+    UniformLamp,
 }
 
-fn surface(world: &World, item: &LayerItem) -> Option<&'static Surface> {
-    match item.draw_kind {
-        LayerDrawKind::MeshOpaque if item.style_layer.as_str() == "buildings-meshes" => {
-            Some(&Surface::Mesh)
-        }
-        LayerDrawKind::ExtrusionColor if item.style_layer.as_str() == "buildings" => {
+impl Surface {
+    fn lamp(self) -> bool {
+        matches!(self, Self::Lamp | Self::UniformLamp)
+    }
+}
+
+fn surface(world: &World, item: &LayerItem, vector_windows: bool) -> Option<&'static Surface> {
+    match (item.draw_kind, item.style_layer.as_str()) {
+        (LayerDrawKind::MeshOpaque, "buildings-meshes") => Some(&Surface::Mesh),
+        (LayerDrawKind::ExtrusionColor, "buildings") if !vector_windows => None,
+        (LayerDrawKind::ExtrusionColor, "buildings")
+        | (LayerDrawKind::VectorCircle, "earth3d-curbs") => {
             let Initialized(pool) = world.resources.get::<Eventually<VectorBufferPool>>()? else {
                 return None;
             };
             let entry =
                 pool.as_ref()
                     .resolve_entry(item.tile.coords, item.style_layer, item.entry_slot)?;
+            if item.draw_kind == LayerDrawKind::VectorCircle {
+                return Some(if entry.is_uniform_feature_metadata() {
+                    &Surface::UniformLamp
+                } else {
+                    &Surface::Lamp
+                });
+            }
             Some(if entry.is_compact_extrusion() {
                 &Surface::Compact
             } else if entry.is_uniform_feature_metadata() {
@@ -111,16 +131,21 @@ fn surface(world: &World, item: &LayerItem) -> Option<&'static Surface> {
     }
 }
 
-fn queue(ctx: &mut MapContext, origin: [f32; 3], items: &mut Vec<LayerItem>) -> SystemResult {
+fn queue(
+    ctx: &mut MapContext,
+    origin: [f32; 3],
+    vector_windows: bool,
+    items: &mut Vec<LayerItem>,
+) -> SystemResult {
     let resources = &ctx.world.resources;
     let Some(phase) = resources.get::<RenderPhase<LayerItem>>() else {
         return Ok(());
     };
     // The extrusion color pass must stay between the depth pass and stencil clear.
     items.clear();
-    let mut needed = [None; 4];
+    let mut needed = [None; 6];
     for (index, item) in phase.as_ref().iter().enumerate() {
-        let Some(kind) = surface(&ctx.world, item) else {
+        let Some(kind) = surface(&ctx.world, item, vector_windows) else {
             continue;
         };
         if let Some(slot) = needed.get_mut(*kind as usize) {
@@ -162,6 +187,16 @@ fn queue(ctx: &mut MapContext, origin: [f32; 3], items: &mut Vec<LayerItem>) -> 
             *slot = Some(compiled);
         }
     }
+    refresh(ctx);
+    if let Some(phase) = ctx.world.resources.get_mut::<RenderPhase<LayerItem>>() {
+        phase.clear();
+        phase.extend_from_slice(items);
+    }
+    Ok(())
+}
+
+fn refresh(ctx: &mut MapContext) {
+    let resources = &mut ctx.world.resources;
     let strength = ctx
         .style
         .global_state_value(super::lighting::EMISSION)
@@ -177,11 +212,22 @@ fn queue(ctx: &mut MapContext, origin: [f32; 3], items: &mut Vec<LayerItem>) -> 
             material.parameters.map(f32::to_le_bytes).as_flattened(),
         );
     }
-    if let Some(phase) = resources.get_mut::<RenderPhase<LayerItem>>() {
-        phase.clear();
-        phase.extend_from_slice(items);
+    if let Some(material) = resources.get_mut::<Material>() {
+        let value = ctx
+            .style
+            .global_state_value(super::streets::STREETS)
+            .as_f64()
+            .unwrap_or(0.0) as f32;
+        if material.streets != value
+            && (material.pipeline(Surface::Lamp).is_some()
+                || material.pipeline(Surface::UniformLamp).is_some())
+        {
+            material.streets = value;
+            ctx.renderer
+                .queue
+                .write_buffer(&material.uniform, 16, &value.to_le_bytes());
+        }
     }
-    Ok(())
 }
 
 enum Geometry<'a> {
@@ -203,7 +249,7 @@ impl<'a> Geometry<'a> {
         entry: &'a IndexEntry,
         kind: Surface,
     ) -> (u32, i32) {
-        let feature = matches!(kind, Surface::Vector | Surface::Mesh).then_some(3);
+        let feature = matches!(kind, Surface::Vector | Surface::Mesh | Surface::Lamp).then_some(3);
         let (indices, metadata) = match self {
             Self::Mesh(pool) => (
                 pool.bind_layer(pass, entry, (feature, false)),
@@ -243,6 +289,9 @@ impl Draw<LayerItem> for Surface {
         let (Some(entry), Some(pipeline)) = (geometry.entry(item), material.pipeline(*self)) else {
             return;
         };
+        if self.lamp() && material.streets <= 0.0 {
+            return;
+        }
         let Some(instance) = item.source_shape.buffer_range() else {
             return;
         };

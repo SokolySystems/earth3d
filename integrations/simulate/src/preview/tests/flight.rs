@@ -16,6 +16,7 @@ enum Phase {
     Return,
     Dusk,
     Night,
+    Streets,
 }
 
 const PHASES: [Phase; 7] = [
@@ -38,6 +39,7 @@ impl Phase {
             Self::Return => "return",
             Self::Dusk => "dusk",
             Self::Night => "night",
+            Self::Streets => "streets",
         }
     }
 
@@ -49,7 +51,7 @@ impl Phase {
         let frame = LocalFrame::at(&Geodetic::from_degrees(40.755, -73.9875, 0.0));
         let altitude = match self {
             Self::Dusk => -1_f64,
-            Self::Night => -22_f64,
+            Self::Night | Self::Streets => -22_f64,
             _ => 55_f64,
         }
         .to_radians();
@@ -93,10 +95,15 @@ impl Phase {
         let local_frame = LocalFrame::at(&geo);
         let forward = local_frame.north() * track.cos() + local_frame.east() * track.sin();
         camera.position_ecef += forward * (70.0 * seconds);
+        let mount = if self == Self::Streets {
+            CameraMount::oblique(DVec3::ZERO, 0.0, -38_f64.to_radians(), 0.0)
+        } else {
+            CameraMount::forward_nose(DVec3::ZERO)
+        };
         conformal_stamp_from_vehicle(
             SimInstant::from_nanos(time_ns),
             &camera,
-            &CameraMount::forward_nose(DVec3::ZERO),
+            &mount,
             DVec3::ZERO,
             symmetric_frustum(58.0_f64.to_radians(), 640, 360, 1.0, 300_000.0).unwrap(),
             undulation,
@@ -277,7 +284,7 @@ fn verify_phases(visible: &[Capture], base: &[Capture]) {
                 assert!(changed > 2000, "{:?}: {changed}", a.phase)
             }
             Phase::Outside => assert!(changed < 1000, "away: {changed}"),
-            Phase::Dusk | Phase::Night => assert_eq!(a.metrics["reads"], 0),
+            Phase::Dusk | Phase::Night | Phase::Streets => assert_eq!(a.metrics["reads"], 0),
         }
     }
 }

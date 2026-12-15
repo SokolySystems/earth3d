@@ -122,6 +122,7 @@ fn capture(mut view: Preview, device: &wgpu::Device) -> (Vec<u8>, Value) {
 
 fn check_reads(region: &Region, scenery: Arc<CatalogScenery>) {
     let offline = transport::Offline {
+        street_archive: None,
         budget: ReadBudget::for_tier(CockpitDeviceTier::Desktop),
         catalog: CatalogTileLoader::new(scenery),
         map: region.map.clone(),
@@ -160,6 +161,28 @@ fn check_reads(region: &Region, scenery: Arc<CatalogScenery>) {
                 .await
                 .is_err()
         );
+        if let Some((mesh, _)) = &region.mesh {
+            let mut dual = transport::Offline {
+                archive: mesh.clone(),
+                ..offline.clone()
+            };
+            assert!(
+                dual.fetch_range(url, range)
+                    .await
+                    .unwrap_err()
+                    .is_not_found()
+            );
+            dual.street_archive = Some(url.clone());
+            for path in [url, mesh] {
+                assert_eq!(dual.fetch_range(path, range).await.unwrap(), b"PMTiles\x03");
+            }
+            assert!(
+                dual.fetch_range(&format!("{url}?invalid"), range)
+                    .await
+                    .unwrap_err()
+                    .is_not_found()
+            );
+        }
         let loader = SharedLoader::new(offline);
         let tile = loader
             .fetch(&format!("pmtiles://{url}/15/9649/12315"))

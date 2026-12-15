@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod streets;
+
 fn region() -> Region {
     let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
     let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
@@ -217,6 +219,10 @@ fn compare_emission(
     let again = sample(map, gpu, Phase::Night, first);
     report["repeat_drift"] = json!(difference(&lit[6].pixels, &again.pixels));
     report["repeat"] = again.data;
+    if std::env::var_os("SIMULATE_REQUIRE_STREETS").is_some() {
+        report["streets"] =
+            streets::compare(map, gpu, lit, first + Phase::Night.frames(), out, label);
+    }
     report
 }
 
@@ -346,6 +352,9 @@ fn verify_formats(mvt: &Value, mlt: &Value, comparisons: &[Value], pinned: bool)
 
 fn verify_emission(run: &Value, required: bool, pinned: bool) {
     let report = &run["emission"];
+    if let Some(streets) = report.get("streets") {
+        streets::verify(streets, pinned);
+    }
     let brighter = |phase: &str| report[phase]["brighter_pixels"].as_u64().unwrap();
     if required {
         assert!(brighter("night") > 1000 && brighter("night") > brighter("dusk"));

@@ -3,6 +3,7 @@
 
 mod grounding;
 mod lighting;
+mod streets;
 mod windows;
 
 use super::*;
@@ -134,7 +135,7 @@ impl Region {
     }
 
     /// Create a native MapLibre scenery view on a host device. Keep the supplied
-    /// Tokio runtime alive while the map streams. Only the selected archive is mounted.
+    /// Tokio runtime alive while the map streams. Optional street points share the building read budget.
     pub fn native_scenery(
         &self,
         gpu: HostGpu,
@@ -145,13 +146,17 @@ impl Region {
     ) -> Result<NativeScenery, PreviewError> {
         let format = self.select_format(&options)?;
         let NativeOptions { tier, budget, .. } = options;
-        let (mut style, archive) = self.native_style(format, &catalog_endpoints(&scenery))?;
+        let endpoints = catalog_endpoints(&scenery);
+        let (mut style, archive) = self.native_style(format, &endpoints)?;
         lighting::configure(&mut style)?;
+        let streets = self.add_streets(&mut style, format, &budget, endpoints.dem_maxzoom)?;
         let loader = transport::Offline {
             budget: budget.clone(),
             catalog: CatalogTileLoader::new(scenery.clone()),
             map: self.map.clone(),
             archive,
+            street_archive: (streets && format == BuildingFormat::Mlt)
+                .then(|| self.archive.clone()),
         };
         let assets = SharedMapAssets::with_loader(SharedLoader::new(loader)).with_asset_cache(
             maplibre::sdf::assets::AssetCache::with_budget(tier.shared_asset_cache_bytes()),
@@ -177,6 +182,7 @@ impl Region {
                 pinned_dem.then(|| scenery.clone()),
                 self.map.verified().manifest().bounds,
                 self.has_vector_windows(),
+                streets,
             ),
         )
         .map_err(|source| MapAdapterError::Assemble { source })?;
@@ -222,6 +228,7 @@ fn plugins(
     pinned_dem: Option<Arc<CatalogScenery>>,
     bounds: [f64; 4],
     vector_windows: bool,
+    streets: bool,
 ) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
@@ -238,8 +245,11 @@ fn plugins(
             DefaultVectorTransferables,
         >::default()));
     }
-    if format == BuildingFormat::Mlt || vector_windows {
-        list.push(Box::new(windows::Facades(bounds)));
+    if format == BuildingFormat::Mlt || vector_windows || streets {
+        list.push(Box::new(windows::Facades {
+            bounds,
+            vector_windows,
+        }));
     }
     list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
     list
@@ -267,6 +277,11 @@ impl NativeScenery {
     /// Switching them leaves ambient sunlight and ground shading unchanged.
     pub fn set_window_lights(&mut self, enabled: bool) {
         self.lighting.set_window_lights(enabled);
+    }
+
+    /// Toggle the inferred curb lights independently of building interiors.
+    pub fn set_street_lights(&mut self, enabled: bool) {
+        self.lighting.set_street_lights(enabled);
     }
 
     /// Set the simulator's sun and twilight ramp for terrain and buildings.

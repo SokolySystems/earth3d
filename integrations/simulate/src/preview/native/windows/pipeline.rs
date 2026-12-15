@@ -3,8 +3,8 @@ use super::*;
 use maplibre::render::{
     resource::{RenderPipeline, TilePipeline, TilePipelineOptions},
     shaders::{
-        ExtrusionPass, FillExtrusionCompactShader, FillExtrusionShader, MeshPass, MeshShader,
-        ShaderLayerMetadata,
+        CircleShader, ExtrusionPass, FillExtrusionCompactShader, FillExtrusionShader, MeshPass,
+        MeshShader, Shader, ShaderLayerMetadata,
     },
 };
 
@@ -12,7 +12,7 @@ pub(super) fn create(renderer: &Renderer, [x, y, scale]: [f32; 3]) -> Material {
     let device = &renderer.device;
     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("earth3d facade origin and daylight"),
-        size: 16,
+        size: 32,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -28,7 +28,7 @@ pub(super) fn create(renderer: &Renderer, [x, y, scale]: [f32; 3]) -> Material {
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(16),
+                min_binding_size: wgpu::BufferSize::new(32),
             },
             count: None,
         }],
@@ -48,6 +48,7 @@ pub(super) fn create(renderer: &Renderer, [x, y, scale]: [f32; 3]) -> Material {
         uniform,
         group,
         parameters,
+        streets: 0.0,
     }
 }
 
@@ -63,6 +64,8 @@ pub(super) fn compile(
     let state = descriptor(renderer, kind, format);
     let (vertex_code, fragment_code) = if kind == Surface::Mesh {
         (include_str!("wall.wgsl"), include_str!("mesh.wgsl"))
+    } else if kind.lamp() {
+        (include_str!("lamp.wgsl"), include_str!("halo.wgsl"))
     } else {
         (include_str!("extrusion.wgsl"), include_str!("vector.wgsl"))
     };
@@ -78,10 +81,14 @@ pub(super) fn compile(
         })
     };
     let vertex = module(state.vertex.source, vertex_code);
-    let fragment = module(
-        state.fragment.source,
-        &format!("{}\n{}", include_str!("emission.wgsl"), fragment_code),
-    );
+    let fragment = if kind.lamp() {
+        module(state.fragment.source, fragment_code)
+    } else {
+        module(
+            state.fragment.source,
+            &format!("{}\n{}", include_str!("emission.wgsl"), fragment_code),
+        )
+    };
     let buffers: Vec<_> = state
         .vertex
         .buffers
@@ -128,6 +135,10 @@ fn descriptor(
 ) -> maplibre::render::resource::RenderPipelineDescriptor {
     let surface = &renderer.resources.surface;
     let (mut vertex, fragment) = match kind {
+        Surface::Lamp | Surface::UniformLamp => {
+            let shader = CircleShader { format };
+            (shader.describe_vertex(), shader.describe_fragment())
+        }
         Surface::Mesh => {
             let shader = MeshShader {
                 format,
@@ -159,7 +170,7 @@ fn descriptor(
             )
         }
     };
-    if kind == Surface::Uniform
+    if matches!(kind, Surface::Uniform | Surface::UniformLamp)
         && let [_, _, layer, ..] = vertex.buffers.as_mut_slice()
     {
         layer.attributes.push(wgpu::VertexAttribute {
@@ -196,7 +207,9 @@ fn descriptor(
 fn configure_depth(depth: &mut wgpu::DepthStencilState, kind: Surface) {
     depth.depth_compare = Some(wgpu::CompareFunction::GreaterEqual);
     depth.stencil = wgpu::StencilState::default();
-    if kind != Surface::Mesh {
+    if kind.lamp() {
+        depth.depth_write_enabled = Some(false);
+    } else if kind != Surface::Mesh {
         // Keep MapLibre's depth prepass. The high stencil bit covers
         // overlapping extrusions once, leaving the tile mask untouched.
         depth.depth_write_enabled = Some(false);

@@ -24,6 +24,10 @@ fn the_same_sun_moves_below_the_opposite_horizon() {
     let noon = local_light(0.0, 0.0, sun, band());
     let dusk = local_light(0.0, 92.0, sun, band());
     let midnight = local_light(0.0, 180.0, sun, band());
+    assert_eq!(
+        [noon.streets, dusk.streets, midnight.streets],
+        [0.0, 0.5, 1.0]
+    );
     assert_eq!(noon.polar, 0.0);
     assert!(noon.intensity < dusk.intensity && dusk.intensity < midnight.intensity);
     assert_eq!(midnight.polar, 180.0);
