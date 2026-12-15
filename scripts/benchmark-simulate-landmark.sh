@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Use --installed for a signed city subscription or pass an authoring directory
-# alongside a compact subscription. Both modes need the harbour DEM.
+# alongside a compact subscription. All modes need the harbour DEM.
+# --cluster uses three signed instances at latitude 60.16715 and MSL 19 m.
+# Pack harbour-wheel at longitude 24.95945 and synthetic copies test-center
+# at 24.95850 and test-west at 24.95755, all with 2 m coarse error.
 set -euo pipefail
 if [[ $# != 5 ]]; then
-    echo "Usage: $0 LIBRARY_ROOT TRUST_DIR WHEEL_TILES|--installed HARBOUR_DEM NEW_OUTPUT_DIR" >&2
+    echo "Usage: $0 LIBRARY_ROOT TRUST_DIR WHEEL_TILES|--installed|--cluster HARBOUR_DEM NEW_OUTPUT_DIR" >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,7 +14,11 @@ export SIMULATE_EARTH3D_ROOT SIMULATE_EARTH3D_TRUST SIMULATE_VISUAL_OUT_DIR
 export SIMULATE_LANDMARK_DIR SIMULATE_HARBOUR_DEM
 SIMULATE_EARTH3D_ROOT=$(cd "$1" && pwd)
 SIMULATE_EARTH3D_TRUST=$(cd "$2" && pwd)
-if [[ $3 == --installed ]]; then
+unset SIMULATE_LANDMARK_CLUSTER
+if [[ $3 == --cluster ]]; then
+    unset SIMULATE_LANDMARK_DIR
+    export SIMULATE_LANDMARK_CLUSTER=1
+elif [[ $3 == --installed ]]; then
     unset SIMULATE_LANDMARK_DIR
 else
     SIMULATE_LANDMARK_DIR=$(cd "$3" && pwd)
@@ -34,6 +41,11 @@ run_harbour_replay "$output"
 mkdir -- "$output/mlt-first"
 export SIMULATE_MLT_FIRST=1
 run_harbour_replay "$output/mlt-first"
-for capture in {mvt,mlt}-{noon,dusk,night,rain,limited,reload}.png; do
+if [[ $3 == --cluster ]]; then
+    captures=( {mvt,mlt}-{shared,coarse,mixed,restored,separate,removed}.png )
+else
+    captures=( {mvt,mlt}-{noon,dusk,night,rain,limited,reload}.png )
+fi
+for capture in "${captures[@]}"; do
     cmp "$output/$capture" "$output/mlt-first/$capture"
 done

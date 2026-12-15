@@ -85,9 +85,9 @@ fn budget_reserves_a_uniform_once_and_preserves_shared_geometry() {
     assert_eq!(fine.batches.len(), 1);
     assert_eq!(fine.batches[0].instances, 2);
     assert_eq!(fine.triangles, 2);
-    assert_eq!(fine.data.len(), 180);
-    assert_eq!(&fine.data[164..172], &[255, 0, 0, 255, 0, 0, 0, 255]);
-    assert_eq!(&fine.data[172..], &[255, 0, 0, 255, 255, 0, 0, 255]);
+    assert_eq!(fine.geometry.data.len(), 164);
+    assert_eq!(&fine.palette.data[..8], &[255, 0, 0, 255, 0, 0, 0, 255]);
+    assert_eq!(&fine.palette.data[8..], &[255, 0, 0, 255, 255, 0, 0, 255]);
 }
 
 #[test]
@@ -122,12 +122,12 @@ fn malformed_buffers_and_external_references_are_refused() {
 fn projected_error_is_finite_and_independent_of_near_clip() {
     let mut eye = crate::preview::tests::midtown_eye();
     let mut layer = Layer::new(720);
-    layer.asset = Some(fixture(408).unwrap());
+    layer.sites = LandmarkSet::new([fixture(408).unwrap()]);
     let measure = |eye: &ConformalFrameStamp| {
         layer.update(eye, 1., DVec3::Z);
         let state = layer.frame.borrow();
-        let frame = state.as_ref().unwrap();
-        assert!(frame.params.is_some());
+        let frame = state.visible.first().unwrap();
+        assert!(frame.params.iter().all(|n| n.is_finite()));
         frame.error_px
     };
     let first = measure(&eye);
@@ -154,4 +154,147 @@ fn over_budget_detail_skips_per_instance_material_generation() {
     .unwrap();
     assert!(site.0.fine.is_none());
     assert_eq!(calls.get(), 1);
+}
+
+fn placed(lat: f64, rgb: [u8; 3]) -> Landmark {
+    let mut doc = tileset();
+    doc["root"]["transform"] = json!(earth3d_core::enu_to_ecef_matrix(-73.99, lat, 18.5));
+    Landmark::decode(
+        doc.to_string().as_bytes(),
+        &pair(1, |_, _| {}),
+        Some(&pair(2, |_, _| {})),
+        408,
+        |_, _| rgb,
+    )
+    .unwrap()
+}
+
+fn collection(budget: LandmarkBudget) -> Layer {
+    let mut layer = Layer::new(1440);
+    layer.sites = LandmarkSet::new([40.751, 40.7505, 40.75].map(|lat| placed(lat, [0, 1, 2])));
+    layer.budget = budget;
+    layer.update(&crate::preview::tests::midtown_eye(), 0., DVec3::Z);
+    assert_eq!(layer.frame.borrow().visible.len(), 3);
+    layer
+}
+
+#[test]
+fn preserve_three_silhouettes_before_refining_the_nearest() {
+    let layer = collection(LandmarkBudget {
+        triangles: 4,
+        ..LandmarkBudget::UNLIMITED
+    });
+    let view = layer.frame.borrow();
+    let plan = schedule::Plan::build(&view, |_| None, |_| false);
+    assert_eq!(plan.active.len(), 3);
+    assert!(plan.active[&2].fine);
+    assert!(!plan.active[&0].fine);
+    assert!(!plan.active[&1].fine);
+    assert_eq!(plan.cost.triangles, 4);
+    assert_eq!(plan.cost.resident_bytes, 3 * 96 + 132 + 180);
+    assert_eq!(plan.cost.upload_bytes, plan.cost.resident_bytes);
+}
+
+#[test]
+fn equal_models_share_geometry_but_never_mix_night_palettes() {
+    let red = placed(40.75, [255, 0, 0]);
+    let blue = placed(40.7505, [0, 0, 255]);
+    let set = LandmarkSet::new([red.clone(), blue, red]);
+    let first = &set.0[0].0.coarse;
+    let second = &set.0[1].0.coarse;
+    let third = &set.0[2].0.coarse;
+    assert!(Arc::ptr_eq(&first.geometry.data, &second.geometry.data));
+    assert!(!Arc::ptr_eq(&first.palette.data, &second.palette.data));
+    assert!(Arc::ptr_eq(&first.palette.data, &third.palette.data));
+    assert_ne!(first.palette.id, second.palette.id);
+    assert_eq!(first.geometry.id, second.geometry.id);
+}
+
+#[test]
+fn cold_allocation_honours_exact_caps_and_prioritizes_screen_size() {
+    for (budget, count, triangles) in [
+        (LandmarkBudget::default(), 0, 0),
+        (
+            LandmarkBudget {
+                draws: 1,
+                ..LandmarkBudget::UNLIMITED
+            },
+            1,
+            2,
+        ),
+        (
+            LandmarkBudget {
+                resident_bytes: 420,
+                ..LandmarkBudget::UNLIMITED
+            },
+            3,
+            3,
+        ),
+        (
+            LandmarkBudget {
+                upload_bytes: 419,
+                ..LandmarkBudget::UNLIMITED
+            },
+            2,
+            4,
+        ),
+        (
+            LandmarkBudget {
+                upload_bytes: 468,
+                ..LandmarkBudget::UNLIMITED
+            },
+            3,
+            6,
+        ),
+        (
+            LandmarkBudget {
+                triangles: 2,
+                ..LandmarkBudget::UNLIMITED
+            },
+            2,
+            2,
+        ),
+    ] {
+        let layer = collection(budget);
+        let view = layer.frame.borrow();
+        let plan = schedule::Plan::build(&view, |_| None, |_| false);
+        assert_eq!(plan.active.len(), count, "{budget:?}");
+        assert_eq!(plan.cost.triangles, triangles);
+        assert!(plan.cost.resident_bytes <= budget.resident_bytes);
+        assert!(plan.cost.upload_bytes <= budget.upload_bytes);
+        if count > 0 {
+            assert!(plan.active.contains_key(&2));
+        }
+    }
+}
+
+#[test]
+fn deferred_palette_preserves_coverage_and_unlocks_detail_next_frame() {
+    let layer = collection(LandmarkBudget {
+        upload_bytes: 440,
+        resident_bytes: 468,
+        ..LandmarkBudget::UNLIMITED
+    });
+    let view = layer.frame.borrow();
+    let first = schedule::Plan::build(&view, |_| None, |_| false);
+    assert_eq!(first.active.len(), 3);
+    assert_eq!(first.cost.triangles, 3);
+    assert_eq!(first.cost.upload_bytes, 436);
+    assert_eq!(first.staged.len(), 1);
+    let next = schedule::Plan::build(
+        &view,
+        |i| first.active.get(&i).map(|p| (p.candidate.params, p.fine)),
+        |id| first.references.contains_key(&id) || first.staged.contains_key(&id),
+    );
+    assert_eq!(next.active.len(), 3);
+    assert_eq!(next.cost.triangles, 6);
+    assert_eq!(next.cost.upload_bytes, 164);
+    assert_eq!(next.cost.resident_bytes, 468);
+    let warm = schedule::Plan::build(
+        &view,
+        |i| next.active.get(&i).map(|p| (p.candidate.params, p.fine)),
+        |id| next.references.contains_key(&id),
+    );
+    assert_eq!(warm.cost.upload_bytes, 0);
+    assert_eq!(warm.cost.triangles, 6);
 }

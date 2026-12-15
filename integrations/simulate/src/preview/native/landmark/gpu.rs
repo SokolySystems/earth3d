@@ -1,86 +1,153 @@
-//! Reuse the slot's depth and lighting pass. Only upload a level once it is visible.
-use super::{Frame, Landmark, LandmarkStats, Level, Params, Renderer, World};
+//! Share immutable geometry across placements in the slot's depth and lighting pass.
+use super::{
+    BufferId, Frame, LandmarkSet, LandmarkStats, Params, Renderer, Stream, World, schedule::Plan,
+};
 use maplibre::render::tracked_pass::TrackedRenderPass;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct State {
-    site: Option<Resident>,
+    sites: LandmarkSet,
+    placements: BTreeMap<usize, Resident>,
+    buffers: BTreeMap<BufferId, wgpu::Buffer>,
     pipeline: Option<wgpu::RenderPipeline>,
     pub(super) stats: LandmarkStats,
 }
 
 struct Resident {
-    asset: Landmark,
-    coarse: Option<wgpu::Buffer>,
-    fine: Option<wgpu::Buffer>,
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     last: Option<Params>,
     detailed: bool,
+    active: bool,
 }
 
 impl State {
-    pub(super) fn prepare(&mut self, renderer: &Renderer, frame: Option<&Frame>) {
+    pub(super) fn prepare(&mut self, renderer: &Renderer, frame: &Frame) {
         self.stats = LandmarkStats::default();
-        let Some(frame) = frame else {
-            self.site = None;
-            return;
-        };
-        if self
-            .site
-            .as_ref()
-            .is_some_and(|s| !Arc::ptr_eq(&s.asset.0, &frame.asset.0))
-        {
-            self.site = None;
+        if !Arc::ptr_eq(&self.sites.0, &frame.sites.0) {
+            self.placements.clear();
+            self.buffers.clear();
+            self.sites = frame.sites.clone();
         }
-        let Some(params) = frame.params else {
-            self.stats.resident_bytes = self.site.as_ref().map_or(0, Resident::bytes);
+        if self.sites.0.is_empty() {
             return;
-        };
-        let pipeline = self.pipeline.get_or_insert_with(|| compile(renderer));
-        let site = self
-            .site
-            .get_or_insert_with(|| Resident::new(&renderer.device, pipeline, frame.asset.clone()));
-        let detail =
-            site.asset.0.fine.is_some() && frame.error_px > if site.detailed { 2.5 } else { 3.0 };
-        site.detailed = detail;
-        let (level, buffer) = match &site.asset.0.fine {
-            Some(fine) if detail => (fine, &mut site.fine),
-            _ => (&site.asset.0.coarse, &mut site.coarse),
-        };
-        if buffer.is_none() {
-            // The host's upload queue counts both geometry and uniform traffic.
-            let storage = renderer.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("landmark instances"),
-                size: level.data.len() as u64,
-                usage: wgpu::BufferUsages::VERTEX
-                    | wgpu::BufferUsages::INDEX
-                    | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
+        }
+        let plan = Plan::build(
+            frame,
+            |index| {
+                let resident = self.placements.get(&index)?;
+                Some((resident.last?, resident.detailed))
+            },
+            |id| self.buffers.contains_key(&id),
+        );
+        self.trim(&plan, frame.budget.resident_bytes);
+        self.stats.deferred_sites = frame.visible.len() - plan.active.len();
+        self.stats.drawn_sites = plan.active.len();
+        self.stats.triangles = plan.cost.triangles;
+        self.stats.draws = plan.cost.draws;
+        for (index, pick) in plan.active {
+            let pipeline = self.pipeline.get_or_insert_with(|| compile(renderer));
+            let site = self
+                .placements
+                .entry(index)
+                .or_insert_with(|| Resident::new(&renderer.device, pipeline));
+            site.detailed = pick.fine;
+            site.active = true;
+            self.stats.fine_sites = self.stats.fine_sites.saturating_add(usize::from(pick.fine));
+            for stream in pick.level.streams() {
+                self.buffers.entry(stream.id).or_insert_with(|| {
+                    self.stats.upload_bytes = self
+                        .stats
+                        .upload_bytes
+                        .saturating_add(stream.data.len() as u64);
+                    upload(renderer, stream)
+                });
+            }
+            let params = pick.candidate.params;
+            if site.last != Some(params) {
+                renderer.queue.write_buffer(
+                    &site.uniform,
+                    0,
+                    params.map(f32::to_le_bytes).as_flattened(),
+                );
+                site.last = Some(params);
+                self.stats.upload_bytes =
+                    self.stats.upload_bytes.saturating_add(site.uniform.size());
+            }
+        }
+        for (id, stream) in plan.staged {
+            self.buffers.entry(id).or_insert_with(|| {
+                self.stats.staged_bytes = self
+                    .stats
+                    .staged_bytes
+                    .saturating_add(stream.data.len() as u64);
+                upload(renderer, stream)
             });
-            renderer.queue.write_buffer(&storage, 0, &level.data);
-            *buffer = Some(storage);
-            self.stats.upload_bytes = level.data.len() as u64;
         }
-        if site.last != Some(params) {
-            renderer.queue.write_buffer(
-                &site.uniform,
-                0,
-                params.map(f32::to_le_bytes).as_flattened(),
-            );
-            site.last = Some(params);
-            self.stats.upload_bytes = self.stats.upload_bytes.saturating_add(site.uniform.size());
-        }
-        self.stats.fine = detail;
-        self.stats.draws = level.batches.len() as u32;
-        self.stats.triangles = level.triangles;
-        self.stats.resident_bytes = site.bytes();
+        self.measure();
+        debug_assert_eq!(self.stats.upload_bytes, plan.cost.upload_bytes);
+        debug_assert!(self.stats.resident_bytes <= frame.budget.resident_bytes);
+    }
+
+    fn measure(&mut self) {
+        self.stats.upload_bytes = self
+            .stats
+            .upload_bytes
+            .saturating_add(self.stats.staged_bytes);
+        self.stats.fine = self.stats.fine_sites > 0;
+        self.stats.geometry_buffers = self
+            .buffers
+            .keys()
+            .filter(|id| matches!(id, BufferId::Geometry(_)))
+            .count();
+        self.stats.palette_buffers = self.buffers.len() - self.stats.geometry_buffers;
+        self.stats.resident_bytes = self.buffers.values().map(wgpu::Buffer::size).sum::<u64>()
+            + self
+                .placements
+                .values()
+                .map(|p| p.uniform.size())
+                .sum::<u64>();
+    }
+
+    fn trim(&mut self, plan: &Plan<'_>, limit: u64) {
+        // Reserve the full incoming frame before retaining inactive levels, so
+        // a budget reduction never needs a temporary overshoot to refine.
+        let mut spare = limit - plan.cost.resident_bytes;
+        let mut retain = |size| {
+            if size > spare {
+                return false;
+            }
+            spare -= size;
+            true
+        };
+        self.buffers.retain(|id, buffer| {
+            plan.references.contains_key(id)
+                || plan.staged.contains_key(id)
+                || retain(buffer.size())
+        });
+        self.placements.retain(|id, site| {
+            site.active = false;
+            plan.active.contains_key(id) || retain(site.uniform.size())
+        });
     }
 }
 
+fn upload(renderer: &Renderer, level: &Stream) -> wgpu::Buffer {
+    let storage = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("landmark instances"),
+        size: level.data.len() as u64,
+        usage: wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::INDEX
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    renderer.queue.write_buffer(&storage, 0, &level.data);
+    storage
+}
+
 impl Resident {
-    fn new(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline, asset: Landmark) -> Self {
+    fn new(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("landmark placement and lighting"),
             size: std::mem::size_of::<Params>() as u64,
@@ -96,27 +163,11 @@ impl Resident {
             }],
         });
         Self {
-            asset,
-            coarse: None,
-            fine: None,
+            active: false,
             uniform,
             group,
             last: None,
             detailed: false,
-        }
-    }
-
-    fn bytes(&self) -> u64 {
-        self.uniform.size()
-            + self.coarse.as_ref().map_or(0, wgpu::Buffer::size)
-            + self.fine.as_ref().map_or(0, wgpu::Buffer::size)
-    }
-
-    fn active(&self) -> Option<(&Level, &wgpu::Buffer)> {
-        if self.detailed {
-            Some((self.asset.0.fine.as_ref()?, self.fine.as_ref()?))
-        } else {
-            Some((&self.asset.0.coarse, self.coarse.as_ref()?))
         }
     }
 }
@@ -132,26 +183,43 @@ pub(super) fn draw<'a>(pass: &mut TrackedRenderPass<'a>, world: &'a World) {
     let Some(state) = world.resources.get::<State>() else {
         return;
     };
-    let (Some(pipeline), Some(site)) = (&state.pipeline, &state.site) else {
-        return;
-    };
-    let Some((level, buffer)) = site.active() else {
+    let Some(pipeline) = &state.pipeline else {
         return;
     };
     if state.stats.draws == 0 {
         return;
     }
     pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, &site.group, &[]);
-    for batch in &level.batches {
-        for (slot, range) in batch.vertices.iter().enumerate() {
-            pass.set_vertex_buffer(slot as u32, buffer.slice(range.clone()));
+    for (&index, site) in &state.placements {
+        if !site.active {
+            continue;
         }
-        pass.set_index_buffer(
-            buffer.slice(batch.indices.clone()),
-            wgpu::IndexFormat::Uint32,
-        );
-        pass.draw_indexed(0..batch.count, 0, 0..batch.instances);
+        let Some(asset) = state.sites.0.get(index) else {
+            continue;
+        };
+        let level = if site.detailed {
+            asset.0.fine.as_ref().unwrap_or(&asset.0.coarse)
+        } else {
+            &asset.0.coarse
+        };
+        let (Some(buffer), Some(palette)) = (
+            state.buffers.get(&level.geometry.id),
+            state.buffers.get(&level.palette.id),
+        ) else {
+            continue;
+        };
+        pass.set_bind_group(0, &site.group, &[]);
+        for batch in &level.batches {
+            for (slot, range) in batch.vertices.iter().enumerate() {
+                let source = if slot == 5 { palette } else { buffer };
+                pass.set_vertex_buffer(slot as u32, source.slice(range.clone()));
+            }
+            pass.set_index_buffer(
+                buffer.slice(batch.indices.clone()),
+                wgpu::IndexFormat::Uint32,
+            );
+            pass.draw_indexed(0..batch.count, 0, 0..batch.instances);
+        }
     }
 }
 

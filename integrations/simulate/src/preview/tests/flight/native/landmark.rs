@@ -2,6 +2,7 @@
 use super::super::weather::conditions;
 use super::{city::Pose, *};
 use std::fs;
+mod cluster;
 
 const SIZE: [u32; 2] = [1280, 720];
 const NEAR: Pose = Pose([60.16645, 24.95992, 62., 341.5, -15.]);
@@ -11,15 +12,18 @@ fn file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(name).unwrap())
 }
 
-fn wheel_blocking(region: &Region, limit: u64) -> Landmark {
-    let emission = |rgb: [u8; 3], [x, y, _]: [f32; 3]| match rgb {
+fn emission(rgb: [u8; 3], [x, y, _]: [f32; 3]) -> [u8; 3] {
+    match rgb {
         [222, 232, 242] if y < 2. => [0; 3],
         [222, 232, 242] if x.hypot(y - 21.) < 12. => [5, 20, 48],
         [222, 232, 242] => [32, 104, 204],
         [5, 74, 145] => [5, 62, 230],
         [5, 23, 43] | [26, 66, 107] => [247, 146, 38],
         _ => [0; 3],
-    };
+    }
+}
+
+fn wheel_blocking(region: &Region, limit: u64) -> Landmark {
     if std::env::var_os("SIMULATE_LANDMARK_DIR").is_none() {
         let encoded = if limit <= 16 << 10 {
             20 << 10
@@ -216,7 +220,9 @@ fn harbour_replay() {
         .unwrap();
     let out = file("SIMULATE_VISUAL_OUT_DIR");
     let scenery = harbour();
-    let mut report = json!({"release":region.release_id(),"attribution":region.attribution(),"adapter":gpu.adapter.get_info().name,"near":NEAR.0,"far":FAR.0,"viewport":SIZE,"samples":60,"formats":{}});
+    let multi = std::env::var_os("SIMULATE_LANDMARK_CLUSTER").is_some();
+    let near = if multi { cluster::VIEW } else { NEAR };
+    let mut report = json!({"release":region.release_id(),"attribution":region.attribution(),"adapter":gpu.adapter.get_info().name,"near":near.0,"far":FAR.0,"viewport":SIZE,"samples":60,"formats":{}});
     if std::env::var_os("SIMULATE_LANDMARK_DIR").is_none() {
         report["landmarks"] = json!(region.landmark_ids().collect::<Vec<_>>());
     }
@@ -234,7 +240,7 @@ fn harbour_replay() {
         if region.select_format(&options).unwrap() != preferred {
             continue;
         }
-        let metrics = replay(&region, &gpu, &out, || {
+        let create = || {
             region
                 .native_scenery(
                     gpu.clone(),
@@ -244,7 +250,14 @@ fn harbour_replay() {
                     options.clone(),
                 )
                 .unwrap()
-        });
+        };
+        let metrics = if multi {
+            cluster::replay(&region, &gpu, &out, create())
+        } else {
+            let sample = replay(&region, &gpu, &out, create);
+            verify(&sample);
+            sample
+        };
         let label = format!("{preferred:?}");
         rendered.push(label.clone());
         report["order"] = json!(rendered);
@@ -259,8 +272,5 @@ fn harbour_replay() {
     if cfg!(feature = "mlt") {
         assert!(report["formats"]["Mlt"].is_object());
         assert_eq!(rendered, order.map(|format| format!("{format:?}")));
-    }
-    for metrics in report["formats"].as_object().unwrap().values() {
-        verify(metrics);
     }
 }

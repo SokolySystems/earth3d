@@ -6,6 +6,6 @@ mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
 pub use preview::{
-    BuildingFormat, Ground, GroundError, Landmark, LandmarkError, LandmarkStats, NativeOptions,
-    NativeScenery, Preview, PreviewError, Region, SceneWeather,
+    BuildingFormat, Ground, GroundError, Landmark, LandmarkBudget, LandmarkError, LandmarkSet,
+    LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region, SceneWeather,
 };

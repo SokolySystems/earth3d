@@ -1,6 +1,8 @@
 //! Optional application-owned scenery in the native visual slot.
 mod decode;
 mod gpu;
+mod schedule;
+pub use schedule::LandmarkBudget;
 #[cfg(test)]
 mod tests;
 
@@ -40,8 +42,22 @@ pub enum LandmarkError {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum BufferId {
+    Geometry(usize),
+    Palette(usize),
+}
+
+#[derive(Clone)]
+struct Stream {
+    id: BufferId,
+    data: Arc<[u8]>,
+}
+
+#[derive(Clone)]
 struct Level {
-    data: Vec<u8>,
+    geometry: Stream,
+    palette: Stream,
     batches: Vec<decode::Batch>,
     triangles: u64,
 }
@@ -50,6 +66,7 @@ struct Level {
 #[derive(Clone)]
 pub struct Landmark(Arc<Asset>);
 
+#[derive(Clone)]
 struct Asset {
     origin: Geodetic,
     from_ecef: glam::DMat3,
@@ -75,7 +92,8 @@ impl Landmark {
         let (origin, center, radius, error) = anchor(tileset)?;
         let uniform = std::mem::size_of::<Params>() as u64;
         let coarse = decode::level(coarse, uniform, buffer_limit, &emission)?;
-        let reserved = uniform + coarse.data.len() as u64;
+        let reserved =
+            uniform + coarse.geometry.data.len() as u64 + coarse.palette.data.len() as u64;
         let fine = match fine.map(|bytes| decode::level(bytes, reserved, buffer_limit, &emission)) {
             None | Some(Err(LandmarkError::Budget { .. })) => None,
             Some(result) => Some(result?),
@@ -162,7 +180,17 @@ fn anchor(bytes: &[u8]) -> Result<(Geodetic, DVec3, f64, f64), LandmarkError> {
 /// Geometry issued through the MapLibre pass and buffer traffic for the latest frame.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct LandmarkStats {
-    /// Active fine representation.
+    /// Number of placements drawn in this frame.
+    pub drawn_sites: usize,
+    /// Visible placements omitted to enforce the view's limits.
+    pub deferred_sites: usize,
+    /// Drawn placements using the detailed representation.
+    pub fine_sites: usize,
+    /// Distinct geometry buffers including cached inactive levels.
+    pub geometry_buffers: usize,
+    /// Distinct base colour and night emission buffers, including inactive levels.
+    pub palette_buffers: usize,
+    /// At least one active fine representation.
     pub fine: bool,
     /// Instanced draw calls.
     pub draws: u32,
@@ -170,23 +198,81 @@ pub struct LandmarkStats {
     pub triangles: u64,
     /// Allocated geometry and uniform bytes, including cached inactive detail.
     pub resident_bytes: u64,
-    /// New geometry and uniform writes this frame.
+    /// Bytes uploaded in advance for a deferred representation this frame.
+    pub staged_bytes: u64,
+    /// All writes this frame, including staging, palettes and uniforms.
     pub upload_bytes: u64,
 }
 
 type Params = [f32; 24];
 
-#[derive(Default, Clone)]
-pub(super) struct Layer {
-    pub(super) asset: Option<Landmark>,
-    pub(super) lights_off: bool,
-    height: u32,
-    frame: Rc<RefCell<Option<Frame>>>,
+/// Immutable placements prepared on a worker, shareable across camera views.
+/// Geometry and appearance are interned independently so different night
+/// palettes can reference the same mesh and instance transforms.
+#[derive(Clone, Default)]
+pub struct LandmarkSet(Arc<[Landmark]>);
+
+impl LandmarkSet {
+    /// Intern equal lighting and geometry streams once, outside the frame loop.
+    pub fn new(sites: impl IntoIterator<Item = Landmark>) -> Self {
+        let mut geometry = std::collections::HashMap::new();
+        let mut palettes = std::collections::HashMap::new();
+        let sites = sites
+            .into_iter()
+            .map(|mut site| {
+                let asset = Arc::make_mut(&mut site.0);
+                for level in std::iter::once(&mut asset.coarse).chain(asset.fine.iter_mut()) {
+                    level.geometry.intern(&mut geometry);
+                    level.palette.intern(&mut palettes);
+                }
+                site
+            })
+            .collect();
+        Self(sites)
+    }
 }
 
+impl Stream {
+    fn intern(&mut self, pool: &mut std::collections::HashMap<Arc<[u8]>, BufferId>) {
+        if let Some((data, id)) = pool.get_key_value(&self.data) {
+            self.data = data.clone();
+            self.id = *id;
+        } else {
+            self.id = match self.id {
+                BufferId::Geometry(_) => BufferId::Geometry(pool.len()),
+                BufferId::Palette(_) => BufferId::Palette(pool.len()),
+            };
+            pool.insert(self.data.clone(), self.id);
+        }
+    }
+}
+
+impl Level {
+    fn streams(&self) -> [&Stream; 2] {
+        [&self.geometry, &self.palette]
+    }
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Layer {
+    pub(super) sites: LandmarkSet,
+    pub(super) budget: LandmarkBudget,
+    pub(super) lights_off: bool,
+    height: u32,
+    frame: Rc<RefCell<Frame>>,
+}
+
+#[derive(Default)]
 struct Frame {
-    asset: Landmark,
-    params: Option<Params>,
+    sites: LandmarkSet,
+    budget: LandmarkBudget,
+    visible: Vec<Candidate>,
+}
+
+struct Candidate {
+    index: usize,
+    params: Params,
+    diameter: f64,
     error_px: f64,
 }
 
@@ -197,33 +283,33 @@ impl Layer {
             ..Self::default()
         }
     }
+
     pub(super) fn update(&self, eye: &ConformalFrameStamp, daylight: f32, sun: DVec3) {
-        self.frame.replace(self.asset.as_ref().map(|asset| {
+        let mut frame = self.frame.borrow_mut();
+        frame.sites = self.sites.clone();
+        frame.budget = self.budget;
+        frame.visible.clear();
+        if self.sites.0.is_empty() {
+            return;
+        }
+        let projection = clip_from_anchor_enu(eye);
+        let f = eye.external_view.frustum;
+        // EyeFrustum stores tangents, both positive for a symmetric eye.
+        let focal = f64::from(self.height) / (f.top + f.bottom);
+        if !focal.is_finite() || focal <= 0. {
+            return;
+        }
+        for (index, asset) in self.sites.0.iter().enumerate() {
             let site = &asset.0;
-            let mut frame = Frame {
-                asset: asset.clone(),
-                params: None,
-                error_px: 0.,
-            };
             let Some(offset) = local_enu_from_geodetic(eye, &site.origin, 0.) else {
-                return frame;
+                continue;
             };
-            let basis = anchor_enu_from_local_enu(
-                eye,
-                site.origin.lat_rad.to_degrees(),
-                site.origin.lon_rad.to_degrees(),
-            );
+            let basis =
+                anchor_enu_from_local_enu(eye, site.origin.lat_deg(), site.origin.lon_deg());
             let center = offset + basis * site.center;
-            let projection = clip_from_anchor_enu(eye);
-            let m = projection * DMat4::from_translation(offset) * DMat4::from_mat3(basis);
             let clip = projection * center.extend(1.);
-            let f = eye.external_view.frustum;
-            // EyeFrustum stores tangents, both positive for a symmetric eye.
-            let focal = f64::from(self.height) / (f.top + f.bottom);
             let diameter = 2. * site.radius * focal / clip.w.max(f.near);
-            if !focal.is_finite()
-                || focal <= 0.0
-                || clip.w + site.radius < f.near
+            if clip.w + site.radius < f.near
                 || diameter < 1.
                 || clip.w - site.radius > f.far
                 || [0, 1].into_iter().any(|i| {
@@ -231,9 +317,10 @@ impl Layer {
                         > clip.w + site.radius * (projection.row(i).truncate().length() + 1.)
                 })
             {
-                return frame;
+                continue;
             }
-            frame.error_px = site.error * focal / (clip.w - site.radius).max(f.near);
+            let error_px = site.error * focal / (clip.w - site.radius).max(f.near);
+            let m = projection * DMat4::from_translation(offset) * DMat4::from_mat3(basis);
             let dir = (site.from_ecef * sun).normalize_or(DVec3::Z);
             let mut params = [0.; 24];
             let (matrix, light) = params.split_at_mut(16);
@@ -248,9 +335,13 @@ impl Layer {
                 0.,
                 0.,
             ]);
-            frame.params = Some(params);
-            frame
-        }));
+            frame.visible.push(Candidate {
+                index,
+                params,
+                diameter,
+                error_px,
+            });
+        }
     }
 }
 
@@ -266,7 +357,7 @@ impl Plugin<HeadlessEnvironment> for Layer {
         let frame = self.frame.clone();
         schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
             if let Some(state) = ctx.world.resources.get_mut::<gpu::State>() {
-                state.prepare(&ctx.renderer, frame.borrow().as_ref());
+                state.prepare(&ctx.renderer, &frame.borrow());
             }
             Ok(())
         })?;

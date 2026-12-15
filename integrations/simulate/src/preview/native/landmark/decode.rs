@@ -1,7 +1,7 @@
 //! Strict reader for the static instanced profile emitted by pack-landmark.
 //! Keep accessors in their native layout so no triangle expansion is needed.
 
-use super::{LandmarkError, Level};
+use super::{BufferId, LandmarkError, Level, Stream};
 use serde_json::Value;
 use std::ops::Range;
 
@@ -9,6 +9,7 @@ type Result<T> = std::result::Result<T, LandmarkError>;
 const INSTANCE: &str = "EXT_mesh_gpu_instancing";
 const BAD: LandmarkError = LandmarkError::Profile;
 
+#[derive(Clone)]
 pub(super) struct Batch {
     pub vertices: [Range<u64>; 6],
     pub indices: Range<u64>,
@@ -216,7 +217,7 @@ pub(super) fn level(
     };
     // Reject over-budget levels before copying any payload or evaluating
     // the application's emission palette for potentially thousands of parts.
-    let mut size = bin.len() as u64;
+    let mut size = 0;
     let mut work = 0;
     let mut batches = Vec::new();
     for node in nodes {
@@ -224,16 +225,40 @@ pub(super) fn level(
         size = batch.vertices[5].end;
         batches.push(batch);
     }
-    let needed = reserved.saturating_add(size);
+    let needed = reserved
+        .saturating_add(bin.len() as u64)
+        .saturating_add(size);
     if needed > available {
         return Err(LandmarkError::Budget { needed, available });
     }
-    let mut data = Vec::with_capacity(size as usize);
-    data.extend_from_slice(&bin);
-    for (node, batch) in nodes.iter().zip(&batches) {
-        let (rgb, both) = color(&doc, node)?;
+    let data = palette(&view, nodes, &batches, size as usize, emission)?;
+    Ok(Level {
+        geometry: Stream {
+            data: bin.as_ref().into(),
+            id: BufferId::Geometry(0),
+        },
+        palette: Stream {
+            data: data.into(),
+            id: BufferId::Palette(0),
+        },
+        batches,
+        triangles: work / 3,
+    })
+}
+
+fn palette(
+    view: &View<'_>,
+    nodes: &[Value],
+    batches: &[Batch],
+    size: usize,
+    emission: &impl Fn([u8; 3], [f32; 3]) -> [u8; 3],
+) -> Result<Vec<u8>> {
+    let mut data = Vec::with_capacity(size);
+    for (node, batch) in nodes.iter().zip(batches) {
+        let (rgb, both) = color(view.doc, node)?;
         let range = &batch.vertices[2];
-        let translations = bin
+        let translations = view
+            .bin
             .get(range.start as usize..range.end as usize)
             .ok_or(BAD)?;
         for v in translations.as_chunks::<12>().0 {
@@ -247,9 +272,5 @@ pub(super) fn level(
             data.push(255);
         }
     }
-    Ok(Level {
-        data,
-        batches,
-        triangles: work / 3,
-    })
+    Ok(data)
 }

@@ -4,7 +4,7 @@
 mod air;
 mod grounding;
 mod landmark;
-pub use landmark::{Landmark, LandmarkError, LandmarkStats};
+pub use landmark::{Landmark, LandmarkBudget, LandmarkError, LandmarkSet, LandmarkStats};
 pub(super) mod lighting;
 mod streets;
 mod windows;
@@ -291,7 +291,19 @@ impl NativeScenery {
     /// Bind a trusted application-owned landmark. Passing None frees its buffers on
     /// the next frame. This never grants a map subscription access to local paths.
     pub fn set_landmark(&mut self, site: Option<Landmark>) {
-        self.landmark.asset = site;
+        self.set_landmarks(LandmarkSet::new(site), LandmarkBudget::UNLIMITED);
+    }
+
+    /// Bind one prepared collection and enforce a shared per-view landmark allocation.
+    /// Rebinding a different collection discards stale buffers on the next frame.
+    pub fn set_landmarks(&mut self, sites: LandmarkSet, budget: LandmarkBudget) {
+        self.landmark.sites = sites;
+        self.set_landmark_budget(budget);
+    }
+
+    /// Adjust the view's allocation without replacing the collection or flushing warm LODs.
+    pub fn set_landmark_budget(&mut self, budget: LandmarkBudget) {
+        self.landmark.budget = budget;
     }
 
     /// Control landmark emission independently of windows, roads and sunlight.
@@ -299,7 +311,7 @@ impl NativeScenery {
         self.landmark.lights_off = !enabled;
     }
 
-    /// Resource use of the optional landmark on the last rendered frame.
+    /// Aggregate resource use of the landmarks on the last rendered frame.
     pub fn landmark_stats(&self) -> LandmarkStats {
         landmark::stats(self.map.context())
     }
