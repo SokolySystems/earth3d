@@ -116,6 +116,20 @@ fn centreline_gaps_exclude_nearby_regions_and_use_signed_clip_instead_of_box() {
             [-73.85, 40.90],
         ],
     );
+    let catalog = f
+        .library
+        .catalog_blocking(Some(Path::new(&f.base)))
+        .unwrap();
+    let signed = catalog.iter().find(|r| r.region == SECOND).unwrap();
+    assert_eq!(
+        signed.footprint,
+        [
+            [-73.85, 40.90],
+            [-73.65, 40.90],
+            [-73.65, 40.70],
+            [-73.85, 40.90]
+        ]
+    );
     let short = [outside[0], fix(-73.75, 40.75, 400.)];
     assert!(f.plan_route(&short, narrow()).regions.is_empty());
     let corridor = Options {
@@ -357,4 +371,39 @@ fn catalog_projects_only_trusted_distinct_offline_tiers_and_never_opens_payloads
     assert!(lib.catalog_blocking(index).unwrap().is_empty());
     assert!(lib.catalog_blocking(None).unwrap().is_empty());
     assert_eq!(lib.storage_blocking().unwrap().subscriptions, 1);
+}
+
+#[test]
+fn local_geojson_keeps_elevation_and_matches_the_audited_track_without_private_fields() {
+    use crate::library::route::{read_geojson_blocking, samples};
+    let f = Shared::new();
+    let path = f.site._temp.path().join("plan.geojson");
+    let line = json!({"type":"LineString","coordinates":[[-74.,40.75,900.],[-73.95,40.75,480.]]});
+    let feature = json!({"type":"Feature","geometry":line,"properties":{"pilot":"private-name"}});
+    for route in [line, feature] {
+        fs::write(&path, route.to_string()).unwrap();
+        let points = read_geojson_blocking(&path).unwrap();
+        assert_eq!(points[1].altitude_m, Some(480.));
+        let report = f.plan_route(&points, narrow());
+        let track = samples(&points).unwrap();
+        assert_eq!(track.last().unwrap().distance_m, report.length_m);
+        assert!(
+            !serde_json::to_string(&report)
+                .unwrap()
+                .contains("private-name")
+        );
+    }
+    for malformed in [
+        json!([]),
+        json!([[0., 0.], [0.]]),
+        json!([[0., 0.], [180.1, 0.]]),
+        json!([[0., 0.], [0., 0., 0., 0.]]),
+    ] {
+        fs::write(
+            &path,
+            json!({"type":"LineString","coordinates":malformed}).to_string(),
+        )
+        .unwrap();
+        assert!(read_geojson_blocking(&path).is_err());
+    }
 }

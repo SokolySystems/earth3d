@@ -50,6 +50,58 @@ pub fn centreline(waypoints: &[Waypoint]) -> Result<Vec<[f64; 2]>, PublishError>
         .collect())
 }
 
+pub(crate) fn checked_ring(manifest: &RegionManifest) -> Result<Vec<Point>, PublishError> {
+    let [w, s, e, n] = manifest.bounds;
+    let ring = manifest.footprint_ring();
+    if !valid([w, s])
+        || !valid([e, n])
+        || e <= w
+        || n <= s
+        || e - w > 180.
+        || (!manifest.footprint.is_empty() && manifest.footprint.len() < 4)
+        || ring.first() != ring.last()
+        || ring.iter().any(|&p| !valid(p))
+    {
+        return Err(reject(format!(
+            "invalid regional footprint for {}",
+            manifest.region_id
+        )));
+    }
+    Ok(ring)
+}
+
+/// Local map sample. Distances use the same ellipsoid chords as route gaps.
+#[derive(Debug, Clone, Copy)]
+pub struct Sample {
+    /// Longitude and latitude in degrees.
+    pub position: [f64; 2],
+    /// Cumulative distance from the first fix.
+    pub distance_m: f64,
+}
+
+/// Densify a private route for drawing the exact reported gap intervals.
+/// Keep these coordinates on the client, outside catalog and release metadata.
+///
+/// # Errors
+///
+/// Rejects invalid, degenerate or excessive tracks.
+pub fn samples(route: &[Waypoint]) -> Result<Vec<Sample>, PublishError> {
+    let track = Track::new(route, Options::default())?;
+    Ok(track
+        .chords
+        .first()
+        .map(|c| Sample {
+            position: c.start,
+            distance_m: 0.,
+        })
+        .into_iter()
+        .chain(track.chords.iter().map(|c| Sample {
+            position: c.end,
+            distance_m: c.offset + c.length,
+        }))
+        .collect())
+}
+
 impl Track {
     pub fn new(route: &[Waypoint], policy: Options) -> Result<Self, PublishError> {
         let mut track = Self {
@@ -115,22 +167,8 @@ impl Track {
     /// Some(true) requests approach detail. A pack can cover several
     /// non-contiguous intervals of a circuit.
     pub fn include(&mut self, manifest: &RegionManifest) -> Result<Option<bool>, PublishError> {
-        let [w, s, e, n] = manifest.bounds;
-        let ring = manifest.footprint_ring();
-        if !valid([w, s])
-            || !valid([e, n])
-            || e <= w
-            || n <= s
-            || e - w > 180.
-            || (!manifest.footprint.is_empty() && manifest.footprint.len() < 4)
-            || ring.first() != ring.last()
-            || ring.iter().any(|&p| !valid(p))
-        {
-            return Err(reject(format!(
-                "invalid regional footprint for {}",
-                manifest.region_id
-            )));
-        }
+        let [w, _, e, _] = manifest.bounds;
+        let ring = checked_ring(manifest)?;
         let mut hit = None;
         let mut covered = Vec::new();
         for (i, chord) in self.chords.iter().enumerate() {

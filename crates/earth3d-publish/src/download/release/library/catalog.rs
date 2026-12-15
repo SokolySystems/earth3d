@@ -31,6 +31,9 @@ pub struct RegionOffer {
     pub region: String,
     /// Signed publisher revision.
     pub revision: u64,
+    /// Closed WGS84 longitude/latitude ring from the signed manifest. A release
+    /// without a clipping polygon uses its declared bounds.
+    pub footprint: Vec<[f64; 2]>,
     /// Distinct layer combinations. Neither presence nor integrity is implied.
     pub tiers: Vec<TierOffer>,
 }
@@ -110,6 +113,7 @@ impl Catalog {
             RegionOffer {
                 region: region.to_owned(),
                 revision,
+                footprint: super::route::checked_ring(verified.manifest())?,
                 tiers: tiers(&payload)?,
             },
         );

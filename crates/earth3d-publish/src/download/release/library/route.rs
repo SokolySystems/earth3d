@@ -4,6 +4,7 @@
 //! waypoints, altitude profile or flight identifiers.
 
 mod geometry;
+mod input;
 mod quota;
 mod selection;
 
@@ -14,7 +15,9 @@ use super::{
     update::{Objects, Update, add},
 };
 use geometry::Track;
-pub use geometry::centreline;
+pub(super) use geometry::checked_ring;
+pub use geometry::{Sample, centreline, samples};
+pub use input::read_geojson_blocking;
 use selection::Candidate;
 use serde::Serialize;
 

@@ -1,6 +1,5 @@
 //! Route input remains local. Accept a GeoJSON LineString or a Feature
 //! containing one, ignoring labels, timestamps and all other properties.
-use std::fs::File;
 
 use super::{CliError, arg, output_blocking, publisher, required, transfer_limit};
 use crate::{opt_path, opt_str, req_path};
@@ -9,10 +8,9 @@ use earth3d_publish::{
     download::release::MapScope,
     library::{
         Library,
-        route::{Options, Source, Waypoint},
+        route::{Options, Source, read_geojson_blocking},
     },
 };
-use serde::Deserialize;
 
 pub(super) fn command() -> Command {
     let metres = |key: &'static str, help: &'static str| {
@@ -53,48 +51,6 @@ pub(super) fn command() -> Command {
         .arg(scope("approach","detailed"))
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "type")]
-enum Line {
-    LineString { coordinates: Vec<Vec<f64>> },
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type")]
-enum Input {
-    Feature { geometry: Line },
-    LineString { coordinates: Vec<Vec<f64>> },
-}
-
-fn waypoints_blocking(args: &ArgMatches) -> Result<Vec<Waypoint>, CliError> {
-    let path = req_path(args, "geojson")?;
-    let file = File::open(&path).map_err(|source| CliError::Io { path, source })?;
-    let route: Input = serde_json::from_reader(std::io::BufReader::new(file))
-        .map_err(|_| CliError::Arg("expected a GeoJSON LineString or LineString Feature".into()))?;
-    let coordinates = match route {
-        Input::Feature {
-            geometry: Line::LineString { coordinates },
-        }
-        | Input::LineString { coordinates } => coordinates,
-    };
-    coordinates
-        .iter()
-        .map(|position| {
-            let [lon, lat, altitude @ ..] = position.as_slice() else {
-                return Err(CliError::Arg("missing longitude or latitude".into()));
-            };
-            if altitude.len() > 1 {
-                return Err(CliError::Arg("too many position ordinates".into()));
-            }
-            Ok(Waypoint {
-                lon_deg: *lon,
-                lat_deg: *lat,
-                altitude_m: altitude.first().copied(),
-            })
-        })
-        .collect()
-}
-
 fn options(args: &ArgMatches) -> Result<Options, CliError> {
     let scope = |key: &str| -> Result<MapScope, CliError> {
         serde_json::from_value(serde_json::Value::String(arg(args, key)?.to_owned()))
@@ -114,7 +70,7 @@ fn options(args: &ArgMatches) -> Result<Options, CliError> {
 }
 
 pub(super) fn run_blocking(lib: &Library, args: &ArgMatches) -> Result<(), CliError> {
-    let fixes = waypoints_blocking(args)?;
+    let fixes = read_geojson_blocking(&req_path(args, "geojson")?)?;
     let index = opt_path(args, "index");
     let source = match index.as_deref() {
         None => Source::Installed,
