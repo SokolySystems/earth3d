@@ -14,7 +14,7 @@ use crate::manifest::hash_reader_blocking;
 
 struct Object {
     kind: ArtifactKind,
-    profile: archive::ArchiveProfile,
+    description: archive::Description,
     size: u64,
     path: PathBuf,
     #[cfg(unix)]
@@ -59,7 +59,24 @@ impl OpenMap {
         self.files
             .iter()
             .find(|f| f.kind == kind)
-            .map(|f| f.profile)
+            .map(|f| f.description.profile)
+    }
+
+    /// Does this installed archive advertise a vector layer at the selected source zoom?
+    /// Metadata is covered by the archive digest. Individual tiles can still be empty.
+    #[must_use]
+    pub fn has_vector_layer(&self, kind: ArtifactKind, id: &str, zoom: u8) -> bool {
+        self.files
+            .iter()
+            .find(|f| f.kind == kind)
+            .is_some_and(|file| {
+                let desc = &file.description;
+                (desc.profile.min_zoom..=desc.profile.max_zoom).contains(&zoom)
+                    && desc
+                        .layers
+                        .iter()
+                        .any(|l| l.id == id && (l.minzoom..=l.maxzoom).contains(&zoom))
+            })
     }
 
     /// Fill a caller-owned range buffer. On Unix this uses positional reads so
@@ -125,7 +142,7 @@ impl Library {
             staging::validate_destination_blocking(&self.objects(), &art.path)?;
             let path = self.objects().join(&art.path);
             let mut file = File::open(&path).map_err(|e| io(&path, e))?;
-            let profile = archive::check_reader_blocking(&mut file, &path, art)?;
+            let description = archive::check_reader_blocking(&mut file, &path, art)?;
             file.rewind().map_err(|e| io(&path, e))?;
             let (size, digest) = hash_reader_blocking(&mut file, &path)?;
             if size != art.size_bytes || digest != art.sha256_hex {
@@ -133,7 +150,7 @@ impl Library {
             }
             files.push(Object {
                 kind: art.kind,
-                profile,
+                description,
                 size,
                 path,
                 #[cfg(unix)]

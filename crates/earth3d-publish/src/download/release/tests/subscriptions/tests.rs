@@ -2,6 +2,24 @@ use super::*;
 use MapScope::{Compact, Vector};
 
 #[test]
+fn layer_hints_are_scoped_to_installed_archives_and_source_zooms() {
+    let f = Shared::new();
+    let lib = &f.library;
+    lib.sync_blocking(SIM, REGION, Compact, f.source()).unwrap();
+    let sim = lib.open_blocking(SIM, REGION).unwrap();
+    let mesh = ArtifactKind::MeshPmtiles;
+    assert!(sim.has_vector_layer(mesh, "street_lights", 0));
+    assert!(!sim.has_vector_layer(mesh, "street_lights", 1));
+    assert!(!sim.has_vector_layer(mesh, "outside", 0));
+    assert!(!sim.has_vector_layer(mesh, "missing_bounds", 0));
+    assert!(!sim.has_vector_layer(ArtifactKind::Pmtiles, "street_lights", 0));
+    lib.sync_blocking(BAG, REGION, Vector, Source::Installed(SIM))
+        .unwrap();
+    let bag = lib.open_blocking(BAG, REGION).unwrap();
+    assert!(!bag.has_vector_layer(mesh, "street_lights", 0));
+}
+
+#[test]
 fn offline_reference_shares_bytes_and_purge_keeps_open_handles_alive() {
     let f = Shared::new();
     let lib = &f.library;

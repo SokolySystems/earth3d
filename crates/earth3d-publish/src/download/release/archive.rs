@@ -5,6 +5,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
+use serde::Deserialize;
 
 use super::{ArtifactKind, ArtifactRecord, PublishError, json, reject};
 
@@ -24,6 +25,18 @@ pub struct ArchiveProfile {
     pub mlt_layer_tag: Option<u64>,
 }
 
+pub(super) struct Description {
+    pub profile: ArchiveProfile,
+    pub layers: Vec<Layer>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Layer {
+    pub id: String,
+    pub minzoom: u8,
+    pub maxzoom: u8,
+}
+
 pub(super) fn check_blocking(dir: &Path, art: &ArtifactRecord) -> Result<(), PublishError> {
     let path = dir.join(&art.path);
     let mut file = File::open(&path).map_err(|source| PublishError::Io {
@@ -37,7 +50,7 @@ pub(super) fn check_reader_blocking(
     file: &mut File,
     path: &Path,
     art: &ArtifactRecord,
-) -> Result<ArchiveProfile, PublishError> {
+) -> Result<Description, PublishError> {
     let io = |source| PublishError::Io {
         path: path.to_owned(),
         source,
@@ -93,10 +106,18 @@ pub(super) fn check_reader_blocking(
         return Err(invalid());
     }
     let declared = |name: &str| hints?.get(name)?.as_u64();
-    Ok(ArchiveProfile {
+    let profile = ArchiveProfile {
         min_zoom: *header.get(100).ok_or_else(invalid)?,
         max_zoom: *header.get(101).ok_or_else(invalid)?,
         max_tile_bytes: declared("max_tile_bytes"),
         mlt_layer_tag: declared("mlt_layer_tag"),
-    })
+    };
+    let layers = metadata
+        .get("vector_layers")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| Layer::deserialize(v).ok())
+        .collect();
+    Ok(Description { profile, layers })
 }

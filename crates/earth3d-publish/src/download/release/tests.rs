@@ -19,8 +19,17 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     if kind == ArtifactKind::TerrainPmtiles {
         metadata["earth3d"] = json!({"encoding":"terrarium"});
     }
+    if kind == ArtifactKind::MeshPmtiles {
+        metadata["vector_layers"] = json!([
+            {"id":"street_lights","minzoom":0,"maxzoom":1},
+            {"id":"outside","minzoom":1,"maxzoom":2},
+            {"id":"missing_bounds"}
+        ]);
+    }
     let path = dir.join(name);
     let mut writer = PmTilesWriter::new(tile_type)
+        .min_zoom(0)
+        .max_zoom(0)
         .internal_compression(Compression::Gzip)
         .tile_compression(compression)
         .metadata(&metadata.to_string())
