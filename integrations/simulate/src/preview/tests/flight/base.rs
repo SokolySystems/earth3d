@@ -1,6 +1,7 @@
 //! Exercise the host with only the local base and a real GPU.
 mod airport;
 mod relief;
+mod vicinity;
 use super::*;
 use earth3d_publish::library::route::Options;
 use sim_scenery::ElevationSource;

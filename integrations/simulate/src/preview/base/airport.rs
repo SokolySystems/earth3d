@@ -6,6 +6,7 @@ mod markings;
 mod relief;
 #[cfg(test)]
 mod tests;
+mod vicinity;
 
 const RUNWAY: &[(&str, &str)] = &[
     ("runway_turf", "#565d37"),
@@ -41,7 +42,7 @@ impl BaseEarth {
         budget: &ReadBudget,
         resident_limit: u64,
     ) -> Result<RouteScenery, PreviewError> {
-        self.start_blocking(code, budget, resident_limit, None)
+        self.start_blocking(code, budget, resident_limit, None, None)
     }
 
     /// Use the host's runway profiles for a bundled airport start. Pass the
@@ -59,7 +60,28 @@ impl BaseEarth {
         resident_limit: u64,
         datum: &sim_scenery::RunwayDatum,
     ) -> Result<RouteScenery, PreviewError> {
-        self.start_blocking(code, budget, resident_limit, Some(datum))
+        self.start_blocking(code, budget, resident_limit, Some(datum), None)
+    }
+
+    /// Start from a Simulate airport code and automatically use installed
+    /// aerial imagery and cities around the runways. Bundled relief and
+    /// host grades stay independent of the visual overlays. The limit
+    /// includes all resident rasters and the airport GeoJSON. Vector reads
+    /// and street lighting have their own preview budgets.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for invalid starts, untrusted subscriptions or tile
+    /// failures. An empty library still works without network access.
+    pub fn airport_in_library_blocking(
+        &self,
+        library: &Library,
+        code: &str,
+        budget: &ReadBudget,
+        resident_limit: u64,
+        datum: &sim_scenery::RunwayDatum,
+    ) -> Result<RouteScenery, PreviewError> {
+        self.start_blocking(code, budget, resident_limit, Some(datum), Some(library))
     }
 
     fn start_blocking(
@@ -68,14 +90,46 @@ impl BaseEarth {
         budget: &ReadBudget,
         resident_limit: u64,
         datum: Option<&sim_scenery::RunwayDatum>,
+        library: Option<&Library>,
     ) -> Result<RouteScenery, PreviewError> {
         let (_, field) = sim_scenery::builtin_airport_database()
             .by_code(code)
             .ok_or_else(|| PreviewError::Airport(code.to_owned()))?;
-        let mut world = self.at_blocking(field.lon_deg, field.lat_deg, budget, resident_limit)?;
-        let spare = resident_limit.saturating_sub(world.ground.decoded_bytes);
-        if let Some(data) = surface_blocking(field, spare)? {
-            relief::grade(&mut world.ground, field, spare - data.len() as u64, datum)?;
+        let maps = vicinity::installed_blocking(field, library)?;
+        // Release distant global rings first when a local photo pyramid
+        // covers the airport. Keep the same relief priority for every start.
+        let local = maps.iter().any(|m| {
+            m.profile(ArtifactKind::ImageryPmtiles)
+                .is_some_and(|p| p.max_zoom > 6)
+        });
+        let base_limit = if local {
+            // Keep the two roots even on the smallest budgets. At larger
+            // limits the global horizon no longer needs a wider neighbourhood.
+            (resident_limit / 8 * 3)
+                .clamp(2 * ground::TILE_BYTES, 6 << 20)
+                .min(resident_limit)
+        } else {
+            resident_limit
+        };
+        let mut ground =
+            self.ground_at_blocking(field.lon_deg, field.lat_deg, budget, base_limit)?;
+        let spare = resident_limit.saturating_sub(ground.decoded_bytes);
+        let surface = surface_blocking(field, spare)?;
+        let bytes = surface.as_ref().map_or(0, |s| s.len() as u64);
+        if surface.is_some() {
+            // Leave space for a coarse photo and its neighbouring tiles
+            // before attempting a complete multi-level runway patch.
+            let photo_reserve = if local { 8 * ground::TILE_BYTES } else { 0 };
+            relief::grade(
+                &mut ground,
+                field,
+                (spare - bytes).saturating_sub(photo_reserve),
+                datum,
+            )?;
+        }
+        ground.airport_photos_blocking(&maps, field, budget, resident_limit - bytes)?;
+        let mut world = RouteScenery::assemble_blocking(ground, maps, Some(&self.0), budget)?;
+        if let Some(data) = surface {
             world.attach_airport(data, field.osm_aerodrome().is_some());
         }
         Ok(world)

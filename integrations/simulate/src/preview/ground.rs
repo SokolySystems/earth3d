@@ -8,6 +8,7 @@ use pmtiles::{PmtError, TileCoord};
 use sim_scenery::{CatalogScenery, ImageryRaster, SceneryError, TerrariumTile, TileId};
 
 use super::{ReadBudget, Region};
+mod photos;
 mod route;
 pub(super) use route::open_route_blocking;
 

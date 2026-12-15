@@ -70,17 +70,27 @@ impl BaseEarth {
         budget: &ReadBudget,
         decoded_limit: u64,
     ) -> Result<RouteScenery, PreviewError> {
+        let ground = self.ground_at_blocking(lon, lat, budget, decoded_limit)?;
+        RouteScenery::assemble_blocking(ground, Vec::new(), Some(&self.0), budget)
+    }
+
+    fn ground_at_blocking(
+        &self,
+        lon: f64,
+        lat: f64,
+        budget: &ReadBudget,
+        decoded_limit: u64,
+    ) -> Result<Ground, GroundError> {
         if !tile_bounds(0, 0, 0).contains_point(lon, lat) {
-            return Err(GroundError::Coverage.into());
+            return Err(GroundError::Coverage);
         }
-        let ground = Ground::from_track_blocking(
+        Ground::from_track_blocking(
             [self.0.as_ref()],
             &[[lon, lat]],
             budget,
             decoded_limit,
             None,
-        )?;
-        RouteScenery::assemble_blocking(ground, Vec::new(), Some(&self.0), budget)
+        )
     }
 
     /// Prefer installed scenery along a Simulate flight. Admit the bundled world
@@ -117,6 +127,8 @@ impl BaseEarth {
 impl RouteScenery {
     /// Create a Simulate exterior view, including for terrain-only routes. The
     /// in-memory catalog loader has no network fallback, even on tile misses.
+    /// Airport starts retain pavement and photos when the view's read limit
+    /// cannot admit a shared building level.
     pub fn preview_with_budget(
         &self,
         gpu: HostGpu,
@@ -126,19 +138,22 @@ impl RouteScenery {
         budget: ReadBudget,
     ) -> Result<Preview, PreviewError> {
         let scenery = self.ground.scenery.clone();
-        if let Some(cities) = &self.cities {
-            return cities.preview_with_budget(gpu, tier, size, scenery, aircraft, budget);
-        }
-        let mut style = offline_style(&catalog_endpoints(&scenery))?;
+        let cities = self.cities.as_ref().filter(|cities| {
+            self.airport.is_none() || cities.level(BuildingFormat::Mvt, 13, &budget).is_some()
+        });
+        let mut exterior = if let Some(cities) = cities {
+            cities.exterior(&gpu, tier, size, &scenery, budget)?
+        } else {
+            Exterior {
+                loader: SharedLoader::new(CatalogTileLoader::new(scenery.clone())),
+                lamps: None,
+                style: offline_style(&catalog_endpoints(&scenery))?,
+                budget,
+            }
+        };
         if let Some(data) = &self.airport {
-            airport::add_surface(&mut style, data)?;
+            airport::add_surface(&mut exterior.style, data)?;
         }
-        Exterior {
-            loader: SharedLoader::new(CatalogTileLoader::new(scenery.clone())),
-            lamps: None,
-            style,
-            budget,
-        }
-        .create(gpu, tier, size, scenery, aircraft)
+        exterior.create(gpu, tier, size, scenery, aircraft)
     }
 }

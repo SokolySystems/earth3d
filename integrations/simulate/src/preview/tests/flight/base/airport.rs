@@ -109,7 +109,7 @@ fn save(out: &Path, name: &str, pixels: &[u8]) {
     .unwrap();
 }
 
-fn overview(lat: f64, lon: f64) -> ConformalFrameStamp {
+pub(super) fn overview(lat: f64, lon: f64) -> ConformalFrameStamp {
     let geo = Geodetic::from_degrees(lat, lon, 4_200.);
     let vehicle = VehicleState::level_flight(&geo, 0., 120.);
     conformal_stamp_from_vehicle(

@@ -164,17 +164,29 @@ impl RouteCities {
         aircraft: Arc<UsdAircraftAsset>,
         budget: ReadBudget,
     ) -> Result<Preview, PreviewError> {
+        self.exterior(&gpu, tier, size, &scenery, budget)?
+            .create(gpu, tier, size, scenery, aircraft)
+    }
+
+    pub(super) fn exterior(
+        &self,
+        gpu: &HostGpu,
+        tier: CockpitDeviceTier,
+        size: [u32; 2],
+        scenery: &Arc<CatalogScenery>,
+        budget: ReadBudget,
+    ) -> Result<Exterior, PreviewError> {
         let format = self.select_format(&NativeOptions {
             tier,
             preferred: BuildingFormat::Mvt,
             budget: budget.clone(),
         })?;
-        let endpoints = catalog_endpoints(&scenery);
+        let endpoints = catalog_endpoints(scenery);
         let target = endpoints.dem_maxzoom;
         let zoom = self
             .level(format, target.max(13), &budget)
             .ok_or(PreviewError::Levels)?;
-        let loader = self.loader(&scenery, &budget, format, zoom, None)?;
+        let loader = self.loader(scenery, &budget, format, zoom, None)?;
         let lights = lamps::Plan {
             zoom: (target > 0).then_some(zoom),
             size,
@@ -182,20 +194,19 @@ impl RouteCities {
             limit: self.first.otw_street_limit,
         };
         let (loader, lamps) =
-            lights.prepare(self.regions(), &scenery, loader, &gpu, PREFIX.to_owned());
+            lights.prepare(self.regions(), scenery, loader, gpu, PREFIX.to_owned());
         let template = if lamps.is_some() {
             lamps::TEMPLATE
         } else {
             TEMPLATE
         };
         let style = self.style(&endpoints, self.first.layer.clone(), zoom, template)?;
-        Exterior {
+        Ok(Exterior {
             loader,
             lamps,
             style,
             budget,
-        }
-        .create(gpu, tier, size, scenery, aircraft)
+        })
     }
 
     pub(super) fn style(
