@@ -142,6 +142,13 @@ fn finish_direct(ui: &mut ResourcePanel, guest: &Library, base: &str, remaining:
     assert!(ui.finish(Ok(result)).is_none());
 }
 
+fn verify_session(ui: &ResourcePanel, guest: &Library, limit: u64) {
+    assert_eq!(ui.traffic, guest.delivery_traffic());
+    assert_eq!(ui.traffic.mirror_bytes, limit);
+    assert_eq!(ui.traffic.archives.requests, 0);
+    assert_eq!(ui.traffic.releases.body_bytes, 0);
+}
+
 fn replay(root: &Path, edge: u32, fallback: bool, capture: bool) {
     let (guest, base) = grid::publish_grid(root, edge);
     let host = Library::new(&root.join("host"), &root.join("keys"));
@@ -198,6 +205,7 @@ fn replay(root: &Path, edge: u32, fallback: bool, capture: bool) {
         assert_eq!(report.progress.transferred_bytes, step);
         assert_eq!(report.rejected_bytes, 0);
         assert!(ui.finish(Ok(second)).is_none());
+        verify_session(&ui, &guest, limit);
         assert!(ui.notice.contains("NAS ") && ui.notice.contains("ORIGIN "));
         show(
             &mut ui,

@@ -432,6 +432,7 @@ impl Canvas<'_> {
             return self.device_screen(panel, online);
         }
         self.summary(panel)?;
+        self.session_traffic(panel)?;
         self.regions(panel)?;
         if panel.map {
             self.chart(panel, online)?;

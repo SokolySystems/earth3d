@@ -89,6 +89,26 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    pub(super) fn session_traffic(&mut self, panel: &ResourcePanel) -> Draw {
+        let t = panel.traffic;
+        let requests = t.releases.requests.saturating_add(t.archives.requests);
+        if requests == 0 && t.mirror_requests == 0 {
+            return Ok(());
+        }
+        let http = super::size(t.releases.body_bytes.saturating_add(t.archives.body_bytes));
+        let mirror = super::size(t.mirror_bytes.saturating_add(t.rejected_mirror_bytes));
+        let saved = super::size(t.saved_metadata_bytes);
+        self.text(
+            300.,
+            664.,
+            10.,
+            super::MUTED,
+            &format!(
+                "SESSION   HTTP {http}   GETS {requests}   MIRROR {mirror}   METADATA SAVED {saved}"
+            ),
+        )
+    }
+
     pub(super) fn active_update(&mut self, region: &str, stopping: bool) -> Draw {
         self.busy = stopping;
         self.button(

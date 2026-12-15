@@ -60,6 +60,8 @@ pub struct PanelJob(Request, Option<std::sync::Arc<flight::Flight>>);
 
 /// Updated panel contents, ready to move from the I/O worker to the UI.
 pub struct PanelSnapshot {
+    /// Network and mirror traffic over the lifetime of the host's library.
+    pub traffic: earth3d_publish::library::DeliveryTraffic,
     /// Local counters for one completed or paused paired download. Archive
     /// payload excludes announcement, pairing and signed metadata traffic.
     #[cfg(feature = "lan")]
@@ -119,6 +121,7 @@ impl PanelJob {
             .map(|f| f.audit_blocking(library, index, check))
             .transpose()?;
         Ok(PanelSnapshot {
+            traffic: library.delivery_traffic(),
             #[cfg(feature = "lan")]
             review,
             #[cfg(feature = "lan")]
@@ -256,6 +259,7 @@ impl Hit {
 /// requests survive closing this view. No network work runs in the draw loop.
 #[derive(Default)]
 pub struct ResourcePanel {
+    traffic: earth3d_publish::library::DeliveryTraffic,
     updates: updates::Schedule,
     #[cfg(feature = "lan")]
     devices: devices::Devices,
@@ -322,6 +326,7 @@ impl ResourcePanel {
                 return Some(e);
             }
         };
+        self.traffic = snapshot.traffic;
         self.coverage = snapshot.coverage;
         if self.coverage.as_ref().is_none_or(|c| c.forecast.is_none()) {
             self.forecast = false;
