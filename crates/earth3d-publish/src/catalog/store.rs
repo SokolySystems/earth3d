@@ -78,5 +78,10 @@ pub fn write_store_catalog_bundle(
         base_url,
         pack_prefix: "",
     };
-    write_bundle(&packs_from_store(client, root)?, out_dir, target)
+    write_bundle(
+        &packs_from_store(client, root)?,
+        out_dir,
+        target,
+        super::StyleMode::Online,
+    )
 }

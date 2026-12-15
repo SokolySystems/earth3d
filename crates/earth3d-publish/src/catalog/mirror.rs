@@ -53,7 +53,7 @@ pub fn mirror_catalog(
     absolutize(&mut catalog, catalog_url);
     // The coverage GeoJSON is written beside this copy, so the globe style finds it there.
     let store_root = std::mem::replace(&mut catalog.base_url, ".".to_string());
-    let written = write_catalog_documents(&catalog, out_dir);
+    let written = write_catalog_documents(&catalog, super::StyleMode::Online, out_dir);
     catalog.base_url = store_root;
     written?;
     super::write_json(&out_dir.join("data").join("catalog.json"), &catalog)?;

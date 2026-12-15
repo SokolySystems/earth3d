@@ -178,12 +178,82 @@ pub fn write_catalog_bundle(
         base_url,
         pack_prefix,
     };
-    write_bundle(&scan_built_packs(dist_root)?, out_dir, target)
+    write_bundle(
+        &scan_built_packs(dist_root)?,
+        out_dir,
+        target,
+        StyleMode::Online,
+    )
+}
+
+/// Generates site-relative styles for installed archives without external tile providers.
+/// The client must serve `dist_root` at `pack_prefix` relative to the site root.
+///
+/// # Errors
+///
+/// Returns [`PublishError`] for invalid local prefixes, unreadable packs or unwritable files.
+pub fn write_offline_catalog_bundle_blocking(
+    dist_root: &Path,
+    out_dir: &Path,
+    pack_prefix: &str,
+) -> Result<GlobalPackCatalog, PublishError> {
+    if pack_prefix.starts_with('/')
+        || pack_prefix.contains([':', '\\', '?', '#'])
+        || pack_prefix.split('/').any(|part| part == "..")
+    {
+        return Err(PublishError::Catalog {
+            url: pack_prefix.to_owned(),
+            reason: "offline pack prefix must be a relative site path".into(),
+        });
+    }
+    let target = CatalogTarget {
+        base_url: ".",
+        pack_prefix,
+    };
+    write_bundle(
+        &scan_built_packs(dist_root)?,
+        out_dir,
+        target,
+        StyleMode::Offline,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum StyleMode {
+    Online,
+    Offline,
+}
+
+impl StyleMode {
+    fn apply(self, mut style: serde_json::Value, local_source: &str) -> serde_json::Value {
+        if matches!(self, Self::Offline) {
+            // Keep only sources installed with the bundle, including on the coverage globe.
+            if let Some(obj) = style.as_object_mut() {
+                for field in ["terrain", "sprite", "glyphs"] {
+                    obj.remove(field);
+                }
+            }
+            if let Some(sources) = style
+                .get_mut("sources")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                sources.retain(|name, _| name == local_source);
+            }
+            if let Some(layers) = style
+                .get_mut("layers")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                layers.retain(|l| l["type"] == "background" || l["source"] == local_source);
+            }
+        }
+        style
+    }
 }
 
 /// Writes the files every catalog carries, whatever hosts its regions.
 fn write_catalog_documents(
     catalog: &GlobalPackCatalog,
+    mode: StyleMode,
     out_dir: &Path,
 ) -> Result<(), PublishError> {
     let data_dir = out_dir.join("data");
@@ -202,7 +272,10 @@ fn write_catalog_documents(
     let geojson_url = join_url(&catalog.base_url, "data/coverage_regions.geojson");
     write_json(
         &styles_dir.join("coverage_globe.json"),
-        &coverage_globe_style(&style_relative(&geojson_url)),
+        &mode.apply(
+            coverage_globe_style(&style_relative(&geojson_url)),
+            "coverage",
+        ),
     )
 }
 
@@ -210,9 +283,10 @@ fn write_bundle(
     packs: &[BuiltPack],
     out_dir: &Path,
     target: CatalogTarget<'_>,
+    mode: StyleMode,
 ) -> Result<GlobalPackCatalog, PublishError> {
     let catalog = compile_catalog(packs, target);
-    write_catalog_documents(&catalog, out_dir)?;
+    write_catalog_documents(&catalog, mode, out_dir)?;
     let tilejson_dir = out_dir.join("tilejson");
     create_dir(&tilejson_dir)?;
     for pack in packs {
@@ -227,7 +301,10 @@ fn write_bundle(
             let url = style_relative(url);
             write_json(
                 &out_dir.join("styles").join(&name),
-                &region_style(&pack.manifest, &url),
+                &mode.apply(
+                    region_style(&pack.manifest, &url),
+                    crate::style::VECTOR_SOURCE,
+                ),
             )?;
             write_json(
                 &tilejson_dir.join(&name),

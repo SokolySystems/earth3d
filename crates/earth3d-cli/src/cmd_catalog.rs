@@ -9,7 +9,7 @@ use earth3d_core::pack_catalog::GlobalPackCatalog;
 use earth3d_publish::{
     DownloadScope, download_pack_blocking, load_region_list, mirror_catalog,
     plan_directory_uploads, sync_to_store, write_catalog_bundle, write_coverage_markdown,
-    write_remote_catalog_bundle, write_store_catalog_bundle,
+    write_offline_catalog_bundle_blocking, write_remote_catalog_bundle, write_store_catalog_bundle,
 };
 
 use crate::cmd_publish::{print_plan, print_sync_report, store_client_from_env, store_config};
@@ -42,6 +42,14 @@ pub(crate) fn cmd_export_catalog_def() -> Command {
                 .long("from-catalog")
                 .value_name("URL")
                 .help("Published data/catalog.json to copy with absolute URLs"),
+        )
+        .arg(
+            Arg::new("offline")
+                .long("offline")
+                .requires("dist")
+                .conflicts_with("base-url")
+                .action(ArgAction::SetTrue)
+                .help("Use only local archives and coverage features in MapLibre styles"),
         )
         .group(
             ArgGroup::new("origin")
@@ -155,12 +163,17 @@ pub(crate) fn run_export_catalog(out_dir: &Path, m: &ArgMatches) -> Result<(), C
         catalog
     } else {
         let dist = opt(m, "dist").ok_or_else(|| CliError::Arg("missing --dist".to_string()))?;
-        write_catalog_bundle(
-            Path::new(dist),
-            out_dir,
-            opt(m, "base-url").unwrap_or("."),
-            opt(m, "pack-prefix").unwrap_or("data"),
-        )?
+        let prefix = opt(m, "pack-prefix").unwrap_or("data");
+        if m.get_flag("offline") {
+            write_offline_catalog_bundle_blocking(Path::new(dist), out_dir, prefix)?
+        } else {
+            write_catalog_bundle(
+                Path::new(dist),
+                out_dir,
+                opt(m, "base-url").unwrap_or("."),
+                prefix,
+            )?
+        }
     };
     report(&catalog, out_dir, m)
 }

@@ -16,7 +16,7 @@ pub mod style;
 pub use catalog::{
     CATALOG_JSON_SCHEMA, build_global_catalog, coverage_markdown, coverage_regions_geojson,
     mirror_catalog, region_tilejson, write_catalog_bundle, write_coverage_markdown,
-    write_remote_catalog_bundle, write_store_catalog_bundle,
+    write_offline_catalog_bundle_blocking, write_remote_catalog_bundle, write_store_catalog_bundle,
 };
 pub use cost::{
     CostEstimate, StoragePricing, UsageAssumptions, bounds_area_km2, estimate_monthly_cost,

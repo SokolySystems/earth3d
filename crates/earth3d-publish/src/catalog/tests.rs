@@ -314,3 +314,58 @@ fn markdown_tables_are_generated_from_catalog_facts() {
     assert!(!section("candidates").contains("rotterdam-centre"));
     drop(fs::remove_dir_all(&root));
 }
+
+#[test]
+fn offline_styles_keep_local_vectors_and_coverage_without_external_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = dir.path();
+    let dist = site.join("data");
+    write_pack(
+        &dist.join("nyc-midtown"),
+        &manifest("nyc-midtown", [-74.0, 40.74, -73.98, 40.77]),
+    );
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(site.join("styles").join(name)).unwrap()).unwrap()
+    };
+    write_catalog_bundle(&dist, site, ".", "data").unwrap();
+    assert!(read("nyc-midtown.json").get("terrain").is_some());
+    assert!(
+        read("coverage_globe.json")["sources"]
+            .get("basemap")
+            .is_some()
+    );
+
+    write_offline_catalog_bundle_blocking(&dist, site, "data").unwrap();
+    for (name, source, field, url) in [
+        (
+            "nyc-midtown.json",
+            "earth3d",
+            "url",
+            "pmtiles://../data/nyc-midtown/buildings.pmtiles",
+        ),
+        (
+            "coverage_globe.json",
+            "coverage",
+            "data",
+            "../data/coverage_regions.geojson",
+        ),
+    ] {
+        let style = read(name);
+        assert!(style.get("terrain").is_none());
+        assert_eq!(style["sources"].as_object().unwrap().len(), 1);
+        assert_eq!(style["sources"][source][field], url);
+        assert!(
+            site.join("styles")
+                .join(url.trim_start_matches("pmtiles://"))
+                .is_file()
+        );
+        let layers = style["layers"].as_array().unwrap();
+        assert!(layers.iter().any(|l| l["source"] == source));
+        assert!(
+            layers
+                .iter()
+                .all(|l| l["type"] == "background" || l["source"] == source)
+        );
+    }
+    assert!(write_offline_catalog_bundle_blocking(&dist, site, "https://example.org").is_err());
+}

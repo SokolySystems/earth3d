@@ -109,5 +109,8 @@ pub fn write_remote_catalog_bundle(
         base_url: base,
         pack_prefix: "",
     };
-    Ok((write_bundle(&packs, out_dir, target)?, missing))
+    Ok((
+        write_bundle(&packs, out_dir, target, super::StyleMode::Online)?,
+        missing,
+    ))
 }
