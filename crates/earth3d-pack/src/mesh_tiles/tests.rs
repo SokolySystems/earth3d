@@ -117,6 +117,71 @@ fn a_building_is_read_back_as_a_grounded_mesh_with_its_roof_and_walls() {
     assert_eq!(parts.len(), triangles.len());
     assert!(parts.iter().any(|part| part == "roof"));
     assert!(parts.iter().any(|part| part == "wall"));
+    assert!(parts.iter().any(|part| part == "trim"));
+}
+
+#[test]
+fn window_profiles_use_liveable_height_and_ignore_impossible_floor_counts() {
+    use earth3d_core::BuildingClass;
+    let mut house = gabled();
+    house.class = BuildingClass::Residential;
+    // Four floors fit below the ridge, each 3 m tall. ov_test has seed 1.
+    house.num_floors = Some(4);
+    assert_eq!(windows::code(&house), 14);
+    house.class = BuildingClass::Commercial;
+    assert_eq!(windows::code(&house), 74);
+    house.class = BuildingClass::Civic;
+    assert_eq!(windows::code(&house), 134);
+    house.min_height_m = 3.0;
+    house.floor_height_m = 3.0;
+    for n in [None, Some(0), Some(50)] {
+        house.num_floors = n;
+        assert_eq!(windows::code(&house), 134);
+    }
+    house.min_height_m = 10.0;
+    assert_eq!(windows::code(&house), 0);
+    house.min_height_m = 0.0;
+    for class in [
+        BuildingClass::Outbuilding,
+        BuildingClass::Airport,
+        BuildingClass::Industrial,
+    ] {
+        house.class = class;
+        assert_eq!(windows::code(&house), 0);
+    }
+}
+
+#[test]
+fn window_seeds_follow_parts_across_pack_order_and_zoom_changes() {
+    let mut a = gabled();
+    a.is_part = true;
+    a.parent_id = Some("tower".into());
+    a.id = "tower-west".into();
+    let mut b = a.clone();
+    b.id = "tower-east".into();
+    let cfg = MeshTilesConfig::new("parts".into(), "Test".into());
+    let profiles = |parts: &[BuildingRecord]| {
+        encode_mesh_tiles(parts, &cfg)
+            .unwrap()
+            .values()
+            .map(|bytes| {
+                let layer = decoded(bytes);
+                let at = layer
+                    .property_names()
+                    .iter()
+                    .position(|n| n == "window_v1")
+                    .unwrap();
+                let code = |i: usize| layer.features()[i].properties()[at].clone();
+                [code(0), code(1)]
+            })
+            .collect::<Vec<_>>()
+    };
+    let forward = profiles(&[a.clone(), b.clone()]);
+    let [west, east] = &forward[0];
+    assert_ne!(west, east);
+    let reverse = profiles(&[b, a]);
+    assert!(forward.iter().all(|pair| pair == &forward[0]));
+    assert_eq!(reverse, vec![[east.clone(), west.clone()]; forward.len()]);
 }
 
 /// A pitched view asks for distant tiles at coarser zooms and draws nothing where the
@@ -134,6 +199,16 @@ fn every_zoom_of_the_archive_holds_the_whole_building() {
         let layer = decoded(bytes);
         let feature = &layer.features()[0];
         assert_eq!(feature.id(), Some(1), "zoom {zoom}");
+        let index = layer
+            .property_names()
+            .iter()
+            .position(|n| n == "window_v1")
+            .unwrap();
+        // Commercial glass with a 4 m inferred pitch and a stable seed.
+        assert_eq!(
+            feature.properties()[index],
+            PropValue::Str(Some("6e".into()))
+        );
         // A coarser grid may fold a sliver away but keeps the solid.
         let kept = feature.triangles().expect("triangles").len();
         assert!(

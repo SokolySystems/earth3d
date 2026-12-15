@@ -8,6 +8,8 @@
 //! distant tiles a few zooms coarser than near ones, and draws nothing where a source has
 //! no tile at the zoom it asked for.
 
+mod windows;
+
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
@@ -85,7 +87,8 @@ fn world_units(lon: f64, lat: f64, zoom: u8, extent: u32) -> (f64, f64) {
 fn part_name(kind: MeshSurfaceKind) -> &'static str {
     match kind {
         MeshSurfaceKind::Roof => "roof",
-        _ => "wall",
+        MeshSurfaceKind::Wall => "wall",
+        _ => "trim",
     }
 }
 
@@ -211,6 +214,9 @@ fn encode_tile(
     let facade = layer
         .add_property("facade_rgb", PropKind::Str)
         .map_err(fail)?;
+    let windows = layer
+        .add_property("window_v1", PropKind::Str)
+        .map_err(fail)?;
     let part = layer
         .add_scoped_m_value("part", PropKind::Str, MValueScope::Triangle)
         .map_err(fail)?;
@@ -226,6 +232,11 @@ fn encode_tile(
             .property(roof, PropValue::Str(Some(rgb_hex(rec.roof_rgb).into())))
             .map_err(fail)?
             .property(facade, PropValue::Str(Some(rgb_hex(facade_rgb).into())))
+            .map_err(fail)?
+            .property(
+                windows,
+                PropValue::Str(Some(format!("{:02x}", windows::code(rec)).into())),
+            )
             .map_err(fail)?
             .z(mesh.z)
             .map_err(fail)?
