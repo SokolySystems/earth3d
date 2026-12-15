@@ -74,7 +74,7 @@ fn capture(
     times.sort_unstable();
     Sample {
         pixels: view.read_rgba().unwrap(),
-        data: json!({"p95_us":times[56],
+        data: json!({"street_instances":view.street_instances(),"p95_us":times[56],
         "reads":after.reads.wrapping_sub(before.reads),"bytes":after.bytes.wrapping_sub(before.bytes)}),
     }
 }
@@ -115,7 +115,14 @@ fn paired(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry, out: &
         ("rain", conditions(4500.0, 18.0)),
     ] {
         let mut frames = vec![];
-        for (label, levels) in [("off", Some(RunwayLightGroupLevels::OFF)), ("auto", None)] {
+        let dark = Some(RunwayLightGroupLevels::OFF);
+        for (label, levels, streets) in [
+            ("off", dark, true),
+            ("auto", None, true),
+            ("airport", None, false),
+            ("dark", dark, false),
+        ] {
+            view.set_street_lights(streets);
             view.set_runway_lighting(Some(rwy), levels);
             let sample = capture(view, gpu, sky, |ns| approach(rwy, ns), first);
             first += 60;
@@ -130,6 +137,10 @@ fn paired(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry, out: &
             results[id][label] = sample.data;
             frames.push(sample.pixels);
         }
+        results[id]["city_pixels"] = json!(difference(&frames[1], &frames[2]));
+        results[id]["reference_red_end"] = json!(marker(&frames[3], &frames[2], 148..170, 0));
+        results[id]["reference_green_threshold"] =
+            json!(marker(&frames[3], &frames[2], 171..183, 1));
         results[id]["changed"] = json!(difference(&frames[0], &frames[1]));
         results[id]["runway"] = json!(brighter(&frames[0], &frames[1], 145..180));
         results[id]["approach"] = json!(brighter(&frames[0], &frames[1], 180..230));
@@ -144,12 +155,12 @@ fn paired(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry, out: &
 }
 
 #[test]
-#[ignore = "requires a GPU and signed nyc-laguardia subscription"]
+#[ignore = "requires a GPU and signed nyc-laguardia with 3DEP and street_lights"]
 fn airport_weather() {
     let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
     let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
     let out = PathBuf::from(std::env::var_os("SIMULATE_VISUAL_OUT_DIR").unwrap());
-    let region = Region::open_blocking(&root, &trust, "nyc-laguardia").unwrap();
+    let mut region = Region::open_blocking(&root, &trust, "nyc-laguardia").unwrap();
     let gpu = host();
     let db = Arc::new(sim_scenery::decode_builtin_airport_database().unwrap());
     let rwy = runway(&db);
@@ -162,7 +173,7 @@ fn airport_weather() {
             gpu.clone(),
             CockpitDeviceTier::Desktop,
             [640, 360],
-            scenery,
+            scenery.clone(),
             Arc::new(UsdAircraftAsset::embedded_c172().unwrap()),
         )
         .unwrap();
@@ -182,22 +193,43 @@ fn airport_weather() {
         image::ColorType::Rgba8,
     )
     .unwrap();
+    assert_eq!(view.street_instances(), 0);
     view.set_celestial(&Phase::Night.sky());
     let results = paired(&mut view, &gpu, &rwy, &out);
-    let report = json!({"ground":ground,"runway":"KLGA 22","weather":results,"release":region.release_id(),"attribution":region.attribution()});
+    let coverage = depth_control(&mut view, &gpu, &rwy);
+    let reserved = view.street_payload_bytes();
+    drop(view);
+    let baseline = without_lamps(&mut region, &gpu, scenery, &rwy);
+    let report = json!({"ground":ground,"noon":day.data,"without_layer":baseline.data,"depth_control":coverage,"street_payload_bytes":reserved,"runway":"KLGA 22","weather":results,"release":region.release_id(),"attribution":region.attribution()});
     std::fs::write(
         out.join("airport.json"),
         serde_json::to_vec_pretty(&report).unwrap(),
     )
     .unwrap();
+    assert_eq!(difference(&day.pixels, &baseline.pixels), 0);
+    assert_eq!(day.data["bytes"], baseline.data["bytes"]);
+    assert_eq!(day.data["reads"], baseline.data["reads"]);
+    assert!(coverage["occluded"].as_u64().unwrap() > 0, "{coverage}");
+    verify_lamps(&results);
+}
+
+fn verify_lamps(results: &Value) {
+    let clear = results["clear"]["city_pixels"].as_u64().unwrap();
+    assert!(clear > 100, "{results}");
+    assert!(results["haze"]["city_pixels"].as_u64().unwrap() < clear);
     for phase in ["clear", "haze", "rain"] {
         let pair = &results[phase];
+        assert!(pair["auto"]["street_instances"].as_u64().unwrap() > 0);
         assert_eq!(pair["auto"]["reads"], 0);
+        assert_eq!(pair["airport"]["street_instances"], 0);
+        assert_eq!(pair["airport"]["reads"], 0);
         assert!(pair["runway"].as_u64().unwrap() > 10, "{pair}");
         assert!(pair["approach"].as_u64().unwrap() > 10, "{pair}");
         for light in ["red_end", "green_threshold"] {
+            let count = pair[light].as_u64().unwrap();
+            let reference = pair[format!("reference_{light}")].as_u64().unwrap();
             assert!(
-                pair[light].as_u64().unwrap() > 3,
+                count > 3 && count * 10 >= reference * 9,
                 "{phase} {light} obscured: {pair}"
             );
         }
@@ -205,4 +237,85 @@ fn airport_weather() {
             assert!(pair["weather_pixels"].as_u64().unwrap() > 10, "{pair}");
         }
     }
+}
+
+fn without_lamps(
+    region: &mut Region,
+    gpu: &HostGpu,
+    scenery: Arc<CatalogScenery>,
+    rwy: &LandingRunwayGeometry,
+) -> Sample {
+    region.set_otw_street_budget(0);
+    let mut base = region
+        .preview(
+            gpu.clone(),
+            CockpitDeviceTier::Desktop,
+            [640, 360],
+            scenery,
+            Arc::new(UsdAircraftAsset::embedded_c172().unwrap()),
+        )
+        .unwrap();
+    base.set_celestial(&Phase::Cold.sky());
+    let frame = capture(
+        &mut base,
+        gpu,
+        SceneWeather::default(),
+        |ns| approach(rwy, ns),
+        0,
+    );
+    assert_eq!(base.street_payload_bytes(), 0);
+    assert!(base.scene.otw_depth_view().is_none());
+    frame
+}
+
+// Reuse a real rendered frame. Compare the frozen color attachment under
+// the actual depth, total occlusion and no occlusion, changing only depth.
+fn depth_control(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry) -> Value {
+    view.set_street_lights(false);
+    view.set_runway_lighting(None, None);
+    let baseline = capture(
+        view,
+        gpu,
+        SceneWeather::default(),
+        |ns| approach(rwy, ns),
+        780,
+    );
+    view.set_street_lights(true);
+    let redraw = |view: &mut Preview| {
+        view.lamps.as_mut().unwrap().draw(&view.scene);
+        view.read_rgba().unwrap()
+    };
+    let visible = difference(&baseline.pixels, &redraw(view));
+    assert!(visible > 100);
+    view.set_street_lights(false);
+    let clean = capture(
+        view,
+        gpu,
+        SceneWeather::default(),
+        |ns| approach(rwy, ns),
+        840,
+    );
+    view.set_street_lights(true);
+    for z in [1., 0.] {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("depth control"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: view.scene.otw_depth_view().unwrap(),
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(z),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        }));
+        gpu.queue.submit([encoder.finish()]);
+        if z == 1. {
+            assert_eq!(difference(&redraw(view), &clean.pixels), 0);
+        }
+    }
+    let unobstructed = difference(&clean.pixels, &redraw(view));
+    json!({"visible":visible,"unobstructed":unobstructed,"occluded":unobstructed.saturating_sub(visible)})
 }
