@@ -88,7 +88,7 @@ impl Region {
 
     // The custom shader owns color alpha only for our opaque building layer.
     // Leave generic styles and the simulator's independent truth map alone.
-    fn has_vector_windows(&self) -> bool {
+    pub(super) fn has_vector_windows(&self) -> bool {
         self.layer.get("id").and_then(Value::as_str) == Some("buildings")
             && self
                 .layer

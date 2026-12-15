@@ -14,9 +14,15 @@ pub(super) struct Pass {
 }
 
 impl Pass {
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, tiles: &Tiles) -> Self {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        tiles: &Tiles,
+        depth: &wgpu::TextureView,
+        prepared: Option<wgpu::RenderPipeline>,
+    ) -> Self {
         let capacity = tiles.capacity;
-        let pipeline = compile(device, format, tiles.kind, false);
+        let pipeline = prepared.unwrap_or_else(|| compile(device, format, tiles.kind, false));
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -36,13 +42,20 @@ impl Pass {
             wgpu::BufferUsages::UNIFORM,
         );
         let bind = |pipeline: &wgpu::RenderPipeline| {
+            let mut entries = vec![wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }];
+            if tiles.kind == Kind::Windows {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                });
+            }
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("OTW instance camera"),
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                }],
+                entries: &entries,
             })
         };
         let group = bind(&pipeline);
@@ -126,14 +139,16 @@ impl Pass {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth,
-                    depth_ops: (self.kind == Kind::Trees).then_some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
+                depth_stencil_attachment: (self.kind != Kind::Windows).then_some(
+                    wgpu::RenderPassDepthStencilAttachment {
+                        view: depth,
+                        depth_ops: (self.kind == Kind::Trees).then_some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    },
+                ),
                 ..Default::default()
             });
             pass.set_vertex_buffer(0, self.positions.slice(..));
@@ -154,7 +169,7 @@ impl Pass {
     }
 }
 
-fn compile(
+pub(super) fn compile(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     kind: Kind,
@@ -166,6 +181,11 @@ fn compile(
             match kind {
                 Kind::Lamps => include_str!("lights.wgsl"),
                 Kind::Trees => include_str!("trees.wgsl"),
+                Kind::Windows => concat!(
+                    include_str!("../native/windows/emission.wgsl"),
+                    "\n",
+                    include_str!("walls.wgsl")
+                ),
             }
             .into(),
         ),
@@ -188,7 +208,11 @@ fn compile(
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: 16,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0=>Float32x4],
+                attributes: if kind == Kind::Windows {
+                    &wgpu::vertex_attr_array![0=>Uint32x4]
+                } else {
+                    &wgpu::vertex_attr_array![0=>Float32x4]
+                },
             })],
         },
         fragment: Some(wgpu::FragmentState {
@@ -200,19 +224,22 @@ fn compile(
                 blend: if shade {
                     Some(wgpu::BlendState::ALPHA_BLENDING)
                 } else {
-                    (kind == Kind::Lamps).then_some(blend)
+                    (kind != Kind::Trees).then_some(blend)
                 },
                 write_mask: wgpu::ColorWrites::COLOR,
             })],
         }),
-        depth_stencil: Some(wgpu::DepthStencilState {
+        depth_stencil: (kind != Kind::Windows).then_some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
             depth_write_enabled: Some(kind == Kind::Trees && !shade),
             depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        primitive: Default::default(),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: (kind == Kind::Windows).then_some(wgpu::Face::Back),
+            ..Default::default()
+        },
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,

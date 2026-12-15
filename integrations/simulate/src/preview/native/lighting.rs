@@ -72,13 +72,14 @@ impl Buildings {
     }
 }
 
-pub(in crate::preview) fn street_gain(
+pub(in crate::preview) fn night_gains(
     lat: f64,
     lon: f64,
     sun: [f64; 3],
     band: CelestialTwilight,
-) -> f32 {
-    local_light(lat, lon, sun, band).streets as f32
+) -> (f32, f32) {
+    let light = local_light(lat, lon, sun, band);
+    (light.streets as f32, light.emission as f32)
 }
 
 #[derive(Debug, Copy, Clone, PartialEq)]

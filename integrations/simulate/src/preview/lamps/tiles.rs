@@ -84,6 +84,9 @@ impl Tiles {
         if extent == 0. {
             return None;
         }
+        if self.kind == Kind::Windows {
+            return self.walls(key, ground, &layer, extent);
+        }
         let count = layer.feature_count();
         // A bad optional layer must not exhaust the renderer or reject buildings.
         self.remaining
@@ -107,6 +110,7 @@ impl Tiles {
                         .properties()
                         .any(|p| matches!(p, Ok(("class", MvtValueRef::String("arterial"))))),
                 ),
+                Kind::Windows => return None,
                 Kind::Trees => {
                     let Some(radius) = feature
                         .properties()
@@ -127,28 +131,17 @@ impl Tiles {
 
     fn place(
         &self,
-        (z, x, y): Key,
-        [i, j]: [i32; 2],
+        key: Key,
+        xy: [i32; 2],
         extent: f64,
         ground: &CatalogScenery,
         value: f32,
     ) -> Option<Instance> {
-        let px = f64::from(i) / extent;
-        let py = f64::from(j) / extent;
-        if !(0.0..=1.).contains(&px) || !(0.0..=1.).contains(&py) {
-            return None;
-        }
-        let n = f64::from(1_u32.checked_shl(z.into())?);
-        let lon = (f64::from(x) + px) * 360. / n - 180.;
-        let lat = (std::f64::consts::PI * (1. - 2. * (f64::from(y) + py) / n))
-            .sinh()
-            .atan()
-            .to_degrees();
-        let mut point = Geodetic::from_degrees(lat, lon, 0.);
+        let mut point = geodetic(key, xy, extent)?;
         // Both heights are MSL on the render sphere. A missing DEM is not sea level.
         point.height_m = ground.orthometric_ground_height_m(&point).ok()??.0
             + match self.kind {
-                Kind::Trees => 0.,
+                Kind::Trees | Kind::Windows => 0.,
                 Kind::Lamps => 7.,
             };
         let ned = globe_ned_between_geodetic(RenderBody::EARTH, &self.origin, 0., &point, 0.)?;
@@ -158,4 +151,19 @@ impl Tiles {
         let data = [ned.y as f32, ned.x as f32, -ned.z as f32, value];
         data.map(f32::to_le_bytes).as_flattened().try_into().ok()
     }
+}
+
+pub(super) fn geodetic((z, x, y): Key, [i, j]: [i32; 2], extent: f64) -> Option<Geodetic> {
+    let px = f64::from(i) / extent;
+    let py = f64::from(j) / extent;
+    if !(0.0..=1.).contains(&px) || !(0.0..=1.).contains(&py) {
+        return None;
+    }
+    let n = f64::from(1_u32.checked_shl(z.into())?);
+    let lon = (f64::from(x) + px) * 360. / n - 180.;
+    let lat = (std::f64::consts::PI * (1. - 2. * (f64::from(y) + py) / n))
+        .sinh()
+        .atan()
+        .to_degrees();
+    Some(Geodetic::from_degrees(lat, lon, 0.))
 }

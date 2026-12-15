@@ -86,7 +86,11 @@ pub(super) fn compile(
     } else {
         module(
             state.fragment.source,
-            &format!("{}\n{}", include_str!("emission.wgsl"), fragment_code),
+            &format!(
+                "@group(1) @binding(3) var<uniform> city: vec4<f32>;\n{}\n{}",
+                include_str!("emission.wgsl"),
+                fragment_code
+            ),
         )
     };
     let buffers: Vec<_> = state

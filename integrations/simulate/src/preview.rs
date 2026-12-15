@@ -110,6 +110,7 @@ pub struct Region {
     source: Value,
     otw_street_limit: Option<u64>,
     otw_roads: bool,
+    otw_windows: bool,
     otw_levels: Option<cities::FootprintLevels>,
 }
 
@@ -187,6 +188,7 @@ impl Region {
             source,
             otw_street_limit: None,
             otw_roads: false,
+            otw_windows: false,
             otw_levels: None,
         })
     }
@@ -348,6 +350,8 @@ impl Region {
     }
 }
 
+const OTW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
 struct Exterior {
     loader: SharedLoader,
     lamps: Option<lamps::City>,
@@ -370,8 +374,7 @@ impl Exterior {
             style,
             budget,
         } = self;
-        let runtime =
-            SharedMapRuntime::new(gpu, tier, wgpu::TextureFormat::Rgba8UnormSrgb, Some(loader))?;
+        let runtime = SharedMapRuntime::new(gpu, tier, OTW_FORMAT, Some(loader))?;
         let config = TruthSceneConfig {
             otw_size: size,
             sensor_size: [1, 1],

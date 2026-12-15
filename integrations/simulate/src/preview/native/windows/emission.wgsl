@@ -1,13 +1,10 @@
-// Binding 0 through 2 belong to MapLibre extrusion patterns.
-@group(1) @binding(3) var<uniform> city: vec4<f32>;
-
 fn random_cell(cell: vec2<f32>, seed: f32) -> f32 {
     var p = fract(vec3<f32>(cell, seed) * vec3<f32>(0.1031, 0.1030, 0.0973));
     p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z);
 }
 
-fn windows(meters: vec3<f32>, normal: vec3<f32>, code: f32) -> vec3<f32> {
+fn windows(meters: vec3<f32>, normal: vec3<f32>, code: f32, gain: f32) -> vec3<f32> {
     // window_v1 reserves opaque alpha for unannotated walls and roofs.
     let emissive = code >= 1.0 && code <= 240.0;
     let material = clamp(code - 1.0, 0.0, 239.0);
@@ -37,5 +34,5 @@ fn windows(meters: vec3<f32>, normal: vec3<f32>, code: f32) -> vec3<f32> {
     let average = mix(warm,cool,cool_fraction) * glazing * occupancy * (0.23 + seed * 0.034);
     let wall = 1.0 - smoothstep(0.12,0.4,abs(normal.z));
     let light = mix(lit,average,smoothstep(0.38,1.1,footprint));
-    return select(vec3<f32>(0.0), light * wall * city.w, emissive);
+    return select(vec3<f32>(0.0), light * wall * gain, emissive);
 }

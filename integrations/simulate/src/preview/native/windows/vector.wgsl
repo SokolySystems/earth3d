@@ -7,7 +7,7 @@ fn facade_fragment(
     let base = apply_extrusion_ao(color, ao);
     var emission = vec3<f32>(0.0);
     if city.w > 0.0 {
-        emission = windows(meters, normal_code.xyz, round(normal_code.w * 255.0));
+        emission = windows(meters, normal_code.xyz, round(normal_code.w * 255.0), city.w);
     }
     if horizon < 0.0 { discard; }
     return Output(vec4<f32>(base.rgb + emission, base.a));

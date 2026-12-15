@@ -297,25 +297,29 @@ fn depth_control(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry)
     );
     view.set_street_lights(true);
     for z in [1., 0.] {
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("depth control"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: view.scene.otw_depth_view().unwrap(),
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(z),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        }));
-        gpu.queue.submit([encoder.finish()]);
+        clear_depth(view, gpu, z);
         if z == 1. {
             assert_eq!(difference(&redraw(view), &clean.pixels), 0);
         }
     }
     let unobstructed = difference(&clean.pixels, &redraw(view));
     json!({"visible":visible,"unobstructed":unobstructed,"occluded":unobstructed.saturating_sub(visible)})
+}
+
+pub(super) fn clear_depth(view: &Preview, gpu: &HostGpu, z: f32) {
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("depth control"),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: view.scene.otw_depth_view().unwrap(),
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(z),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    }));
+    gpu.queue.submit([encoder.finish()]);
 }

@@ -9,7 +9,7 @@ fn facade_fragment(
     let base = shade_mesh_fragment(vec4<f32>(color.rgb, 1.0),normal,sun,light,front);
     var emission = vec3<f32>(0.0);
     if city.w > 0.0 {
-        emission = windows(meters,normal,round(color.a*255.0));
+        emission = windows(meters,normal,round(color.a*255.0),city.w);
     }
     if horizon < 0.0 { discard; }
     return Output(vec4<f32>(base.rgb + emission,base.a));

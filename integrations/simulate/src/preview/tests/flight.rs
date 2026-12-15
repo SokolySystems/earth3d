@@ -8,6 +8,7 @@ mod roads;
 mod street_view;
 mod trees;
 mod weather;
+mod windows;
 
 use super::*;
 use sim_geo::LocalFrame;
