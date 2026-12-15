@@ -20,7 +20,10 @@ pub enum DownloadScope {
     Compact,
 }
 
-fn selected(manifest: &RegionManifest, kind: ArtifactKind) -> Result<ArtifactRecord, PublishError> {
+pub(super) fn selected(
+    manifest: &RegionManifest,
+    kind: ArtifactKind,
+) -> Result<ArtifactRecord, PublishError> {
     let mut matching = manifest.artifacts.iter().filter(|a| a.kind == kind);
     let fail = |reason: &str| PublishError::Integrity {
         path: manifest.region_id.clone(),
@@ -62,27 +65,40 @@ pub(super) fn install_map_blocking(
         plan.push((selected(&manifest, ArtifactKind::MeshPmtiles)?, mesh));
     }
     for (art, location) in &plan {
-        staging::validate_destination_blocking(out_dir, &art.path)?;
-        let path = out_dir.join(&art.path);
-        if path.is_file() {
-            let (size, digest) = hash_file_sha256(&path)?;
-            if size == art.size_bytes && digest == art.sha256_hex {
-                continue;
-            }
-        }
-        let url = download_url(root, location)?;
-        let file = staging::stage_artifact_blocking(art, &url, out_dir)?;
-        staging::install_blocking(file, &path)?;
+        install_archive_blocking(art, &download_url(root, location)?, out_dir)?;
     }
+    project(
+        &mut manifest,
+        plan.into_iter().map(|(art, _)| art).collect(),
+    );
+    let json =
+        serde_json::to_vec_pretty(&manifest).map_err(|e| PublishError::Json(e.to_string()))?;
+    staging::write_record_blocking(out_dir, "manifest.json", &json)?;
+    Ok(manifest)
+}
 
-    manifest.artifacts = plan.into_iter().map(|(art, _)| art).collect();
+pub(super) fn project(manifest: &mut RegionManifest, artifacts: Vec<ArtifactRecord>) {
+    manifest.artifacts = artifacts;
     manifest.stats.tiles3d_glb_count = 0;
     if let Some(viewer) = &mut manifest.viewer {
         viewer.imagery.clear();
         viewer.city_model.clear();
     }
-    let json =
-        serde_json::to_vec_pretty(&manifest).map_err(|e| PublishError::Json(e.to_string()))?;
-    staging::write_record_blocking(out_dir, "manifest.json", &json)?;
-    Ok(manifest)
+}
+
+pub(super) fn install_archive_blocking(
+    art: &ArtifactRecord,
+    url: &str,
+    out_dir: &Path,
+) -> Result<(), PublishError> {
+    staging::validate_destination_blocking(out_dir, &art.path)?;
+    let path = out_dir.join(&art.path);
+    if path.is_file() {
+        let (size, digest) = hash_file_sha256(&path)?;
+        if size == art.size_bytes && digest == art.sha256_hex {
+            return Ok(());
+        }
+    }
+    let file = staging::stage_artifact_blocking(art, url, out_dir)?;
+    staging::install_blocking(file, &path)
 }

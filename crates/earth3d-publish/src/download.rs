@@ -9,6 +9,7 @@ use earth3d_core::pack_catalog::{GlobalPackCatalog, PackUrls};
 
 use crate::error::PublishError;
 
+pub mod release;
 mod selection;
 mod staging;
 pub use selection::DownloadScope;
@@ -44,6 +45,18 @@ pub fn download_pack_blocking(
     out_dir: &Path,
     scope: DownloadScope,
 ) -> Result<RegionManifest, PublishError> {
+    if out_dir
+        .join(release::LOCK)
+        .try_exists()
+        .map_err(|source| PublishError::Io {
+            path: out_dir.to_owned(),
+            source,
+        })?
+    {
+        return Err(PublishError::Release(
+            "use install-release for a signed installation".into(),
+        ));
+    }
     let catalog_bytes = fetch_bytes(catalog_url)?;
     let catalog: GlobalPackCatalog = serde_json::from_slice(&catalog_bytes)
         .map_err(|err| PublishError::Json(err.to_string()))?;

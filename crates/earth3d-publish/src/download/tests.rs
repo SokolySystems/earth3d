@@ -201,7 +201,7 @@ fn ambiguous_missing_or_wrong_region_metadata_cannot_activate() {
     assert!(!f.dst.join("manifest.json").exists());
 }
 
-fn sample_manifest() -> RegionManifest {
+pub(super) fn sample_manifest() -> RegionManifest {
     let payload = b"vectors";
     RegionManifest {
         schema_version: 2,

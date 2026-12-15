@@ -90,3 +90,34 @@ earth3d inspect --tz dist/<slug>/buildings.3tz
    For a self-hosted static site, `earth3d export-catalog --dist dist --out-dir site_out --base-url <site URL> --pack-prefix data` writes the same bundle from built directories.
 2. Open `photoreal-viewer.html?region=<slug>`; it reads bounds, imagery and camera presets from the region's `manifest.json`. Step through the generated presets and check console errors, roads, bridges, tunnel portals, and water shorelines.
 3. Promote the region's `ReadinessLevel` in `GLOBAL_COVERAGE_CATALOG` (e.g. `L2 -> L3` or `L3 -> L4`) ; the coverage tables and map regenerate from the catalog on the next site build.
+
+### Signed offline maps
+
+Use `sign-release` for generated MapLibre archives. Review the grants for **all inputs** to each layer before signing. The publisher supplies a policy like this one, replacing the placeholders with the SHA-256 of the exact `manifest.json` bytes and RFC 3339 timestamps.
+
+```json
+{
+  "region_id": "example",
+  "revision": 1,
+  "manifest_sha256": "<hex>",
+  "valid_from": "<start>",
+  "expires": "<end>",
+  "layers": {
+    "buildings.pmtiles": {"origin":"generated","uses":["offline"],"share_alike":true},
+    "landmarks.pmtiles": {"origin":"generated","uses":["offline"],"share_alike":true}
+  }
+}
+```
+
+Omitted uses are denied. The policy distinguishes `stream`, `cache`, `offline`, `redistribute`, `peer_share`, `derive` and `ml_use`. Peer distribution also requires `redistribute` and separate user consent. No sharing service starts during installation. External photomesh is outside this format.
+
+Keep the Ed25519 PKCS#8 DER private key outside all published directories. Serve `release.json` alongside its authorized archives. Distribute local trust files through an independent trusted channel. For example, `keys/example.json` contains `{"region_id":"example","min_revision":1,"keys":["<raw public key hex>"]}`. Rotate by adding a second key, then remove retired keys. Increase the revision whenever the signed content changes.
+
+```bash
+earth3d sign-release --dist dist/example --policy policy.json --key private/publisher.der
+earth3d install-release --release dist/example/release.json --trust keys/example.json --region example --scope compact --out-dir site/data/example
+earth3d verify-release --trust keys/example.json --region example --out-dir site/data/example
+earth3d export-catalog --offline --trust-dir keys --dist site/data --out-dir site
+```
+
+A release can also come from an HTTPS URL. The default signed scope requires the vector archive. Compact requires both offline grants. Use a dedicated install directory per region. To reproduce an expired release in a separate directory, pass its exact `--pin <release_id>`. Pins still require an active key and the minimum trusted revision. Expiry controls new installs. Offline verification uses local trust and rechecks all selected bytes. An export without `--trust-dir` does not verify signatures.

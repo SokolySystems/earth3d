@@ -1,0 +1,196 @@
+//! Signed, independently installable MapLibre archives with region-scoped publisher trust.
+
+mod archive;
+mod installation;
+mod policy;
+mod signature;
+
+use std::fs;
+use std::path::Path;
+
+use earth3d_core::{ArtifactKind, ArtifactRecord, RegionManifest};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+
+use super::{selection, staging};
+use crate::{PublishError, hash_file_sha256};
+use policy::Policy;
+use signature::Envelope;
+
+pub use installation::{install_release_blocking, verify_installation_blocking};
+pub use policy::Usage;
+
+pub(super) const LOCK: &str = ".earth3d-release.lock";
+const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Signed selections always retain a vector fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapScope {
+    /// Install vector tiles only.
+    Vector,
+    /// Also require MLT building meshes.
+    Compact,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Payload {
+    policy: Policy,
+    manifest: String,
+}
+
+/// A verified installation and the grants for its selected archives.
+pub struct VerifiedMap {
+    manifest: RegionManifest,
+    policy: Policy,
+    original: Vec<ArtifactRecord>,
+    id: String,
+}
+
+impl VerifiedMap {
+    /// Local paths, attribution and provenance for the selected scope.
+    #[must_use]
+    pub const fn manifest(&self) -> &RegionManifest {
+        &self.manifest
+    }
+
+    /// Signed revision within this region.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.policy.revision
+    }
+
+    /// SHA-256 of the signed payload for reproducible installs.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Missing layers and undeclared uses are denied.
+    #[must_use]
+    pub fn allows(&self, kind: ArtifactKind, usage: Usage) -> bool {
+        self.original
+            .iter()
+            .any(|a| a.kind == kind && self.policy.allows(a, usage))
+    }
+
+    /// Returns the publisher's share-alike obligation for a selected layer.
+    #[must_use]
+    pub fn share_alike(&self, kind: ArtifactKind) -> Option<bool> {
+        self.original
+            .iter()
+            .find(|a| a.kind == kind)
+            .map(|a| self.policy.share_alike(a))
+    }
+}
+
+fn reject(reason: impl Into<String>) -> PublishError {
+    PublishError::Release(reason.into())
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn json<T: DeserializeOwned>(raw: &[u8]) -> Result<T, PublishError> {
+    serde_json::from_slice(raw).map_err(|e| PublishError::Json(e.to_string()))
+}
+
+fn encode<T: Serialize>(value: &T) -> Result<String, PublishError> {
+    serde_json::to_string(value).map_err(|e| PublishError::Json(e.to_string()))
+}
+
+fn read_blocking(path: &Path) -> Result<Vec<u8>, PublishError> {
+    fs::read(path).map_err(|source| PublishError::Io {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+impl Payload {
+    fn project(
+        &self,
+        scope: MapScope,
+    ) -> Result<(RegionManifest, Vec<ArtifactRecord>), PublishError> {
+        let mut manifest: RegionManifest = json(self.manifest.as_bytes())?;
+        self.policy.check(&manifest, &self.manifest)?;
+        let mut kinds = vec![ArtifactKind::Pmtiles];
+        if scope == MapScope::Compact {
+            kinds.push(ArtifactKind::MeshPmtiles);
+        }
+        let mut local = Vec::new();
+        let mut original = Vec::new();
+        for kind in kinds {
+            let record = selection::selected(&manifest, kind)?;
+            let art = manifest
+                .artifacts
+                .iter()
+                .find(|a| a.kind == kind)
+                .ok_or_else(|| reject("missing map artifact"))?;
+            if !self.policy.allows(art, Usage::Offline) {
+                return Err(reject(format!("no offline grant for {}", art.path)));
+            }
+            original.push(art.clone());
+            local.push(record);
+        }
+        selection::project(&mut manifest, local);
+        Ok((manifest, original))
+    }
+}
+
+/// Sign the exact manifest and reviewed layer policy into `dist/release.json`.
+/// Returns the release ID and raw public key as lowercase hex. Keep the DER key
+/// and the trust file separate from the published directory.
+///
+/// # Errors
+///
+/// Rejects incomplete provenance, an unreviewed manifest, incorrect digests,
+/// invalid private keys, or failures reading or writing the release.
+pub fn sign_release_blocking(
+    dist: &Path,
+    policy_path: &Path,
+    key_path: &Path,
+) -> Result<(String, String), PublishError> {
+    let canonical = |path: &Path| {
+        path.canonicalize().map_err(|source| PublishError::Io {
+            path: path.to_owned(),
+            source,
+        })
+    };
+    if canonical(key_path)?.starts_with(canonical(dist)?) {
+        return Err(reject("private key must be outside the published pack"));
+    }
+    let raw = read_blocking(&dist.join("manifest.json"))?;
+    let payload = Payload {
+        policy: json(&read_blocking(policy_path)?)?,
+        manifest: String::from_utf8(raw).map_err(|e| reject(e.to_string()))?,
+    };
+    let manifest: RegionManifest = json(payload.manifest.as_bytes())?;
+    let scope = if manifest.artifacts.iter().any(|art| {
+        art.kind == ArtifactKind::MeshPmtiles && payload.policy.allows(art, Usage::Offline)
+    }) {
+        MapScope::Compact
+    } else {
+        MapScope::Vector
+    };
+    let (_, objects) = payload.project(scope)?;
+    staging::validate_plan_blocking(dist, &objects)?;
+    for art in objects {
+        archive::check_blocking(dist, &art)?;
+        let (size, sha) = hash_file_sha256(&dist.join(&art.path))?;
+        if size != art.size_bytes || sha != art.sha256_hex {
+            return Err(reject(format!("unverified archive {}", art.path)));
+        }
+    }
+    let (envelope, public) = signature::sign_blocking(key_path, encode(&payload)?)?;
+    let bytes = encode(&envelope)?;
+    if bytes.len() as u64 > MAX_METADATA_BYTES {
+        return Err(reject("release exceeds metadata budget"));
+    }
+    staging::write_record_blocking(dist, "release.json", bytes.as_bytes())?;
+    Ok((envelope.id(), public))
+}
+
+#[cfg(test)]
+mod tests;

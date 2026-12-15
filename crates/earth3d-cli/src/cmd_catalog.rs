@@ -6,6 +6,7 @@ use std::path::Path;
 
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use earth3d_core::pack_catalog::GlobalPackCatalog;
+use earth3d_publish::catalog::write_verified_catalog_bundle_blocking;
 use earth3d_publish::{
     DownloadScope, download_pack_blocking, load_region_list, mirror_catalog,
     plan_directory_uploads, sync_to_store, write_catalog_bundle, write_coverage_markdown,
@@ -50,6 +51,12 @@ pub(crate) fn cmd_export_catalog_def() -> Command {
                 .conflicts_with("base-url")
                 .action(ArgAction::SetTrue)
                 .help("Use only local archives and coverage features in MapLibre styles"),
+        )
+        .arg(
+            Arg::new("trust-dir")
+                .long("trust-dir")
+                .requires("offline")
+                .help("Require signed installations and verify each with <region>.json in this directory"),
         )
         .group(
             ArgGroup::new("origin")
@@ -164,7 +171,14 @@ pub(crate) fn run_export_catalog(out_dir: &Path, m: &ArgMatches) -> Result<(), C
     } else {
         let dist = opt(m, "dist").ok_or_else(|| CliError::Arg("missing --dist".to_string()))?;
         let prefix = opt(m, "pack-prefix").unwrap_or("data");
-        if m.get_flag("offline") {
+        if let Some(trust) = opt(m, "trust-dir") {
+            write_verified_catalog_bundle_blocking(
+                Path::new(dist),
+                out_dir,
+                prefix,
+                Path::new(trust),
+            )?
+        } else if m.get_flag("offline") {
             write_offline_catalog_bundle_blocking(Path::new(dist), out_dir, prefix)?
         } else {
             write_catalog_bundle(

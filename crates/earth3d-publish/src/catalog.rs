@@ -15,6 +15,7 @@ mod remote;
 mod schema;
 mod store;
 mod tilejson;
+mod verified;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -35,6 +36,7 @@ pub use remote::write_remote_catalog_bundle;
 pub use schema::CATALOG_JSON_SCHEMA;
 pub use store::write_store_catalog_bundle;
 pub use tilejson::region_tilejson;
+pub use verified::write_verified_catalog_bundle_blocking;
 
 /// Files served beside a manifest: path relative to the region directory, and size in bytes.
 pub(crate) type PackFiles = BTreeMap<String, u64>;
@@ -186,6 +188,22 @@ pub fn write_catalog_bundle(
     )
 }
 
+fn offline_target(pack_prefix: &str) -> Result<CatalogTarget<'_>, PublishError> {
+    if pack_prefix.starts_with('/')
+        || pack_prefix.contains([':', '\\', '?', '#'])
+        || pack_prefix.split('/').any(|part| part == "..")
+    {
+        return Err(PublishError::Catalog {
+            url: pack_prefix.to_owned(),
+            reason: "offline pack prefix must be a relative site path".into(),
+        });
+    }
+    Ok(CatalogTarget {
+        base_url: ".",
+        pack_prefix,
+    })
+}
+
 /// Generates site-relative styles for installed archives without external tile providers.
 /// The client must serve `dist_root` at `pack_prefix` relative to the site root.
 ///
@@ -197,19 +215,7 @@ pub fn write_offline_catalog_bundle_blocking(
     out_dir: &Path,
     pack_prefix: &str,
 ) -> Result<GlobalPackCatalog, PublishError> {
-    if pack_prefix.starts_with('/')
-        || pack_prefix.contains([':', '\\', '?', '#'])
-        || pack_prefix.split('/').any(|part| part == "..")
-    {
-        return Err(PublishError::Catalog {
-            url: pack_prefix.to_owned(),
-            reason: "offline pack prefix must be a relative site path".into(),
-        });
-    }
-    let target = CatalogTarget {
-        base_url: ".",
-        pack_prefix,
-    };
+    let target = offline_target(pack_prefix)?;
     let mut packs = scan_built_packs(dist_root)?;
     for pack in &mut packs {
         // An installation may retain other revisions. A loose tileset.json also says

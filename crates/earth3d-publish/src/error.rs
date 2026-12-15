@@ -7,6 +7,9 @@ use thiserror::Error;
 /// Errors returned while verifying manifests, computing IPFS CIDs, or uploading to R2/S3.
 #[derive(Debug, Error)]
 pub enum PublishError {
+    /// The publisher, release metadata or requested use violates the trust policy.
+    #[error("release rejected: {0}")]
+    Release(String),
     /// Filesystem I/O failure.
     #[error("I/O failed at {path}: {source}")]
     Io {
