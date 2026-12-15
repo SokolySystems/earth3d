@@ -21,9 +21,8 @@ pub enum CityModelRole {
     Trees,
     /// Ground surfaces (paving, verges, water beds).
     Ground,
-    /// The photographed surface of everything, as one textured mesh. Where a region has
-    /// one, the mesh is the scene: no generated buildings, bridges, trees, terrain or ground
-    /// imagery are drawn inside it.
+    /// Photographed ground and objects. Only meshes on a compatible vertical datum
+    /// can replace part of a generated scene.
     Mesh,
 }
 

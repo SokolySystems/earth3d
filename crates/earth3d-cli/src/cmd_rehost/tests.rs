@@ -112,6 +112,7 @@ fn built_region(scratch: &Scratch) -> (PathBuf, HttpCache, Vec<CityModelLayerHin
         tile_count: 1,
         size_bytes: 0,
         height_range_m: None,
+        generated_fallback: false,
     };
     let cache = HttpCache::new(&cache_dir).expect("cache");
     (dist, cache, vec![hint])

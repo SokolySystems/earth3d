@@ -67,6 +67,10 @@ pub struct CityModelLayerHint {
     /// viewer bounds tile volumes with it, because publishers' own can be kilometres off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_range_m: Option<[f64; 2]>,
+    /// The build retains a compatible generated scene. Only visible mesh geometry
+    /// may replace it. Absent on packages that require the mesh as their sole ground.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub generated_fallback: bool,
 }
 
 /// Named camera viewpoint; `target` and `camera` are `[lon, lat, height_m]`.

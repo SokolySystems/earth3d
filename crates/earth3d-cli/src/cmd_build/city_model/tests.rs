@@ -214,3 +214,39 @@ fn every_listed_region_asking_for_a_city_model_is_covered_by_the_registry() {
     }
     assert!(asking > 0, "no region exercises the registry");
 }
+
+#[test]
+fn compatible_mesh_retains_fallback_and_legacy_hints_require_the_whole_scene() {
+    let bbox = GeoBbox::new(24.945, 60.165, 24.960, 60.173).unwrap();
+    let source = city_models_for_bbox(&bbox)[0];
+    let layer = source.layer(CityModelRole::Mesh).unwrap();
+    let dir = scratch_dir("compatible");
+    let cache = earth3d_ingest::HttpCache::new(&dir).unwrap();
+    let request = super::LayerRequest {
+        cache: &cache,
+        source,
+        layer,
+        bbox,
+        layer_dir: &dir,
+        generated: &[],
+    };
+    let mut layers = super::CityModelLayers::default();
+    request.record(&mut layers, (1, 1234), 1);
+    let mut viewer = hints();
+    let mut trees = vec![[24.95, 60.17, 0., 7., 2.]];
+    layers.apply_to_hints(&mut viewer);
+    layers.drop_trees(&mut trees);
+    assert_eq!(trees.len(), 1);
+    assert!(!layers.is_whole_scene());
+    assert_eq!(viewer.imagery, hints().imagery);
+    let mut encoded = serde_json::to_value(&viewer.city_model[0]).unwrap();
+    assert_eq!(encoded["generated_fallback"], true);
+    encoded
+        .as_object_mut()
+        .unwrap()
+        .remove("generated_fallback");
+    layers.hints[0] = serde_json::from_value(encoded.clone()).unwrap();
+    assert!(layers.is_whole_scene());
+    assert_eq!(serde_json::to_value(&layers.hints[0]).unwrap(), encoded);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -44,18 +44,20 @@ pub(super) struct CityModelLayers {
     replaced: Replaced,
     /// Ground height of a whole-scene mesh at the region centre.
     mesh_ground_m: Option<f64>,
-    has_mesh: bool,
 }
 
 impl CityModelLayers {
-    /// Whether a whole-scene mesh covers the region, so nothing generated is drawn.
+    /// Blending a true ellipsoidal mesh with sea-level ground would leave a
+    /// geoid-sized step at every boundary.
     pub(super) fn is_whole_scene(&self) -> bool {
-        self.has_mesh
+        self.hints
+            .iter()
+            .any(|h| h.role == CityModelRole::Mesh.as_tag() && !h.generated_fallback)
     }
 
     /// Generated buildings to draw in 3D: those the mirrored buildings do not replace.
     pub(super) fn buildings_to_draw(&self, fused: &[BuildingRecord]) -> Vec<BuildingRecord> {
-        if self.has_mesh {
+        if self.is_whole_scene() {
             return Vec::new();
         }
         self.replaced.buildings_kept(fused)
@@ -63,7 +65,7 @@ impl CityModelLayers {
 
     /// Generated bridges to draw in 3D: those the mirrored bridges do not replace.
     pub(super) fn bridges_to_draw(&self, bridges: &[BridgeSpec]) -> Vec<BridgeSpec> {
-        if self.has_mesh {
+        if self.is_whole_scene() {
             return Vec::new();
         }
         self.replaced.bridges_kept(bridges)
@@ -71,7 +73,7 @@ impl CityModelLayers {
 
     /// Removes the generated trees the mirrored tree layer (or a whole-scene mesh) replaces.
     pub(super) fn drop_trees(&self, trees: &mut Vec<TreeTuple>) {
-        if self.has_mesh {
+        if self.is_whole_scene() {
             trees.clear();
             return;
         }
@@ -82,11 +84,11 @@ impl CityModelLayers {
     /// are laid out over ground at height 0, are lifted onto the mesh.
     pub(super) fn apply_to_hints(&self, hints: &mut ViewerHints) {
         hints.city_model.clone_from(&self.hints);
-        if self.has_mesh {
+        if self.is_whole_scene() {
             // The mesh carries its own photographed ground.
             hints.imagery.clear();
         }
-        if let Some(ground) = self.mesh_ground_m.filter(|_| self.has_mesh) {
+        if let Some(ground) = self.mesh_ground_m {
             for preset in &mut hints.presets {
                 preset.target[2] += ground;
                 preset.camera[2] += ground;
@@ -124,6 +126,8 @@ fn hint(
         tile_count,
         size_bytes,
         height_range_m: None,
+        generated_fallback: layer.role == CityModelRole::Mesh
+            && source.height_reference == earth3d_core::HeightReference::SeaLevelOnEllipsoid,
     }
 }
 
@@ -197,7 +201,6 @@ struct LayerRequest<'a> {
 impl LayerRequest<'_> {
     fn record(&self, out: &mut CityModelLayers, counts: (usize, u64), features: usize) {
         let (source, layer) = (self.source, self.layer);
-        out.has_mesh |= layer.role == CityModelRole::Mesh;
         out.hints.push(hint(source, layer, self.bbox, counts));
         out.provenance.push(SourceProvenance {
             source: format!("{}-{}", source.id, layer.role.as_tag()),

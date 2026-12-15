@@ -512,6 +512,7 @@
     const uOccOn = { value: 0.0 };
 
     function bindOcclusion(shader) {
+      bindSurvey(shader);
       shader.uniforms.uOccDepth = uOccDepth;
       shader.uniforms.uOccOn = uOccOn;
       shader.fragmentShader = shader.fragmentShader
@@ -2969,6 +2970,7 @@
         });
         for (const m of [crownMesh, trunkMesh]) {
           m.castShadow = true;
+          if (survey) m.customDepthMaterial = survey.shadow;
           m.receiveShadow = true;
           m.instanceMatrix.needsUpdate = true;
           m.computeBoundingSphere();
@@ -3101,7 +3103,7 @@
     let streamPhase = "Ready";
     function updateStatusLine(phase = streamPhase) {
       streamPhase = phase;
-      if (phase === "Ready" && cityModelLayers.some((l) => !l.settled)) phase = "Streaming city model";
+      if (phase === "Ready" && cityModelLayers.some((l) => !l.settled && l.tiles.group.visible)) phase = "Streaming city model";
       const b = loadedTiles.building.size;
       const layer = (k, label) => (totalLeaves[k] ? ` · ${label}: ${loadedTiles[k].size}/${totalLeaves[k]}` : "");
       const pinned = PINNED_KINDS.filter((k) => totalLeaves[k]).map((k) => `${k} ${pinnedCounts[k]}/${totalLeaves[k]}`).join(", ");
@@ -3260,6 +3262,7 @@
           obj.material = kind === "water" ? waterMaterial : cityMaterial;
           if (kind === "tunnels") registerTunnelMesh(obj);
           obj.castShadow = kind !== "water";
+          if (survey) obj.customDepthMaterial = survey.shadow;
           obj.receiveShadow = true;
         });
         scene.add(rootGroup);
@@ -3426,7 +3429,7 @@
       controls.update();
       syncSunShadowFrustum();
       scheduleStreamUpdate();
-      document.querySelectorAll(".presets button").forEach((btn) => {
+      document.querySelectorAll(".presets button[data-view]").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.view === p.id);
       });
     }
@@ -3456,8 +3459,134 @@
     // An upstream layer makes every viewer a client of the publisher's server
     const CITY_MODEL_DOWNLOADS_PER_ORIGIN = 6;
     const cityModelLayers = [];
-    // A "mesh" layer is the photographed surface of everything, ground included
+    // A mesh-only pack lacks a compatible ground layer for partial replacement.
     let wholeSceneMesh = false;
+
+    // Project only the triangles the tile renderer actually displays. A bounding box
+    // also covers unbuilt children, failed downloads and holes in a survey.
+    const SURVEY_LAYER = 2;
+    let survey = null;
+    function coverageBytes() {
+      return survey ? survey.target.width * survey.target.height : 0;
+    }
+
+    function prepareSurvey(bounds) {
+      const corners = [bounds.minLon, bounds.maxLon].flatMap((lon) =>
+        [bounds.minLat, bounds.maxLat].map((lat) => lonLatToScene(lon, lat)));
+      const xs = corners.map((p) => p.x);
+      const zs = corners.map((p) => p.z);
+      const x = Math.min(...xs), z = Math.max(...zs);
+      const w = Math.max(...xs) - x, h = z - Math.min(...zs);
+      const top = new THREE.OrthographicCamera(-w/2, w/2, h/2, -h/2, 1, 24000);
+      top.position.set(x + w/2, 12000, z - h/2);
+      top.up.set(0, 0, -1);
+      top.lookAt(top.position.x, 0, top.position.z);
+      top.layers.set(SURVEY_LAYER);
+
+      // One byte per texel, no depth, no readback. A change of camera alone
+      // doesn't invalidate the world-space footprint.
+      const side = matchMedia("(pointer: coarse)").matches ? 1024 : 2048;
+      const scale = Math.min(2, side / Math.max(w, h));
+      const target = new THREE.WebGLRenderTarget(Math.ceil(w * scale), Math.ceil(h * scale), {
+        format: THREE.RedFormat, depthBuffer: false, generateMipmaps: false,
+        minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+      });
+      const shadow = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      shadow.onBeforeCompile = bindSurvey;
+      occluderMaterial.onBeforeCompile = bindSurvey;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.textContent = "Photomesh";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.hidden = true;
+      retry.textContent = "Retry mesh";
+      document.getElementById("presets").append(toggle, retry);
+      survey = {
+        top, target, shadow, retry, enabled: params.get("mesh") !== "off", dirty: false,
+        ink: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false }),
+        rect: { value: new THREE.Vector4(x, z, 1/w, -1/h) },
+        coverage: { value: target.texture }, active: { value: false },
+      };
+      function setEnabled(enabled) {
+        survey.enabled = enabled;
+        survey.dirty = true;
+        toggle.classList.toggle("active", enabled);
+        toggle.setAttribute("aria-pressed", String(enabled));
+        for (const layer of cityModelLayers) {
+          if (layer.role === "mesh") layer.tiles.group.visible = enabled;
+        }
+        updateStatusLine();
+      }
+      toggle.onclick = () => setEnabled(!survey.enabled);
+      retry.onclick = () => {
+        for (const layer of cityModelLayers) {
+          if (layer.role !== "mesh" || !layer.failed) continue;
+          layer.failed = 0;
+          layer.settled = false;
+          // Resetting the download state alone leaves failed entries resident.
+          // Their next queue admission would collide with the same cache key.
+          layer.tiles.traverse((tile) => {
+            if (layer.failedTiles.delete(tile)) layer.tiles.lruCache.remove(tile);
+          }, null, false);
+          layer.tiles.resetFailedTiles();
+        }
+        updateStatusLine();
+      };
+      setEnabled(survey.enabled);
+    }
+
+    function bindSurvey(shader) {
+      if (survey) bindSurveyFootprint(shader, false);
+    }
+
+    function bindSurveyFootprint(shader, photo) {
+      shader.uniforms.uSurveyRect = survey.rect;
+      shader.uniforms.uSurveyActive = survey.active;
+      shader.uniforms.uSurvey = survey.coverage;
+      shader.vertexShader = `uniform vec4 uSurveyRect;
+        varying vec2 vSurveyUv;
+        ` + shader.vertexShader.replace("#include <project_vertex>", `
+          #include <project_vertex>
+          vec4 surveyPoint = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            surveyPoint = instanceMatrix * surveyPoint;
+          #endif
+          vSurveyUv = ((modelMatrix * surveyPoint).xz - uSurveyRect.xy) * uSurveyRect.zw;`);
+      shader.fragmentShader = `uniform bool uSurveyActive;
+        uniform sampler2D uSurvey;
+        varying vec2 vSurveyUv;
+        ` + shader.fragmentShader.replace("#include <clipping_planes_fragment>", `
+          #include <clipping_planes_fragment>
+          bool surveyed = all(greaterThanEqual(vSurveyUv, vec2(0.0))) && all(lessThanEqual(vSurveyUv, vec2(1.0)));
+          ${photo ? "if (!surveyed) discard;" :
+            "if (uSurveyActive && surveyed && texture2D(uSurvey, vSurveyUv).r > 0.5) discard;"}`);
+    }
+
+    function updateSurvey() {
+      if (!survey?.dirty) return;
+      survey.dirty = false;
+      survey.active.value = survey.enabled && cityModelLayers.some((l) => l.role === "mesh" && l.tiles.visibleTiles.size > 0);
+      updateStatusLine();
+      if (!survey.active.value) return;
+
+      const shadowAuto = renderer.shadowMap.autoUpdate;
+      const background = scene.background;
+      const override = scene.overrideMaterial;
+      const target = renderer.getRenderTarget();
+      try {
+        renderer.shadowMap.autoUpdate = false;
+        scene.background = new THREE.Color(0);
+        scene.overrideMaterial = survey.ink;
+        renderer.setRenderTarget(survey.target);
+        renderer.render(scene, survey.top);
+      } finally {
+        renderer.setRenderTarget(target);
+        scene.overrideMaterial = override;
+        scene.background = background;
+        renderer.shadowMap.autoUpdate = shadowAuto;
+      }
+    }
 
     function isLegacyGlb(data) {
       if (!(data instanceof ArrayBuffer) || data.byteLength < 20) return false;
@@ -3682,6 +3811,10 @@
           // Exporters ship helper surfaces (collision floors) as fully transparent meshes;
           // blending them would cost a pass over the whole view to change no pixel
           const drawn = Array.isArray(obj.material) ? obj.material : [obj.material];
+          if (survey) {
+            obj.layers.enable(SURVEY_LAYER);
+            for (const mat of drawn) mat.onBeforeCompile = (shader) => bindSurveyFootprint(shader, true);
+          }
           if (drawn.every((m) => m.transparent && m.opacity === 0)) obj.visible = false;
         }
         for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
@@ -3710,6 +3843,9 @@
 
     function setupCityModelLayers(cfg, manifestUrl) {
       const hints = Array.isArray(cfg.manifest?.viewer?.city_model) ? cfg.manifest.viewer.city_model : [];
+      const meshes = hints.filter((hint) => hint?.role === "mesh" && typeof hint.tileset === "string");
+      wholeSceneMesh = meshes.some((hint) => hint.generated_fallback !== true);
+      if (meshes.length && !wholeSceneMesh) prepareSurvey(cfg.dataBounds);
       for (const hint of hints) {
         if (typeof hint?.tileset !== "string" || !manifestUrl) continue;
         const role = String(hint.role || "");
@@ -3804,8 +3940,8 @@
         // proportionally tighter budget (manifest error_scale)
         const errorScale = Number(hint.error_scale) > 0 ? Number(hint.error_scale) : 1;
         tiles.errorTarget = (CITY_MODEL_ERROR_TARGET_PX * renderer.getPixelRatio()) / errorScale;
-        tiles.lruCache.maxBytesSize = CITY_MODEL_CACHE_BYTES;
-        tiles.lruCache.minBytesSize = CITY_MODEL_CACHE_BYTES * 0.75;
+        tiles.lruCache.maxBytesSize = CITY_MODEL_CACHE_BYTES - coverageBytes();
+        tiles.lruCache.minBytesSize = tiles.lruCache.maxBytesSize * 0.75;
         tiles.downloadQueue.maxJobsPerOrigin = CITY_MODEL_DOWNLOADS_PER_ORIGIN;
         tiles.setCamera(camera);
         tiles.setResolutionFromRenderer(camera, renderer);
@@ -3813,13 +3949,15 @@
         tiles.group.matrixAutoUpdate = false;
         tiles.group.matrix.copy(sceneEcefToYup);
         tiles.group.matrixWorldNeedsUpdate = true;
-        const layer = { tiles, role, settled: false, failed: 0 };
+        const layer = { tiles, role, settled: false, failed: 0, failedTiles: new WeakSet() };
+        tiles.addEventListener("tile-download-start", (ev) => layer.failedTiles.delete(ev.tile));
         tiles.addEventListener("load-model", (ev) => styleCityModelTile(ev.scene, role));
         tiles.addEventListener("tiles-load-start", () => { layer.settled = false; });
         tiles.addEventListener("tiles-load-end", () => { layer.settled = true; updateStatusLine(); });
         tiles.addEventListener("load-error", (ev) => {
           // A tile the copy was never meant to hold is not a failure of the layer
           if (outsideCopy.has(ev.tile)) return;
+          if (ev.tile) layer.failedTiles.add(ev.tile);
           layer.failed = layer.failed + 1;
           if (!tiles.root) layer.settled = true;
           console.warn("City-model tile load error:", ev.url, ev.error);
@@ -3827,7 +3965,10 @@
         });
         scene.add(tiles.group);
         cityModelLayers.push(layer);
-        if (role === "mesh") wholeSceneMesh = true;
+        if (survey && role === "mesh") {
+          tiles.group.visible = survey.enabled;
+          tiles.addEventListener("tile-visibility-change", () => { survey.dirty = true; });
+        }
       }
     }
 
@@ -3835,6 +3976,7 @@
       if (cityModelLayers.length === 0) return;
       camera.updateMatrixWorld();
       for (const layer of cityModelLayers) {
+        if (survey && !survey.enabled && layer.role === "mesh") continue;
         layer.tiles.setResolutionFromRenderer(camera, renderer);
         layer.tiles.update();
       }
@@ -3845,14 +3987,19 @@
       let shown = 0;
       let failed = 0;
       for (const layer of cityModelLayers) {
-        shown += layer.tiles.visibleTiles.size;
+        if (layer.tiles.group.visible) shown += layer.tiles.visibleTiles.size;
         failed += layer.failed;
       }
+      if (survey) {
+        survey.retry.hidden = !survey.enabled || !cityModelLayers.some((l) => l.role === "mesh" && l.failed);
+      }
+      const mode = !survey ? "" : survey.active.value ? ", mixed coverage" : ", generated fallback";
       const cache = cityModelLayers[0].tiles.lruCache;
-      const mb = Math.round(cache.cachedBytes / (1024 * 1024));
+      const cachedBytes = cache.cachedBytes + coverageBytes();
+      const mb = Math.round(cachedBytes / (1024 * 1024));
       // A full cache stops finer tiles from loading, so the view is coarser than its budget asks
-      const capped = cache.cachedBytes >= CITY_MODEL_CACHE_BYTES ? ", memory limit reached: detail reduced" : "";
-      return ` · City model: ${shown} tiles (${mb} of ${CITY_MODEL_CACHE_MB} MB${capped})` +
+      const capped = cachedBytes >= CITY_MODEL_CACHE_BYTES ? ", memory limit reached: detail reduced" : "";
+      return ` · City model: ${shown} tile${shown === 1 ? "" : "s"} (${mb} of ${CITY_MODEL_CACHE_MB} MB${capped})${mode}` +
         (failed ? `, ${failed} failed` : "");
     }
 
@@ -3893,8 +4040,7 @@
         applyPreset(params.get("view") || landingPresetId(cfg));
       }
 
-      // A whole-scene mesh is its own ground, on its own height datum; terrain under it
-      // would only show through as a second, lower ground
+      // Mesh-only packs can be on a different vertical datum from the generated scene.
       if (!wholeSceneMesh) {
         buildApron();
         buildTerrainChunks();
@@ -3937,6 +4083,7 @@
         }
       }
       updateCityModelLayers();
+      updateSurvey();
       renderOccluderDepth();
       renderer.render(scene, camera);
     }
