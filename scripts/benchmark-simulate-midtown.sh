@@ -14,7 +14,10 @@ mkdir -- "$3"
 SIMULATE_VISUAL_OUT_DIR=$(cd "$3" && pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/simulate}"
 cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
+    -- --ignored --exact --test-threads=1 \
     preview::tests::signed_midtown_changes_otw_pixels_without_rendering_sensor \
-    -- --ignored --exact
+    preview::tests::flight::signed_midtown_flight
 cat "$SIMULATE_VISUAL_OUT_DIR/otw.json"
+echo
+cat "$SIMULATE_VISUAL_OUT_DIR/flight.json"
 echo

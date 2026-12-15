@@ -11,11 +11,11 @@ use maplibre::{io::resource_loader::SharedLoader, style::Style};
 use serde_json::{Value, json};
 use sim_scenery::CatalogScenery;
 
-use crate::transport;
+use crate::{ReadBudget, ReadStats, transport};
 use sim_maplibre::{
-    CatalogTileLoader, CockpitDeviceTier, ConformalFrameStamp, HostGpu, MapAdapterError,
-    SceneryEndpoints, SharedMapRuntime, TruthSceneConfig, TruthSceneFrame, TruthSceneMap,
-    TruthSlotMask, UsdAircraftAsset, truth_real_world_style,
+    CatalogTileLoader, CelestialSkyInput, CockpitDeviceTier, ConformalFrameStamp, HostGpu,
+    MapAdapterError, SceneryEndpoints, SharedMapRuntime, TruthSceneConfig, TruthSceneFrame,
+    TruthSceneMap, TruthSlotMask, UsdAircraftAsset, truth_real_world_style,
 };
 
 #[cfg(test)]
@@ -131,11 +131,32 @@ impl Region {
         scenery: Arc<CatalogScenery>,
         aircraft: Arc<UsdAircraftAsset>,
     ) -> Result<Preview, PreviewError> {
+        self.preview_with_budget(
+            gpu,
+            tier,
+            size,
+            scenery,
+            aircraft,
+            ReadBudget::for_tier(tier),
+        )
+    }
+
+    /// Share the archive read limits across previews by passing clones of one budget.
+    pub fn preview_with_budget(
+        &self,
+        gpu: HostGpu,
+        tier: CockpitDeviceTier,
+        size: [u32; 2],
+        scenery: Arc<CatalogScenery>,
+        aircraft: Arc<UsdAircraftAsset>,
+        budget: ReadBudget,
+    ) -> Result<Preview, PreviewError> {
         let endpoints = SceneryEndpoints::catalog(
             scenery.elevation_tiles().map(|t| t.zoom).max().unwrap_or(0),
             scenery.imagery_tiles().map(|t| t.zoom).max().unwrap_or(0),
         );
         let loader = transport::Offline {
+            budget: budget.clone(),
             catalog: CatalogTileLoader::new(Arc::clone(&scenery)),
             map: Arc::clone(&self.map),
             archive: self.archive.clone(),
@@ -155,16 +176,28 @@ impl Region {
         let mut scene = TruthSceneMap::new(&runtime, self.style(&endpoints)?, config, aircraft)?;
         scene.supply_dem_synchronously(&scenery)?;
         scene.supply_ortho_synchronously(&scenery)?;
-        Ok(Preview { scene })
+        Ok(Preview { scene, budget })
     }
 }
 
 /// An isolated, visual-only world. The underlying multi-slot map stays private.
 pub struct Preview {
     scene: TruthSceneMap,
+    budget: ReadBudget,
 }
 
 impl Preview {
+    /// Archive activity across all previews using this budget.
+    #[must_use]
+    pub fn read_stats(&self) -> ReadStats {
+        self.budget.stats()
+    }
+
+    /// Use the host simulator's ECEF sun, twilight and sky for this visual world.
+    pub fn set_celestial(&mut self, sky: &CelestialSkyInput<'_>) {
+        self.scene.set_celestial(sky);
+    }
+
     /// Render one external-eye frame without advancing simulation time or sensors.
     pub fn render(
         &mut self,

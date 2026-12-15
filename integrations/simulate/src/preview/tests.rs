@@ -1,3 +1,5 @@
+mod flight;
+
 use glam::DVec3;
 use maplibre::io::source_client::{ByteRange, HttpClient};
 use sim_core::{CameraMount, SimInstant, VehicleState};
@@ -96,6 +98,7 @@ fn capture(mut view: Preview, device: &wgpu::Device) -> (Vec<u8>, Value) {
 
 fn check_reads(region: &Region, scenery: Arc<CatalogScenery>) {
     let offline = transport::Offline {
+        budget: ReadBudget::for_tier(CockpitDeviceTier::Desktop),
         catalog: CatalogTileLoader::new(scenery),
         map: region.map.clone(),
         archive: region.archive.clone(),

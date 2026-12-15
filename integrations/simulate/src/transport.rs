@@ -3,24 +3,29 @@ use std::sync::Arc;
 use earth3d_publish::library::OpenMap;
 use maplibre::io::source_client::{ByteRange, HttpClient, SourceFetchError};
 
+use crate::ReadBudget;
 use sim_maplibre::CatalogTileLoader;
 
-// Bound allocations before the archive reader checks the file's actual extent.
+#[derive(Debug, thiserror::Error)]
+#[error("the archive read budget cannot admit a {0}-byte range")]
+struct OverBudget(u32);
+
 const MAX_RANGE: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Offline {
+    pub(super) budget: ReadBudget,
     pub(super) catalog: CatalogTileLoader,
     pub(super) map: Arc<OpenMap>,
     pub(super) archive: String,
 }
 
-fn checked_range(url: &str, archive: &str, range: ByteRange) -> Option<usize> {
+fn checked_range(url: &str, archive: &str, range: ByteRange) -> Option<u32> {
     if url != archive || !(1..=MAX_RANGE).contains(&range.length) {
         return None;
     }
     range.offset.checked_add(range.length)?;
-    usize::try_from(range.length).ok()
+    u32::try_from(range.length).ok()
 }
 
 #[async_trait::async_trait]
@@ -38,14 +43,18 @@ impl HttpClient for Offline {
             .ok_or_else(missing)?;
         let map = Arc::clone(&self.map);
         let worker = tokio::runtime::Handle::try_current().map_err(SourceFetchError::temporary)?;
+        let slot = self
+            .budget
+            .reserve(size)
+            .await
+            .ok_or_else(|| SourceFetchError::http_response(url, 413, OverBudget(size)))?;
         worker
             .spawn_blocking(move || {
-                let mut bytes = vec![0; size];
-                map.read_range_blocking(kind, range.offset, &mut bytes)
-                    .map(|()| bytes)
+                slot.read_blocking(|bytes| map.read_range_blocking(kind, range.offset, bytes))
             })
             .await
             .map_err(SourceFetchError::temporary)?
+            .map(|(bytes, _reservation)| bytes)
             .map_err(|source| SourceFetchError::http_response(url, 416, source))
     }
 }
