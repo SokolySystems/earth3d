@@ -117,3 +117,33 @@ fn route_checks_both_host_queries_and_accepts_coarser_imagery() {
     insert(&mut catalog, IMAGERY, root, photo.get_ref()).unwrap();
     validate_samples(&catalog, &points).unwrap();
 }
+
+#[test]
+fn sub_chord_imagery_connects_both_terminal_areas_before_widening_them() {
+    let mut pack = pack(-74.5, -73.5);
+    pack.layers[PHOTO].max_zoom = 15;
+    // At this latitude each planning chord crosses more than two z15 cells.
+    let point = |i: f64| [-74.15 + 0.022 * i, 41.0];
+    let path = (0..=12).map(|i| point(f64::from(i))).collect::<Vec<_>>();
+    let cap = TILE_BYTES * 56;
+    let (plan, used) = allocate(&[pack], cap, &path).unwrap();
+    assert!(used <= cap);
+    for step in 0..=48 {
+        let [lon, lat] = point(f64::from(step) / 4.);
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, 15);
+        assert!(
+            plan[PHOTO].contains_key(&TileId { zoom: 15, x, y }),
+            "missing at {step}"
+        );
+    }
+}
+
+#[test]
+fn terminal_detail_is_bounded_and_tracks_the_short_arc_at_the_date_line() {
+    let mut route = vec![[179.99, 20.], [-179.99, 20.]];
+    route.resize(1000, [-179.99, 20.]);
+    let samples = terminal_samples(&route);
+    assert_eq!(samples.len(), 96);
+    assert!(samples.iter().all(|[lon, _]| lon.abs() > 179.98));
+    assert!(samples[0][0] > 179.99 && samples[1][0] < -179.98);
+}

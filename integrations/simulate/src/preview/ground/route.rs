@@ -180,9 +180,32 @@ fn allocate(packs: &[Pack], limit: u64, focus: &[[f64; 2]]) -> Result<(Plan, u64
 }
 
 const CRUISE: u8 = 10;
+const APPROACH: u8 = 15;
 const FINEST: u8 = 22;
 const DEM: usize = 0;
 const PHOTO: usize = 1;
+
+// A 2 km planning chord can jump over several street-level tiles. Alternate
+// the two ends so a small remaining allowance buys detail on both approaches.
+// Six chords per end and eight subdivisions bound the extra search to 96 points.
+fn terminal_samples(focus: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    for (first, last) in focus
+        .array_windows::<2>()
+        .zip(focus.array_windows::<2>().rev())
+        .take(6)
+    {
+        for step in 1..=8 {
+            for [a, b] in [*first, [last[1], last[0]]] {
+                let t = f64::from(step) / 8.;
+                let delta = (b[0] - a[0] + 180.).rem_euclid(360.) - 180.;
+                let lon = (a[0] + delta * t + 180.).rem_euclid(360.) - 180.;
+                out.push([lon, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+    }
+    out
+}
 
 fn prioritize(
     plan: &mut Plan,
@@ -199,6 +222,7 @@ fn prioritize(
         .chain(focus.last())
         .copied()
         .collect();
+    let terminals = terminal_samples(focus);
     enum Focus {
         Ring(u32),
         NearEdge,
@@ -210,10 +234,12 @@ fn prioritize(
         (PHOTO, Ring(0), CRUISE, focus),
         (PHOTO, NearEdge, CRUISE, focus),
         (DEM, Ring(0), CRUISE, focus),
+        (PHOTO, Ring(0), APPROACH, &terminals),
         (DEM, Ring(1), FINEST, &ends),
         (PHOTO, Ring(2), FINEST, &ends),
         (PHOTO, Ring(0), FINEST, focus),
         (DEM, Ring(0), FINEST, focus),
+        (PHOTO, NearEdge, APPROACH, &terminals),
         (PHOTO, Ring(1), FINEST, focus),
         (DEM, Ring(1), FINEST, focus),
         (PHOTO, Ring(2), FINEST, focus),

@@ -58,6 +58,39 @@ fn samples(plan: &FlightPlan) -> Vec<Position> {
     track
 }
 
+// Measure resident detail independently of the renderer's asynchronous uploads.
+// The fixed replay samples more often than the route planner selects tiles.
+fn resident_levels(catalog: &CatalogScenery, positions: &[Position]) -> Value {
+    let mut terrain = std::collections::BTreeMap::<u8, usize>::new();
+    let mut imagery = std::collections::BTreeMap::<u8, usize>::new();
+    let mut approach = Vec::new();
+    for (i, pos) in positions.iter().enumerate() {
+        let deepest = |photo: bool| {
+            (0..=22)
+                .rev()
+                .find(|&z| {
+                    sim_scenery::project_to_tile(&pos.geo, z).is_some_and(|c| {
+                        if photo {
+                            catalog.imagery_tile(c.tile).is_some()
+                        } else {
+                            catalog.elevation_tile(c.tile).is_some()
+                        }
+                    })
+                })
+                .unwrap()
+        };
+        let z = deepest(true);
+        let count = imagery.entry(z).or_default();
+        *count = count.wrapping_add(1);
+        let count = terrain.entry(deepest(false)).or_default();
+        *count = count.wrapping_add(1);
+        if positions.len() - i <= 21 {
+            approach.push(z);
+        }
+    }
+    json!({"terrain":terrain,"imagery":imagery,"arrival_imagery":approach})
+}
+
 fn render(
     view: &mut Preview,
     device: &wgpu::Device,
@@ -158,6 +191,7 @@ fn nyc_to_boston() {
     let tiles = c.elevation_tiles().count() + c.imagery_tiles().count();
     assert_eq!(ground.decoded_bytes, tiles as u64 * 256 * 256 * 4);
     assert!(ground.decoded_bytes <= limit);
+    let resident = resident_levels(&c, &positions);
     let gpu = host();
     let cities = cities.unwrap();
     assert!(cities.regions().count() >= 2);
@@ -179,7 +213,7 @@ fn nyc_to_boston() {
     assert!(all.reads > stats.reads);
 
     let pct = |p: usize| times[(p * times.len()).div_ceil(100) - 1];
-    let result = json!({"frames":positions.len(),"timed_frames":times.len(),"startup_redraws":warmup,"distance_m":report.length_m,"tiles":tiles,
+    let result = json!({"frames":positions.len(),"timed_frames":times.len(),"startup_redraws":warmup,"distance_m":report.length_m,"tiles":tiles,"resident_zoom_samples":resident,
         "decoded_bytes":ground.decoded_bytes,"load_us":load_us,"archive_bytes":stats.bytes,"archive_reads":stats.reads,
         "total_archive":summary(all),"peak_read_bytes":stats.peak_bytes,"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99)});
     std::fs::write(
