@@ -8,6 +8,7 @@ use pmtiles::{BackendResponse, PmTilesReader, PmtError, PmtResult, SyncBackend, 
 use sim_scenery::{CatalogScenery, ImageryRaster, SceneryError, TerrariumTile, TileId};
 
 use super::{ReadBudget, Region};
+mod route;
 
 const TERRAIN: ArtifactKind = ArtifactKind::TerrainPmtiles;
 const IMAGERY: ArtifactKind = ArtifactKind::ImageryPmtiles;
@@ -26,6 +27,12 @@ pub struct Ground {
 /// Errors while admitting, reading or decoding local raster archives.
 #[derive(Debug, thiserror::Error)]
 pub enum GroundError {
+    /// A route selection is unavailable, corrupt or no longer trusted.
+    #[error("checking route subscription")]
+    Subscription(#[from] earth3d_publish::PublishError),
+    /// A selected subscription changed between planning and opening.
+    #[error("route subscription changed for {0}")]
+    Changed(String),
     /// Missing paired sources, bad coordinates or inconsistent zoom levels.
     #[error("incomplete or unsupported ground coverage")]
     Coverage,
@@ -124,24 +131,11 @@ impl Region {
         let (layers, decoded_bytes) = plan(bounds, [dem, ortho], decoded_limit)?;
         let mut scenery = CatalogScenery::new();
         for (kind, windows) in [TERRAIN, IMAGERY].into_iter().zip(layers) {
-            let art = manifest
-                .artifacts
-                .iter()
-                .find(|a| a.kind == kind)
-                .ok_or(GroundError::Coverage)?;
-            let reader = PmTilesReader::try_from_source(Local {
-                map: &self.map,
-                budget,
-                kind,
-                size: art.size_bytes,
-            })?;
-            for (zoom, x, y) in windows.into_iter().flat_map(Window::tiles) {
-                let tile = TileId { zoom, x, y };
-                let bytes = reader
-                    .get_tile(TileCoord::new(zoom, x, y)?)?
-                    .ok_or(GroundError::InvalidTile { kind, tile })?;
-                insert(&mut scenery, kind, tile, &bytes)?;
-            }
+            let tiles = windows
+                .into_iter()
+                .flat_map(Window::tiles)
+                .map(|(zoom, x, y)| TileId { zoom, x, y });
+            read_tiles_blocking(&self.map, budget, &mut scenery, kind, tiles)?;
         }
         if let Some(datum) = datum {
             scenery = scenery.with_runway_datum(datum);
@@ -151,6 +145,39 @@ impl Region {
             decoded_bytes,
         }))
     }
+}
+
+fn read_tiles_blocking(
+    map: &OpenMap,
+    budget: &ReadBudget,
+    scenery: &mut CatalogScenery,
+    kind: ArtifactKind,
+    tiles: impl Iterator<Item = TileId>,
+) -> Result<(), GroundError> {
+    let mut tiles = tiles.peekable();
+    if tiles.peek().is_none() {
+        return Ok(());
+    }
+    let art = map
+        .verified()
+        .manifest()
+        .artifacts
+        .iter()
+        .find(|a| a.kind == kind)
+        .ok_or(GroundError::Coverage)?;
+    let reader = PmTilesReader::try_from_source(Local {
+        map,
+        budget,
+        kind,
+        size: art.size_bytes,
+    })?;
+    for tile in tiles {
+        let bytes = reader
+            .get_tile(TileCoord::new(tile.zoom, tile.x, tile.y)?)?
+            .ok_or(GroundError::InvalidTile { kind, tile })?;
+        insert(scenery, kind, tile, &bytes)?;
+    }
+    Ok(())
 }
 
 fn plan(

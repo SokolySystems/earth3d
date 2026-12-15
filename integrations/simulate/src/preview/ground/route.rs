@@ -1,0 +1,226 @@
+//! Reserve base coverage and allocate flight detail before decoding. A shared XYZ
+//! belongs to one verified archive, even where two regions overlap.
+use super::*;
+use earth3d_publish::{
+    download::release::MapScope,
+    library::{Library, route::Report},
+};
+use sim_maplibre::FlightPlan;
+use std::collections::BTreeMap;
+
+struct Pack {
+    bounds: GeoBbox,
+    layers: [ArchiveProfile; 2],
+}
+type Plan = [BTreeMap<TileId, usize>; 2];
+
+impl Ground {
+    /// Load the selected route's complete base terrain and imagery into a
+    /// single Simulate catalog on a blocking worker. No network fallback.
+    /// The local flight plan prioritizes the two terminal areas after base coverage.
+    /// The allowance covers resident raster payloads, excluding temporary
+    /// decode buffers, the archive read pool and the renderer.
+    ///
+    /// # Errors
+    ///
+    /// Requires a completed selection with no ground gaps. Rejects changed
+    /// subscriptions, incomplete levels, bad tiles and insufficient memory.
+    pub fn route_blocking(
+        library: &Library,
+        report: &Report,
+        flight: &FlightPlan,
+        budget: &ReadBudget,
+        decoded_limit: u64,
+        datum: Option<&sim_scenery::RunwayDatum>,
+    ) -> Result<Self, GroundError> {
+        if !report.installed || !report.ground_gaps.is_empty() {
+            return Err(GroundError::Coverage);
+        }
+        let mut maps = Vec::new();
+        let mut packs = Vec::new();
+        for r in &report.regions {
+            if !matches!(
+                r.scope,
+                MapScope::Ground | MapScope::Scenery | MapScope::Detailed
+            ) {
+                continue;
+            }
+            let map = library.open_blocking("simulate", &r.region)?;
+            if map.verified().id() != r.release_id || map.verified().scope() != r.scope {
+                return Err(GroundError::Changed(r.region.clone()));
+            }
+            let [w, s, e, n] = map.verified().manifest().bounds;
+            let layer = |k| map.profile(k).ok_or(GroundError::Coverage);
+            packs.push(Pack {
+                bounds: GeoBbox::new(w, s, e, n).ok_or(GroundError::Coverage)?,
+                layers: [layer(TERRAIN)?, layer(IMAGERY)?],
+            });
+            maps.push(map);
+        }
+        let points = earth3d_publish::library::route::centreline(&crate::route::waypoints(flight))?;
+        let (plan, decoded_bytes) = allocate(&packs, decoded_limit, &points)?;
+        let mut scenery = CatalogScenery::new();
+        for (kind, tiles) in [TERRAIN, IMAGERY].into_iter().zip(plan) {
+            let mut groups = vec![Vec::new(); maps.len()];
+            for (tile, owner) in tiles {
+                groups
+                    .get_mut(owner)
+                    .ok_or(GroundError::Coverage)?
+                    .push(tile);
+            }
+            for (map, ids) in maps.iter().zip(groups) {
+                read_tiles_blocking(map, budget, &mut scenery, kind, ids.into_iter())?;
+            }
+        }
+        if let Some(datum) = datum {
+            scenery = scenery.with_runway_datum(datum);
+        }
+        Ok(Ground {
+            scenery: Arc::new(scenery),
+            decoded_bytes,
+        })
+    }
+}
+
+fn allocate(packs: &[Pack], limit: u64, focus: &[[f64; 2]]) -> Result<(Plan, u64), GroundError> {
+    if packs.is_empty() {
+        return Err(GroundError::Coverage);
+    }
+    let mut plan = Plan::default();
+    let mut used = 0;
+    let mut upgrades = BTreeMap::<u8, Vec<_>>::new();
+    for (owner, pack) in packs.iter().enumerate() {
+        for (layer, profile) in pack.layers.iter().enumerate() {
+            if profile.max_zoom > 22 || profile.min_zoom > profile.max_zoom {
+                return Err(GroundError::Coverage);
+            }
+            for z in profile.min_zoom..=profile.max_zoom {
+                let w = Window::new(pack.bounds, z).ok_or(GroundError::Coverage)?;
+                if z == profile.min_zoom {
+                    let tiles = plan.get_mut(layer).ok_or(GroundError::Coverage)?;
+                    if !admit(tiles, w, owner, &mut used, limit) {
+                        return Err(GroundError::Capacity {
+                            needed: used.saturating_add(TILE_BYTES).max(w.count() * TILE_BYTES),
+                            limit,
+                        });
+                    }
+                } else {
+                    upgrades.entry(z).or_default().push((layer, w, owner));
+                }
+            }
+        }
+    }
+    prioritize(&mut plan, packs, focus, &mut used, limit)?;
+    for (layer, w, owner) in upgrades.into_values().flatten() {
+        let tiles = plan.get_mut(layer).ok_or(GroundError::Coverage)?;
+        admit(tiles, w, owner, &mut used, limit);
+    }
+    Ok((plan, used))
+}
+
+const CRUISE: u8 = 10;
+const FINEST: u8 = 22;
+const DEM: usize = 0;
+const PHOTO: usize = 1;
+
+fn prioritize(
+    plan: &mut Plan,
+    packs: &[Pack],
+    focus: &[[f64; 2]],
+    used: &mut u64,
+    limit: u64,
+) -> Result<(), GroundError> {
+    // Reserve endpoint imagery first, then follow the actual flight path.
+    // Upgrading a country-sized rectangle first would crowd out both airports.
+    let ends: Vec<_> = focus
+        .first()
+        .into_iter()
+        .chain(focus.last())
+        .copied()
+        .collect();
+    enum Focus {
+        Ring(u32),
+        NearEdge,
+    }
+    use Focus::{NearEdge, Ring};
+    for (layer, area, ceiling, points) in [
+        (PHOTO, Ring(1), FINEST, ends.as_slice()),
+        (DEM, Ring(0), FINEST, &ends),
+        (PHOTO, Ring(0), CRUISE, focus),
+        (PHOTO, NearEdge, CRUISE, focus),
+        (DEM, Ring(0), CRUISE, focus),
+        (DEM, Ring(1), FINEST, &ends),
+        (PHOTO, Ring(2), FINEST, &ends),
+        (PHOTO, Ring(0), FINEST, focus),
+        (PHOTO, Ring(1), FINEST, focus),
+        (PHOTO, Ring(2), FINEST, focus),
+    ] {
+        let tiles = plan.get_mut(layer).ok_or(GroundError::Coverage)?;
+        for &[lon, lat] in points {
+            if limit - *used < TILE_BYTES {
+                break;
+            }
+            let candidate = packs
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.bounds.contains_point(lon, lat))
+                .filter_map(|(i, p)| {
+                    let profile = p.layers.get(layer)?;
+                    let zoom = profile.max_zoom.min(ceiling);
+                    (profile.min_zoom <= zoom).then_some((i, p.bounds, zoom))
+                })
+                .max_by_key(|(_, _, z)| *z);
+            if let Some((owner, bounds, z)) = candidate {
+                let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
+                let window = Window::new(bounds, z).ok_or(GroundError::Coverage)?;
+                if let Ring(radius) = area {
+                    if let Some(w) = window.around(x, y, radius) {
+                        admit(tiles, w, owner, used, limit);
+                    }
+                } else {
+                    // Prioritize nearby side tiles before loading a full ring.
+                    let (u, v) = earth3d_core::lon_lat_to_tile_local(lon, lat, z, x, y, 1.);
+                    for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        let separation = (u - 0.5) * f64::from(dx) + (v - 0.5) * f64::from(dy);
+                        if separation >= 0.30
+                            && let Some(w) = window.around(
+                                x.saturating_add_signed(dx),
+                                y.saturating_add_signed(dy),
+                                0,
+                            )
+                        {
+                            admit(tiles, w, owner, used, limit);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn admit(
+    tiles: &mut BTreeMap<TileId, usize>,
+    window: Window,
+    owner: usize,
+    used: &mut u64,
+    limit: u64,
+) -> bool {
+    // Reject a pathological signed extent before enumerating its grid.
+    if window.count() > limit / TILE_BYTES {
+        return false;
+    }
+    let ids = || window.tiles().map(|(zoom, x, y)| TileId { zoom, x, y });
+    let extra = ids().filter(|t| !tiles.contains_key(t)).count() as u64 * TILE_BYTES;
+    if extra > limit - *used {
+        return false;
+    }
+    for tile in ids() {
+        tiles.entry(tile).or_insert(owner);
+    }
+    *used += extra;
+    true
+}
+
+#[cfg(test)]
+mod tests;

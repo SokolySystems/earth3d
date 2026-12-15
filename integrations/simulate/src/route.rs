@@ -26,7 +26,7 @@ pub fn flight_resources_blocking(
     library.route_blocking("simulate", &waypoints(plan), options, source)
 }
 
-fn waypoints(plan: &FlightPlan) -> Vec<Waypoint> {
+pub(crate) fn waypoints(plan: &FlightPlan) -> Vec<Waypoint> {
     let origin = plan.origin.map(|[lat_deg, lon_deg]| Waypoint {
         lat_deg,
         lon_deg,

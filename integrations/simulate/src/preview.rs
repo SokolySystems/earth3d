@@ -390,6 +390,16 @@ impl Preview {
         self.scene.otw_color_view()
     }
 
+    /// Whether a rendered exterior view has finished baking its visible ground.
+    /// During startup hold the camera pose and redraw within the host's time
+    /// allowance until this returns true. This does not track building requests.
+    #[must_use]
+    pub fn ground_settled(&self) -> bool {
+        self.scene.last_otw_stamp().is_some()
+            && self.scene.otw_pending_drapes() == 0
+            && self.scene.drape_redraws_last_frame() == 0
+    }
+
     /// Copy the last rendered frame for a screenshot or regression check.
     pub fn read_rgba(&self) -> Result<Vec<u8>, MapAdapterError> {
         self.scene.read_slot_rgba(self.scene.otw_slot())

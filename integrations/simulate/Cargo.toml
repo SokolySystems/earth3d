@@ -35,6 +35,7 @@ tokio = { version = "1", features = ["rt", "sync"] }
 wgpu = "30"
 
 [dev-dependencies]
+geographiclib-rs = { version = "0.2.7", default-features = false }
 sim-core = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 
 [lints.rust]
