@@ -71,7 +71,7 @@ pub(super) fn clear_blocking(slot: &Path) -> Result<bool, PublishError> {
     }
 }
 
-fn interest_blocking(
+pub(super) fn interest_blocking(
     slot: &Path,
     app: &str,
     region: &str,

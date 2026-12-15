@@ -8,6 +8,8 @@ mod route;
 mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
+#[cfg(feature = "lan")]
+pub use earth3d_publish::library::lan;
 pub use preview::{
     BaseEarth, BuildingFormat, Ground, GroundError, Landmark, LandmarkBudget, LandmarkError,
     LandmarkSet, LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region,

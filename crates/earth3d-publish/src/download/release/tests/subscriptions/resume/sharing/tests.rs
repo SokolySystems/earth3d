@@ -344,3 +344,48 @@ fn mirror_exhaustion_opens_one_matching_publisher_range_then_warm_install_needs_
     assert_eq!((warm.mirror_requests, warm.publisher_requests), (0, 0));
     assert_eq!(warm.progress.transferred_bytes, 0);
 }
+
+#[test]
+fn saved_mirror_refresh_rechecks_the_target_and_resumes_after_restart() {
+    let f = authorized(true);
+    let (id, _) = install(&f);
+    let dest = receiver(&f);
+    let mut share = f
+        .library
+        .allow_local_share_blocking(SIM, REGION, &id, Pmtiles, LENGTH)
+        .unwrap();
+    dest.set_interest_blocking(BAG, REGION, MapScope::Compact)
+        .unwrap();
+    dest.set_interest_blocking(BAG, REGION, Vector).unwrap();
+    fs::remove_file(f.site.dist.join("buildings.pmtiles")).unwrap();
+    let first = dest
+        .refresh_with_mirror_blocking(BAG, REGION, &f.base, BYTES, &mut share)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.scope, Vector);
+    assert_eq!(first.accepted_bytes, BYTES);
+    assert_eq!(first.progress.next_bytes, Some(BYTES));
+    assert!(dest.interests_blocking(BAG).unwrap()[0].pending);
+    let reopened = receiver(&f);
+    let rest = reopened
+        .refresh_with_mirror_blocking(BAG, REGION, &f.base, LENGTH, &mut share)
+        .unwrap()
+        .unwrap();
+    assert_eq!(rest.accepted_bytes, LENGTH - BYTES);
+    assert_eq!(rest.progress.plan.reused_bytes, BYTES);
+    assert_eq!(rest.progress.next_bytes, None);
+    assert_eq!(rest.publisher_requests, 0);
+    assert_eq!(
+        reopened.open_blocking(BAG, REGION).unwrap().verified().id(),
+        id
+    );
+    assert!(dest.remove_blocking(BAG, REGION).unwrap());
+    fs::remove_file(f.site.dist.join("release.json")).unwrap();
+    assert!(
+        reopened
+            .refresh_with_mirror_blocking(BAG, REGION, &f.base, LENGTH, &mut share)
+            .unwrap()
+            .is_none()
+    );
+    assert!(reopened.interests_blocking(BAG).unwrap().is_empty());
+}

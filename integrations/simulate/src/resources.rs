@@ -5,7 +5,7 @@
 use earth3d_publish::{
     PublishError,
     download::release::MapScope,
-    library::{AppStorage, Library, Refresh, RefreshSource},
+    library::{AppStorage, Library, LocalMirror, MirrorProgress, Refresh, RefreshSource},
 };
 use std::collections::VecDeque;
 
@@ -28,12 +28,12 @@ pub enum ResourceAccess<'a> {
 
 /// Outcome attributed to one region, including errors and concurrent removals.
 #[derive(Debug)]
-pub struct ResourceStep {
+pub struct ResourceStep<P = Refresh> {
     /// Identifier from the queue.
     pub region: String,
     /// None when another client removed the target. An offline miss has a
     /// refresh but no progress. A paused transfer reports its next required size.
-    pub result: Result<Option<Refresh>, PublishError>,
+    pub result: Result<Option<P>, PublishError>,
 }
 
 /// A finite pass over saved Simulate resources. Run all I/O on a worker.
@@ -91,6 +91,25 @@ impl<'a> WorldResources<'a> {
         let removed = self.library.remove_blocking(APP, region)?;
         self.queue.retain(|id| id != region);
         Ok(removed)
+    }
+
+    /// Allow an authenticated local mirror for one named queued region only.
+    /// A change in queue order cannot redirect this permission to another region.
+    /// The signed publisher remains responsible for metadata and fallback.
+    /// Returns None when the region is not queued. The next step defaults to offline.
+    pub fn step_with_mirror_blocking(
+        &mut self,
+        region: &str,
+        base: &str,
+        transfer_bytes: u64,
+        mirror: &mut dyn LocalMirror,
+    ) -> Option<ResourceStep<MirrorProgress>> {
+        let index = self.queue.iter().position(|id| id == region)?;
+        let region = self.queue.remove(index)?;
+        let result =
+            self.library
+                .refresh_with_mirror_blocking(APP, &region, base, transfer_bytes, mirror);
+        Some(ResourceStep { region, result })
     }
 
     /// Check at most one region, returning None at the end of this pass.

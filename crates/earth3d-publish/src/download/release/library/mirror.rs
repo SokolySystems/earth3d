@@ -31,6 +31,8 @@ impl LocalMirror for LocalShare<'_> {
 /// Publisher payload equals total transferred minus both mirror counters.
 #[derive(Debug, serde::Serialize)]
 pub struct MirrorProgress {
+    /// Effective tier read under the library writer lock.
+    pub scope: MapScope,
     /// Selection and transfer progress including any fallback.
     pub progress: Progress,
     /// Mirror bytes matching the independently verified release.
@@ -71,14 +73,53 @@ impl Library {
         limit: u64,
         mirror: &mut dyn LocalMirror,
     ) -> Result<MirrorProgress, PublishError> {
+        self.mirror_step_blocking(app, region, Some(scope), publisher, limit, mirror)?
+            .ok_or_else(|| super::reject("missing explicit subscription target"))
+    }
+
+    /// Check one saved region with a host-selected mirror for this call only.
+    /// Read the latest tier under the writer lock. Removed targets return None
+    /// without contacting either source. No peer or publisher address is stored.
+    ///
+    /// # Errors
+    ///
+    /// Same as [Self::sync_with_mirror_blocking], plus invalid preferences.
+    pub fn refresh_with_mirror_blocking(
+        &self,
+        app: &str,
+        region: &str,
+        publisher: &str,
+        limit: u64,
+        mirror: &mut dyn LocalMirror,
+    ) -> Result<Option<MirrorProgress>, PublishError> {
+        self.mirror_step_blocking(app, region, None, publisher, limit, mirror)
+    }
+
+    fn mirror_step_blocking(
+        &self,
+        app: &str,
+        region: &str,
+        requested: Option<MapScope>,
+        publisher: &str,
+        limit: u64,
+        mirror: &mut dyn LocalMirror,
+    ) -> Result<Option<MirrorProgress>, PublishError> {
         let started = Instant::now();
-        let slot = self.slot_blocking(app, region)?;
         let _writer = self.writer_blocking()?;
+        let slot = self.slot_blocking(app, region)?;
+        let scope = if let Some(scope) = requested {
+            scope
+        } else if let Some(target) = super::interest::interest_blocking(&slot, app, region)? {
+            target.scope
+        } else {
+            return Ok(None);
+        };
         let update = self.prepare_blocking(app, region, scope, Source::Publisher(publisher))?;
         let mut transfer = Transfer::publisher(limit);
         transfer.mirror = Some(mirror);
         let progress = self.apply_blocking(&slot, region, update, &mut transfer)?;
-        Ok(MirrorProgress {
+        Ok(Some(MirrorProgress {
+            scope,
             publisher_bytes: progress.transferred_bytes - transfer.accepted - transfer.rejected,
             mirror_requests: transfer.requests,
             mirror_hits: transfer.hits,
@@ -88,7 +129,7 @@ impl Library {
             progress,
             accepted_bytes: transfer.accepted,
             rejected_bytes: transfer.rejected,
-        })
+        }))
     }
 }
 

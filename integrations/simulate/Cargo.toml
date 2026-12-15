@@ -13,6 +13,7 @@ description = "Native Simulate OTW preview of a signed offline earth3d subscript
 [features]
 default = ["mlt"]
 mlt = ["maplibre/mlt"]
+lan = ["earth3d-publish/lan"]
 
 [dependencies]
 fast-mvt = { version = "0.8", default-features = false, features = ["reader"] }

@@ -124,3 +124,103 @@ fn signed_midtown_from_another_app_opens_in_the_renderer_without_transfer() {
     );
     lib.open_blocking("viewer", region).unwrap();
 }
+
+#[derive(Default)]
+struct Miss(u64);
+
+impl LocalMirror for Miss {
+    fn read_blocking(&mut self, _: &str, _: u64, _: &mut [u8]) -> usize {
+        self.0 = self.0.wrapping_add(1);
+        0
+    }
+}
+
+#[test]
+fn mirror_access_cannot_follow_queue_changes_or_restore_deleted_interests() {
+    let root = tempfile::tempdir().unwrap();
+    let lib = Library::new(root.path(), &root.path().join("keys"));
+    let mut manager = WorldResources::load_blocking(&lib).unwrap();
+    manager.request_blocking("nyc", Vector).unwrap();
+    manager.request_blocking("boston", Ground).unwrap();
+    assert!(lib.remove_blocking(APP, "nyc").unwrap());
+    let mut mirror = Miss::default();
+    let check = manager
+        .step_with_mirror_blocking("nyc", "", 1024, &mut mirror)
+        .unwrap();
+    assert_eq!(check.region, "nyc");
+    assert!(check.result.unwrap().is_none());
+    assert!(
+        manager
+            .step_with_mirror_blocking("nyc", "", 1024, &mut mirror)
+            .is_none()
+    );
+    let other = manager.step_blocking(ResourceAccess::default()).unwrap();
+    assert_eq!(other.region, "boston");
+    assert!(other.result.unwrap().unwrap().progress.is_none());
+    assert_eq!(mirror.0, 0);
+}
+
+#[test]
+#[ignore = "requires signed offline-only Midtown scenery with a buildings archive"]
+fn midtown_offline_only_publisher_never_discloses_the_archive_to_a_mirror() {
+    use std::{fs, path::PathBuf};
+    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
+    let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
+    let region = "nyc-midtown";
+    let temp = tempfile::tempdir().unwrap();
+    let publisher = temp.path().join("publisher");
+    let dist = publisher.join(region);
+    fs::create_dir_all(&dist).unwrap();
+    let source = root.join("earth3d-v1");
+    let installed: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            source
+                .join("apps")
+                .join(APP)
+                .join(region)
+                .join("manifest.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        dist.join("release.json"),
+        serde_json::to_vec(&installed["earth3d_release"]["envelope"]).unwrap(),
+    )
+    .unwrap();
+    let original = Library::new(&root, &trust)
+        .open_blocking(APP, region)
+        .unwrap();
+    let vector = original
+        .verified()
+        .manifest()
+        .artifacts
+        .iter()
+        .find(|a| a.kind == earth3d_core::ArtifactKind::Pmtiles)
+        .unwrap();
+    fs::copy(
+        source.join("objects").join(&vector.path),
+        dist.join("buildings.pmtiles"),
+    )
+    .unwrap();
+    let library = Library::new(temp.path(), &trust);
+    let mut manager = WorldResources::load_blocking(&library).unwrap();
+    manager.request_blocking(region, Vector).unwrap();
+    let mut mirror = Miss::default();
+    let step = manager
+        .step_with_mirror_blocking(
+            region,
+            publisher.to_str().unwrap(),
+            vector.size_bytes,
+            &mut mirror,
+        )
+        .unwrap();
+    let result = step.result.unwrap().unwrap();
+    assert_eq!(result.scope, Vector);
+    assert_eq!(result.publisher_bytes, vector.size_bytes);
+    assert_eq!(result.publisher_requests, 1);
+    assert_eq!(result.mirror_requests, 0);
+    assert_eq!(mirror.0, 0);
+    let rendered = crate::Region::open_blocking(temp.path(), &trust, region).unwrap();
+    assert!(!rendered.attribution().is_empty());
+}
