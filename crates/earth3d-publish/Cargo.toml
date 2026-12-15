@@ -10,6 +10,7 @@ description = "Schema-v2 manifest verification, deterministic IPFS CID pinning, 
 [dependencies]
 earth3d-core.workspace = true
 flate2.workspace = true
+geographiclib-rs = { version = "0.2.7", default-features = false }
 hmac.workspace = true
 md-5.workspace = true
 ring = { version = "0.17", features = ["std"] }

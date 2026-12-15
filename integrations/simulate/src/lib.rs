@@ -2,6 +2,7 @@
 
 mod budget;
 mod preview;
+mod route;
 mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
@@ -10,3 +11,4 @@ pub use preview::{
     LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region, SceneWeather,
     SceneryBudget, SceneryPools, SceneryStats,
 };
+pub use route::flight_resources_blocking;

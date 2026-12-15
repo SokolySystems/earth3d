@@ -1,5 +1,7 @@
 //! Application-scoped selection and explicit maintenance of shared offline maps.
 
+mod route;
+
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -80,6 +82,7 @@ pub(crate) fn command() -> Command {
                 .global(true)
                 .help("Trusted region keys (defaults to keys under the library root)"),
         )
+        .subcommand(route::command())
         .subcommand(request("plan").about("Estimate incremental archive bytes without installing"))
         .subcommand(
             request("subscribe")
@@ -242,6 +245,7 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
     let keys = opt_path(m, "trust-dir").unwrap_or_else(|| root.join("keys"));
     let lib = Library::new(&root, &keys);
     match m.subcommand() {
+        Some(("route", a)) => route::run_blocking(&lib, a),
         Some((op @ ("plan" | "subscribe"), a)) => select_blocking(&lib, a, op == "plan"),
         Some(("refresh", a)) => {
             let app = arg(a, "app")?;

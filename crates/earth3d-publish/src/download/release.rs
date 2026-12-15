@@ -56,6 +56,7 @@ struct Payload {
 
 /// A verified installation and the grants for its selected archives.
 pub struct VerifiedMap {
+    scope: MapScope,
     manifest: RegionManifest,
     policy: Policy,
     original: Vec<ArtifactRecord>,

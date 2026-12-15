@@ -62,6 +62,7 @@ impl Receipt {
         }
         let (manifest, original) = payload.project(self.scope)?;
         Ok(VerifiedMap {
+            scope: self.scope,
             manifest,
             policy: payload.policy,
             chunks: payload.chunk_sha256_1mib,

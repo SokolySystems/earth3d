@@ -67,12 +67,29 @@ pub struct Progress {
     pub next_bytes: Option<u64>,
 }
 
-struct Update {
+#[derive(Default)]
+pub(super) struct Objects(std::collections::BTreeMap<String, (earth3d_core::ArtifactKind, u64)>);
+
+impl Objects {
+    pub(super) fn insert(
+        &mut self,
+        art: &earth3d_core::ArtifactRecord,
+    ) -> Result<bool, PublishError> {
+        let spec = (art.kind, art.size_bytes);
+        match self.0.insert(art.path.clone(), spec) {
+            None => Ok(true),
+            Some(old) if old == spec => Ok(false),
+            Some(_) => Err(reject(format!("inconsistent shared object {}", art.path))),
+        }
+    }
+}
+
+pub(super) struct Update {
     receipt: Receipt,
     verified: VerifiedMap,
     publisher: Option<String>,
     missing: Vec<(usize, Option<Ranges>)>,
-    plan: Plan,
+    pub(super) plan: Plan,
 }
 
 impl Library {
@@ -104,11 +121,28 @@ impl Library {
                 (existing.receipt.envelope, None)
             }
         };
-        let receipt = Receipt { scope, envelope };
+        self.assess_blocking(
+            &slot,
+            region,
+            Receipt { scope, envelope },
+            publisher,
+            &mut Objects::default(),
+            self.budget_blocking()?,
+        )
+    }
+
+    pub(super) fn assess_blocking(
+        &self,
+        slot: &Path,
+        region: &str,
+        receipt: Receipt,
+        publisher: Option<String>,
+        objects: &mut Objects,
+        (stored, quota_bytes): (u64, Option<u64>),
+    ) -> Result<Update, PublishError> {
         let verified =
             receipt.verify_blocking(region, &self.keys(region), Admission::Update(None))?;
-        check_revision_blocking(&slot, &verified)?;
-        let (stored, quota_bytes) = self.budget_blocking()?;
+        check_revision_blocking(slot, &verified)?;
         let plan = Plan {
             revision: verified.revision(),
             release_id: verified.id().to_owned(),
@@ -123,7 +157,7 @@ impl Library {
         let previous = if verified.chunks.is_empty() {
             None
         } else {
-            super::installation::read_selection_blocking(&slot, &self.keys(region), region).ok()
+            super::installation::read_selection_blocking(slot, &self.keys(region), region).ok()
         };
         let mut update = Update {
             receipt,
@@ -132,7 +166,7 @@ impl Library {
             missing: Vec::new(),
             plan,
         };
-        update.inspect_blocking(&self.objects(), previous.as_ref())?;
+        update.inspect_blocking(&self.objects(), previous.as_ref(), objects)?;
         Ok(update)
     }
 
@@ -208,15 +242,7 @@ impl Library {
                 next_bytes,
             });
         }
-        update
-            .receipt
-            .verify_blocking(region, &self.keys(region), Admission::Update(None))?;
-        let record = encode(&Active {
-            manifest: &update.verified.manifest,
-            earth3d_release: &update.receipt,
-        })?;
-        create_dir_blocking(&slot)?;
-        staging::write_record_blocking(&slot, "manifest.json", record.as_bytes())?;
+        update.activate_blocking(&slot, region, &self.keys(region))?;
         Ok(Progress {
             plan: update.plan,
             transferred_bytes: limit - remaining,
@@ -226,15 +252,47 @@ impl Library {
 }
 
 impl Update {
+    pub(super) fn into_request(
+        self,
+        costs: &mut std::collections::BTreeMap<String, u64>,
+    ) -> (Receipt, Option<String>) {
+        for (index, ranges) in self.missing {
+            if let Some(art) = self.verified.manifest.artifacts.get(index) {
+                costs.insert(
+                    art.path.clone(),
+                    ranges.map_or(art.size_bytes, |r| r.additional),
+                );
+            }
+        }
+        (self.receipt, self.publisher)
+    }
+
+    pub(super) fn activate_blocking(
+        &self,
+        slot: &Path,
+        region: &str,
+        keys: &Path,
+    ) -> Result<(), PublishError> {
+        self.receipt
+            .verify_blocking(region, keys, Admission::Update(None))?;
+        let record = encode(&Active {
+            manifest: &self.verified.manifest,
+            earth3d_release: &self.receipt,
+        })?;
+        create_dir_blocking(slot)?;
+        staging::write_record_blocking(slot, "manifest.json", record.as_bytes())?;
+        Ok(())
+    }
+
     fn inspect_blocking(
         &mut self,
         objects: &Path,
         previous: Option<&VerifiedMap>,
+        seen: &mut Objects,
     ) -> Result<(), PublishError> {
-        let mut seen = std::collections::BTreeSet::new();
         let plan = &mut self.plan;
         for (i, art) in self.verified.manifest.artifacts.iter().enumerate() {
-            if !seen.insert(&art.path) {
+            if !seen.insert(art)? {
                 continue;
             }
             staging::validate_destination_blocking(objects, &art.path)?;
@@ -268,7 +326,7 @@ impl Update {
         Ok(())
     }
 
-    fn fetch_blocking(
+    pub(super) fn fetch_blocking(
         &self,
         objects: &Path,
         remaining: &mut u64,
@@ -303,7 +361,7 @@ impl Update {
     }
 }
 
-fn add(a: u64, b: u64) -> Result<u64, PublishError> {
+pub(super) fn add(a: u64, b: u64) -> Result<u64, PublishError> {
     a.checked_add(b)
         .ok_or_else(|| reject("archive byte count overflow"))
 }

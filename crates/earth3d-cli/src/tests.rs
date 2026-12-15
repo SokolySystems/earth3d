@@ -153,3 +153,37 @@ fn library_budget_is_only_for_publisher_transfers() {
     assert!(parse(&[&refresh[..], &["0"]].concat()).is_ok());
     assert!(parse(&[&refresh[..], &["invalid"]].concat()).is_err());
 }
+
+#[test]
+fn route_download_requires_explicit_install_and_local_metadata() {
+    let base = [
+        "library",
+        "route",
+        "--app",
+        "simulate",
+        "--geojson",
+        "flight.json",
+    ];
+    let accepts = |extra: &[&str]| parse(&[base.as_slice(), extra].concat()).is_ok();
+    assert!(accepts(&[]));
+    assert!(!accepts(&["--install"]));
+    assert!(!accepts(&["--fit-quota"]));
+    assert!(accepts(&["--index", "snapshot"]));
+    assert!(!accepts(&["--index", "snapshot", "--publisher", "files"]));
+    assert!(!accepts(&[
+        "--index",
+        "snapshot",
+        "--transfer-bytes",
+        "1024"
+    ]));
+    assert!(accepts(&[
+        "--index",
+        "snapshot",
+        "--install",
+        "--publisher",
+        "files",
+        "--transfer-bytes",
+        "1024",
+        "--fit-quota"
+    ]));
+}
