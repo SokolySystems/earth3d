@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod air;
 mod streets;
 
 fn region() -> Region {

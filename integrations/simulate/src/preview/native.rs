@@ -1,6 +1,7 @@
 //! A scenery-only MapLibre world using the host camera and GPU. The simulator's
 //! multi-slot truth map owns its plugin list and cannot accept a mesh plugin.
 
+mod air;
 mod grounding;
 mod lighting;
 mod streets;
@@ -173,6 +174,7 @@ impl Region {
             .map
             .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
             .is_some();
+        let air = air::Air::default();
         let mut map = HeadlessMap::new(
             style,
             renderer,
@@ -183,6 +185,7 @@ impl Region {
                 self.map.verified().manifest().bounds,
                 self.has_vector_windows(),
                 streets != streets::Source::Disabled,
+                air.clone(),
             ),
         )
         .map_err(|source| MapAdapterError::Assemble { source })?;
@@ -201,6 +204,7 @@ impl Region {
             workers,
             slot,
             lighting: lighting::Buildings::default(),
+            air,
             format,
             budget,
         })
@@ -229,6 +233,7 @@ fn plugins(
     bounds: [f64; 4],
     vector_windows: bool,
     streets: bool,
+    air: air::Air,
 ) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
@@ -252,16 +257,18 @@ fn plugins(
         }));
     }
     list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
+    list.push(Box::new(air));
     list
 }
 
 /// Isolated native scene using a Simulate eye and catalog. It contains no aircraft,
-/// sensor, avionics, online imagery or weather passes.
+/// sensor, avionics or online imagery.
 pub struct NativeScenery {
     map: HeadlessMap,
     workers: Handle,
     slot: ViewSlotId,
     lighting: lighting::Buildings,
+    air: air::Air,
     format: BuildingFormat,
     budget: ReadBudget,
 }
@@ -282,6 +289,12 @@ impl NativeScenery {
     /// Toggle the inferred curb lights independently of building interiors.
     pub fn set_street_lights(&mut self, enabled: bool) {
         self.lighting.set_street_lights(enabled);
+    }
+
+    /// Supply the host's visibility and precipitation. Volumetric clouds and
+    /// runway fixtures belong to the separate Simulate OTW compositor.
+    pub fn set_weather(&mut self, weather: SceneWeather) {
+        self.air.weather = weather.frame;
     }
 
     /// Set the simulator's sun and twilight ramp for terrain and buildings.
@@ -310,8 +323,14 @@ impl NativeScenery {
     ) -> Result<(), MapAdapterError> {
         let _context = self.workers.enter();
         let anchor = eye.external_view.anchor.position;
-        self.lighting
+        let daylight = self
+            .lighting
             .apply(&mut self.map, anchor.latitude, anchor.longitude);
+        // The scene depth attachment may be discarded unless a consumer requests it.
+        let depth = self.air.update(&eye, daylight);
+        self.map
+            .set_view_slot_depth_readout(self.slot, depth)
+            .map_err(|source| MapAdapterError::MultiView { source })?;
         self.map
             .run_multi_view_frame(MultiViewFrame {
                 timestamp,
@@ -329,7 +348,12 @@ impl NativeScenery {
     /// Renderer counters for the last submitted frame.
     #[must_use]
     pub fn frame_stats(&self) -> FrameStats {
-        self.map.last_frame_stats()
+        let mut stats = self.map.last_frame_stats();
+        // The depth resolve and weather composite issue raw wgpu draws.
+        stats.draws = stats
+            .draws
+            .saturating_add(air::extra_draws(self.map.context()));
+        stats
     }
 
     /// Archive activity across views sharing this budget.

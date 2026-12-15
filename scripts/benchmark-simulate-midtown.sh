@@ -5,6 +5,7 @@
 # Set SIMULATE_REQUIRE_EMBEDDED_STREETS=1 for MLT curb emission and single-archive budget checks.
 # Set SIMULATE_REQUIRE_STREETS=1 on packs with street_lights to compare curb emission.
 # Set SIMULATE_REQUIRE_VECTOR_WINDOWS=1 to check the footprint path independently.
+# SIMULATE_KLGA_DIR optionally points to the library/ and trust/ parent for nyc-laguardia.
 # SIMULATE_NATIVE_TIER=handheld or browser exercises those device budgets on the host GPU.
 set -euo pipefail
 if [[ $# != 3 ]]; then
@@ -21,6 +22,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/simulate}"
 cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
     -- --ignored --exact --test-threads=1 \
     preview::tests::signed_midtown_changes_otw_pixels_without_rendering_sensor \
+    preview::tests::flight::native::air::midtown_weather \
     preview::tests::flight::native::native_building_comparison \
     preview::tests::flight::signed_midtown_flight
 cat "$SIMULATE_VISUAL_OUT_DIR/otw.json"
@@ -29,3 +31,12 @@ cat "$SIMULATE_VISUAL_OUT_DIR/flight.json"
 echo
 cat "$SIMULATE_VISUAL_OUT_DIR/native.json"
 echo
+cat "$SIMULATE_VISUAL_OUT_DIR/weather.json"
+echo
+if [[ -n "${SIMULATE_KLGA_DIR:-}" ]]; then
+    SIMULATE_EARTH3D_ROOT="$SIMULATE_KLGA_DIR/library" SIMULATE_EARTH3D_TRUST="$SIMULATE_KLGA_DIR/trust" \
+        cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
+        -- --ignored --exact preview::tests::flight::weather::airport_weather
+    cat "$SIMULATE_VISUAL_OUT_DIR/airport.json"
+    echo
+fi

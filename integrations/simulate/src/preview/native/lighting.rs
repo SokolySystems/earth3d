@@ -40,9 +40,12 @@ impl Buildings {
         self.sky = Some((sky.sun_direction_ecef.normalize().to_array(), sky.twilight));
     }
 
-    pub(super) fn apply(&mut self, map: &mut HeadlessMap, latitude: f64, longitude: f64) {
-        let Some((sun, band)) = self.sky else { return };
+    pub(super) fn apply(&mut self, map: &mut HeadlessMap, latitude: f64, longitude: f64) -> f32 {
+        let Some((sun, band)) = self.sky else {
+            return 1.0;
+        };
         let mut light = local_light(latitude, longitude, sun, band);
+        let daylight = 1.0 - light.emission as f32;
         if self.streets_disabled {
             light.streets = 0.0;
         }
@@ -60,6 +63,7 @@ impl Buildings {
             }
             self.last = Some(light);
         }
+        daylight
     }
 }
 
