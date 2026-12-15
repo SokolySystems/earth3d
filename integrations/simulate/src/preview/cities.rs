@@ -14,6 +14,7 @@ pub struct RouteScenery {
     pub ground: Ground,
     /// None for routes containing only terrain and imagery.
     pub cities: Option<RouteCities>,
+    pub(super) airport: Option<Box<str>>,
     credits: Arc<str>,
 }
 
@@ -58,11 +59,28 @@ impl RouteScenery {
         Ok(Self {
             ground,
             cities,
+            airport: None,
             credits,
         })
     }
 
-    /// Signed credits for all layers including terrain-only regions.
+    pub(super) fn attach_airport(&mut self, data: Box<str>, osm: bool) {
+        let credit = if osm {
+            "Simulate / Flightbag | © OpenStreetMap contributors (ODbL) https://www.openstreetmap.org/copyright"
+        } else {
+            "Simulate / Flightbag"
+        };
+        self.credits = format!("{} | {credit}", self.credits).into();
+        self.airport = Some(data);
+    }
+
+    /// Resident GeoJSON bytes before MapLibre indexing, separate from decoded rasters.
+    #[must_use]
+    pub fn airport_bytes(&self) -> usize {
+        self.airport.as_deref().map_or(0, str::len)
+    }
+
+    /// Signed ground and city credits together with local airport attribution.
     pub fn attribution(&self) -> &str {
         &self.credits
     }

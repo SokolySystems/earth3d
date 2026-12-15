@@ -68,6 +68,9 @@ pub enum PreviewError {
     /// No common building level is available for the selected areas.
     #[error("incompatible city tile levels")]
     Levels,
+    /// No airport matched this code in the simulator's local database.
+    #[error("unknown Simulate airport {0}")]
+    Airport(String),
     /// The subscription cannot provide building extrusions.
     #[error("missing earth3d vector building layer for {0}")]
     Buildings(String),

@@ -1,4 +1,5 @@
 //! A read-only, coarse world stays outside the application subscription store.
+mod airport;
 use super::*;
 use earth3d_core::{ArtifactKind, tile_bounds};
 use earth3d_publish::{
@@ -128,10 +129,14 @@ impl RouteScenery {
         if let Some(cities) = &self.cities {
             return cities.preview_with_budget(gpu, tier, size, scenery, aircraft, budget);
         }
+        let mut style = offline_style(&catalog_endpoints(&scenery))?;
+        if let Some(data) = &self.airport {
+            airport::add_surface(&mut style, data)?;
+        }
         Exterior {
             loader: SharedLoader::new(CatalogTileLoader::new(scenery.clone())),
             lamps: None,
-            style: offline_style(&catalog_endpoints(&scenery))?,
+            style,
             budget,
         }
         .create(gpu, tier, size, scenery, aircraft)

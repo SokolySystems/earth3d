@@ -11,7 +11,7 @@ fn runway(db: &sim_scenery::AirportDatabase) -> LandingRunwayGeometry {
         .unwrap()
 }
 
-fn approach(rwy: &LandingRunwayGeometry, ns: u64) -> ConformalFrameStamp {
+pub(super) fn approach(rwy: &LandingRunwayGeometry, ns: u64) -> ConformalFrameStamp {
     let threshold = Geodetic::from(rwy.threshold);
     let local = LocalFrame::at(&threshold);
     let bearing = rwy.true_bearing_rad;
@@ -48,7 +48,7 @@ pub(super) fn conditions(visibility: f32, rain: f32) -> SceneWeather {
     sky
 }
 
-fn capture(
+pub(super) fn capture(
     view: &mut Preview,
     gpu: &HostGpu,
     mut sky: SceneWeather,
@@ -79,9 +79,9 @@ fn capture(
     }
 }
 
-struct Sample {
-    pixels: Vec<u8>,
-    data: Value,
+pub(super) struct Sample {
+    pub(super) pixels: Vec<u8>,
+    pub(super) data: Value,
 }
 
 // Reject global frame changes. Count only lights that brighten in the
