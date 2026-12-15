@@ -2,6 +2,11 @@ use super::*;
 use crate::{verify_dist_manifest, write_catalog_bundle};
 use earth3d_core::{ArtifactKind, ArtifactRecord, NetworkStats, RegionStats, SourceProvenance};
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 const REGION: &str = "nyc-manhattan";
 
 #[test]
@@ -265,4 +270,71 @@ fn offline_catalog_tracks_the_active_scope_even_with_full_pack_files_on_disk() {
         assert!(f.dst.join("trees.json").is_file());
         assert!(f.dst.join("3dtiles/tileset.json").is_file());
     }
+}
+
+#[test]
+fn full_download_keeps_installed_files_when_a_later_archive_fails() {
+    let f = Fixture::publish(true);
+    let active = f.install(DownloadScope::Full).unwrap();
+    let mut next = f.manifest();
+    next.artifacts[0] = artifact(ArtifactKind::Pmtiles, "buildings.pmtiles", b"next");
+    f.replace_manifest(&next);
+    fs::write(f.store.join("buildings.pmtiles"), b"next").unwrap();
+    fs::write(f.store.join("landmarks.pmtiles"), b"bad").unwrap();
+    assert!(matches!(
+        f.install(DownloadScope::Full),
+        Err(PublishError::Integrity { .. })
+    ));
+    assert_eq!(verify_dist_manifest(&f.dst).unwrap(), active);
+    assert_eq!(fs::read_dir(&f.dst).unwrap().count(), 4);
+}
+
+#[test]
+fn full_download_rejects_ambiguous_and_nonlocal_names_before_activation() {
+    let f = Fixture::publish(false);
+    let mut next = f.manifest();
+    for name in [
+        "../other.pmtiles",
+        "/outside",
+        "a\\b",
+        "manifest.json",
+        "TREES.JSON",
+    ] {
+        next.artifacts[0].path = name.to_string();
+        f.replace_manifest(&next);
+        assert!(matches!(
+            f.install(DownloadScope::Full),
+            Err(PublishError::Integrity { .. })
+        ));
+    }
+    next.artifacts[0].path = "buildings.pmtiles".to_string();
+    next.artifacts.push(next.artifacts[0].clone());
+    f.replace_manifest(&next);
+    assert!(matches!(
+        f.install(DownloadScope::Full),
+        Err(PublishError::Integrity { .. })
+    ));
+    next.artifacts[1].path = "buildings.pmtiles/other".to_string();
+    f.replace_manifest(&next);
+    assert!(matches!(
+        f.install(DownloadScope::Full),
+        Err(PublishError::Integrity { .. })
+    ));
+    assert_eq!(fs::read_dir(&f.dst).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn full_download_rejects_a_link_in_a_nested_output_directory() {
+    let f = Fixture::publish(false);
+    fs::create_dir_all(&f.dst).unwrap();
+    std::os::unix::fs::symlink(&f.store, f.dst.join("nested")).unwrap();
+    let mut manifest = f.manifest();
+    manifest.artifacts[0].path = "nested/buildings.pmtiles".into();
+    f.replace_manifest(&manifest);
+    assert!(matches!(
+        f.install(DownloadScope::Full),
+        Err(PublishError::Integrity { .. })
+    ));
+    assert!(!f.dst.join("manifest.json").exists());
 }

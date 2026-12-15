@@ -1,4 +1,4 @@
-//! Offline regional pack downloader with atomic `.part` staging and SHA-256 verification.
+//! Offline regional pack downloader with temporary-file staging and SHA-256 verification.
 
 use std::fs;
 use std::io::Read;
@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use earth3d_core::RegionManifest;
 use earth3d_core::pack_catalog::{GlobalPackCatalog, PackUrls};
-use sha2::{Digest, Sha256};
 
 use crate::error::PublishError;
 
 mod selection;
+mod staging;
 pub use selection::DownloadScope;
 
 /// Downloads and cryptographically verifies a regional pack from `catalog_url` into `out_dir`.
@@ -83,12 +83,12 @@ pub fn download_pack_blocking(
     if scope != DownloadScope::Full {
         return selection::install_map_blocking(manifest, urls, &root_base, out_dir, scope);
     }
-    download_manifest_artifacts(&manifest, urls, &root_base, out_dir)?;
-    write_atomic(&out_dir.join("manifest.json"), &manifest_bytes)?;
+    download_manifest_artifacts_blocking(&manifest, urls, &root_base, out_dir)?;
+    staging::write_record_blocking(out_dir, "manifest.json", &manifest_bytes)?;
     Ok(manifest)
 }
 
-fn download_manifest_artifacts(
+fn download_manifest_artifacts_blocking(
     manifest: &RegionManifest,
     urls: &PackUrls,
     root_base: &str,
@@ -99,6 +99,13 @@ fn download_manifest_artifacts(
         .trim_end_matches("manifest.json")
         .trim_end_matches('/');
 
+    staging::validate_plan_blocking(out_dir, &manifest.artifacts)?;
+    let trees = urls
+        .trees
+        .as_deref()
+        .map(|path| download_url(root_base, path))
+        .transpose()?;
+    let mut pending = Vec::new();
     for art in &manifest.artifacts {
         let rel = if pack_prefix.is_empty() || pack_prefix == "." {
             format!("./{}", art.path)
@@ -106,28 +113,18 @@ fn download_manifest_artifacts(
             format!("{pack_prefix}/{}", art.path)
         };
         let url = download_url(root_base, &rel)?;
-        let bytes = fetch_bytes(&url)?;
-        if (bytes.len() as u64) != art.size_bytes {
-            return Err(PublishError::Integrity {
-                path: art.path.clone(),
-                reason: format!("expected {} bytes, got {}", art.size_bytes, bytes.len()),
-            });
-        }
-        let digest = sha256_hex(&bytes);
-        if digest != art.sha256_hex {
-            return Err(PublishError::Integrity {
-                path: art.path.clone(),
-                reason: format!("expected sha256 {}, got {digest}", art.sha256_hex),
-            });
-        }
-        write_atomic(&out_dir.join(&art.path), &bytes)?;
+        let file = staging::stage_artifact_blocking(art, &url, out_dir)?;
+        pending.push((file, out_dir.join(&art.path)));
     }
 
-    if let Some(trees_rel) = &urls.trees {
-        let url = download_url(root_base, trees_rel)?;
-        if let Ok(bytes) = fetch_bytes(&url) {
-            write_atomic(&out_dir.join("trees.json"), &bytes)?;
-        }
+    // A missing or corrupt later archive must not invalidate a working full pack.
+    for (file, dest) in pending {
+        staging::install_blocking(file, &dest)?;
+    }
+    if let Some(url) = trees
+        && let Ok(bytes) = fetch_bytes(&url)
+    {
+        staging::write_record_blocking(out_dir, "trees.json", &bytes)?;
     }
     Ok(())
 }
@@ -200,35 +197,6 @@ pub(crate) fn resolve_url(root_base: &str, rel_or_abs: &str) -> String {
     } else {
         format!("{clean_base}/{clean_rel}")
     }
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), PublishError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|source| PublishError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    let mut part_name = path.as_os_str().to_os_string();
-    part_name.push(".part");
-    let part_path = PathBuf::from(part_name);
-    fs::write(&part_path, bytes).map_err(|source| PublishError::Io {
-        path: part_path.clone(),
-        source,
-    })?;
-    fs::rename(&part_path, path).map_err(|source| PublishError::Io {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
 }
 
 #[cfg(test)]
