@@ -344,3 +344,32 @@ fn another_application_can_finish_an_indexed_transfer_without_changing_the_first
         (LENGTH, 0, 2)
     );
 }
+
+#[test]
+fn partial_bytes_and_missing_installed_files_never_inflate_available_scenery() {
+    let f = Shared::indexed();
+    let lib = &f.library;
+    f.step(BYTES);
+    let pending = lib.app_storage_blocking(SIM).unwrap();
+    assert_eq!(pending.storage.partial_bytes, BYTES);
+    assert_eq!(pending.storage.reclaimable_bytes, BYTES);
+    assert!(pending.regions[0].interest.pending);
+    assert!(pending.regions[0].interest.active.is_none());
+    assert_eq!(pending.usage.selected_bytes, 0);
+    assert_eq!(pending.usage.missing_objects, 0);
+    f.step(LENGTH);
+    assert_eq!(
+        lib.app_storage_blocking(SIM).unwrap().usage.exclusive_bytes,
+        LENGTH
+    );
+    fs::remove_file(f.stored()).unwrap();
+    let broken = lib.app_storage_blocking(SIM).unwrap();
+    assert_eq!(broken.usage.selected_bytes, 0);
+    assert_eq!(broken.usage.missing_objects, 1);
+    assert_eq!(broken.regions[0].usage.missing_objects, 1);
+    assert!(lib.open_blocking(SIM, REGION).is_err());
+    f.step(LENGTH);
+    let restored = lib.app_storage_blocking(SIM).unwrap();
+    assert_eq!(restored.usage.missing_objects, 0);
+    assert_eq!(restored.usage.selected_bytes, LENGTH);
+}

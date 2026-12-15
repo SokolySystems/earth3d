@@ -76,7 +76,17 @@ fn interest_blocking(
     app: &str,
     region: &str,
 ) -> Result<Option<Interest>, PublishError> {
-    let active = selection_blocking(slot, region)?.map(|s| Subscription {
+    let selection = selection_blocking(slot, region)?;
+    from_selection_blocking(slot, app, region, selection.as_ref())
+}
+
+pub(super) fn from_selection_blocking(
+    slot: &Path,
+    app: &str,
+    region: &str,
+    selection: Option<&super::LocalSelection>,
+) -> Result<Option<Interest>, PublishError> {
+    let active = selection.map(|s| Subscription {
         app: app.to_owned(),
         region: region.to_owned(),
         scope: s.receipt.scope,

@@ -150,7 +150,15 @@ pub(crate) fn command() -> Command {
                 .arg(required("length").value_parser(clap::value_parser!(u64))),
         )
         .subcommand(consumer("remove").about("Remove one app's selection without deleting objects"))
-        .subcommand(Command::new("status").about("Report unique stored and reclaimable bytes"))
+        .subcommand(
+            Command::new("status")
+                .about("Report unique stored and reclaimable bytes")
+                .arg(
+                    Arg::new("app")
+                        .long("app")
+                        .help("Include shared and exclusive usage by saved region"),
+                ),
+        )
         .subcommand(
             Command::new("quota")
                 .arg(required("bytes").value_parser(clap::value_parser!(u64)))
@@ -314,7 +322,10 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
             let removed = lib.remove_blocking(arg(a, "app")?, arg(a, "region")?)?;
             output_blocking(&json!({"removed":removed}))
         }
-        Some(("status", _)) => output_blocking(&json!(lib.storage_blocking()?)),
+        Some(("status", a)) => match opt_str(a, "app") {
+            Some(app) => output_blocking(&json!(lib.app_storage_blocking(app)?)),
+            None => output_blocking(&json!(lib.storage_blocking()?)),
+        },
         Some(("quota", a)) => {
             lib.set_quota_blocking(number(a, "bytes")?)?;
             output_blocking(&json!(lib.storage_blocking()?))

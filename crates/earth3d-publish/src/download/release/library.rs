@@ -22,7 +22,7 @@ use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject
 pub use super::archive::ArchiveProfile;
 pub use interest::{Interest, Refresh, RefreshSource};
 pub use reader::{LandmarkData, OpenMap};
-pub use storage::Storage;
+pub use storage::{AppStorage, RegionStorage, Storage, Usage};
 pub use update::{Plan, Progress, Source};
 
 /// A local selection. The publisher's URL is deliberately absent from the library.

@@ -203,3 +203,10 @@ fn offline_interests_never_accept_a_publisher_or_transfer_budget() {
     assert!(parse(&[&want[..], &["--publisher", "dist"]].concat()).is_err());
     assert!(parse(&["library", "interests", "--app", "sim"]).is_ok());
 }
+
+#[test]
+fn library_status_can_scope_usage_without_changing_the_global_default() {
+    assert!(parse(&["library", "status"]).is_ok());
+    assert!(parse(&["library", "status", "--app", "simulate"]).is_ok());
+    assert!(parse(&["library", "status", "--app"]).is_err());
+}

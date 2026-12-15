@@ -1,7 +1,7 @@
 //! Count bytes once per digest. Rebuild references from active selections so a
 //! crash between object creation and activation cannot corrupt a reference counter.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use super::{
 };
 
 /// Archive bytes only. Small control files and filesystem overhead are excluded.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Storage {
     /// Persisted library-wide archive limit, if configured.
     pub quota_bytes: Option<u64>,
@@ -27,6 +27,87 @@ pub struct Storage {
     pub objects: usize,
     /// Number of active app/region selections.
     pub subscriptions: usize,
+}
+
+/// Logical bytes in existing archives. Missing objects contribute no bytes.
+/// These counts do not authenticate content or measure filesystem allocation.
+#[derive(Debug, Default, Serialize)]
+pub struct Usage {
+    /// Unique bytes referenced by this selection or application.
+    pub selected_bytes: u64,
+    /// Subset retained by references outside this selection or application.
+    pub shared_bytes: u64,
+    /// Additional bytes eligible for purge if all references in this group go away.
+    pub exclusive_bytes: u64,
+    /// Distinct referenced archives absent from the object directory.
+    pub missing_objects: usize,
+}
+
+/// One saved target. Even another region of the same app can retain its objects.
+#[derive(Debug, Serialize)]
+pub struct RegionStorage {
+    /// Requested and installed detail.
+    pub interest: super::Interest,
+    /// Usage of the installed tier only. Rows can overlap and must not be summed.
+    pub usage: Usage,
+}
+
+/// Application resource view without other clients' identifiers or region names.
+#[derive(Debug, Serialize)]
+pub struct AppStorage {
+    /// Library-wide quota, staging and already reclaimable space.
+    pub storage: Storage,
+    /// Union across this application's regions. Shared bytes require another app.
+    pub usage: Usage,
+    /// Installed and queued regions in identifier order.
+    pub regions: Vec<RegionStorage>,
+}
+
+#[derive(Default)]
+struct References {
+    external: bool,
+    rows: Vec<usize>,
+}
+
+impl References {
+    fn insert(&mut self, row: Option<usize>) {
+        // References for a given row arrive together, including repeated assets.
+        match row {
+            Some(index) if self.rows.last() != Some(&index) => self.rows.push(index),
+            Some(_) => {}
+            None => self.external = true,
+        }
+    }
+}
+
+impl Usage {
+    fn count(&mut self, bytes: Option<u64>, shared: bool) {
+        let Some(n) = bytes else {
+            self.missing_objects = self.missing_objects.saturating_add(1);
+            return;
+        };
+        self.selected_bytes = self.selected_bytes.saturating_add(n);
+        if shared {
+            self.shared_bytes = self.shared_bytes.saturating_add(n);
+        } else {
+            self.exclusive_bytes = self.exclusive_bytes.saturating_add(n);
+        }
+    }
+}
+
+impl AppStorage {
+    fn account(&mut self, refs: References, bytes: Option<u64>) {
+        if refs.rows.is_empty() {
+            return;
+        }
+        self.usage.count(bytes, refs.external);
+        let shared = refs.external || refs.rows.len() > 1;
+        for index in refs.rows {
+            if let Some(row) = self.regions.get_mut(index) {
+                row.usage.count(bytes, shared);
+            }
+        }
+    }
 }
 
 fn entries_blocking(path: &Path) -> Result<Vec<fs::DirEntry>, PublishError> {
@@ -87,40 +168,79 @@ impl Library {
         staging::write_record_blocking(&self.root, "quota.json", bytes.to_string().as_bytes())
     }
 
-    fn inventory_blocking(&self) -> Result<(Storage, Vec<PathBuf>), PublishError> {
+    fn inventory_blocking(
+        &self,
+        target: Option<&str>,
+    ) -> Result<(AppStorage, Vec<PathBuf>), PublishError> {
         self.check_root_blocking()?;
-        let mut status = Storage {
-            quota_bytes: self.quota_blocking()?,
-            stored_bytes: 0,
-            partial_bytes: 0,
-            reclaimable_bytes: 0,
-            objects: 0,
-            subscriptions: 0,
+        let mut report = AppStorage {
+            storage: Storage {
+                quota_bytes: self.quota_blocking()?,
+                ..Storage::default()
+            },
+            usage: Usage::default(),
+            regions: Vec::new(),
         };
-        let mut live = BTreeSet::new();
+        let mut live = BTreeMap::<String, References>::new();
         let apps = self.root.join("apps");
         for app in directories_blocking(&apps)? {
             for region in directories_blocking(&apps.join(&app))? {
                 let slot = self.slot_blocking(&app, &region)?;
-                if let Some(selection) = selection_blocking(&slot, &region)? {
-                    live.extend(selection.objects);
-                    status.subscriptions = status.subscriptions.saturating_add(1);
+                let selection = selection_blocking(&slot, &region)?;
+                let mut row = None;
+                if target == Some(app.as_str())
+                    && let Some(interest) = super::interest::from_selection_blocking(
+                        &slot,
+                        &app,
+                        &region,
+                        selection.as_ref(),
+                    )?
+                {
+                    row = Some(report.regions.len());
+                    report.regions.push(RegionStorage {
+                        interest,
+                        usage: Usage::default(),
+                    });
+                }
+                if let Some(selection) = selection {
+                    report.storage.subscriptions = report.storage.subscriptions.saturating_add(1);
+                    for name in selection.objects {
+                        live.entry(name).or_default().insert(row);
+                    }
                 }
             }
         }
         let mut obsolete = Vec::new();
-        status.stored_bytes = self.objects_blocking(|path, name, bytes| {
+        report.storage.stored_bytes = self.objects_blocking(|path, name, bytes| {
             if name.ends_with(".part") {
-                status.partial_bytes = status.partial_bytes.saturating_add(bytes);
+                report.storage.partial_bytes = report.storage.partial_bytes.saturating_add(bytes);
             } else {
-                status.objects = status.objects.saturating_add(1);
+                report.storage.objects = report.storage.objects.saturating_add(1);
             }
-            if !live.contains(&name) {
+            if let Some(refs) = live.remove(&name) {
+                report.account(refs, Some(bytes));
+            } else {
                 obsolete.push(path);
-                status.reclaimable_bytes = status.reclaimable_bytes.saturating_add(bytes);
+                report.storage.reclaimable_bytes =
+                    report.storage.reclaimable_bytes.saturating_add(bytes);
             }
         })?;
-        Ok((status, obsolete))
+        for refs in live.into_values() {
+            report.account(refs, None);
+        }
+        Ok((report, obsolete))
+    }
+
+    /// Estimate the effect of dropping one region or all of an app's references.
+    /// Call on a worker. Concurrent updates may change the result before removal.
+    /// Purge independently checks all references under its writer lock.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid identifiers, malformed references or target preferences and I/O errors.
+    pub fn app_storage_blocking(&self, app: &str) -> Result<AppStorage, PublishError> {
+        identifier(app)?;
+        self.inventory_blocking(Some(app)).map(|(report, _)| report)
     }
 
     // Budget admission only needs file sizes. Only explicit status and purge
@@ -158,7 +278,8 @@ impl Library {
     ///
     /// Fails on unreadable files or inconsistent local reference metadata.
     pub fn storage_blocking(&self) -> Result<Storage, PublishError> {
-        self.inventory_blocking().map(|(status, _)| status)
+        self.inventory_blocking(None)
+            .map(|(report, _)| report.storage)
     }
 
     /// Unlink paused downloads and objects unreferenced by **all** applications. Return their
@@ -169,10 +290,10 @@ impl Library {
     /// Refuses to purge when references cannot be enumerated or a writer is busy.
     pub fn purge_blocking(&self) -> Result<u64, PublishError> {
         let _writer = self.writer_blocking()?;
-        let (status, obsolete) = self.inventory_blocking()?;
+        let (report, obsolete) = self.inventory_blocking(None)?;
         for path in obsolete {
             fs::remove_file(&path).map_err(|e| io(&path, e))?;
         }
-        Ok(status.reclaimable_bytes)
+        Ok(report.storage.reclaimable_bytes)
     }
 }

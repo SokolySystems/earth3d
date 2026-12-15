@@ -261,3 +261,75 @@ fn quota_recomputes_ground_gaps_after_city_downgrade() {
     assert!(fit.vector_gaps.is_empty());
     assert_eq!(fit.ground_gaps[0].end_m, fit.length_m);
 }
+
+#[test]
+fn removing_one_region_retains_its_siblings_vector_but_removing_the_app_releases_it() {
+    let f = Shared::new();
+    f.neighbor([-74., 40.70, -73.85, 40.81], Vec::new());
+    let plan = f.install_route(Options::default(), u64::MAX).unwrap();
+    let lib = &f.library;
+    let report = lib.app_storage_blocking(SIM).unwrap();
+    assert_eq!(report.usage.selected_bytes, plan.selected_bytes);
+    assert_eq!(report.usage.exclusive_bytes, plan.selected_bytes);
+    assert_eq!(report.usage.shared_bytes, 0);
+    assert_eq!(report.regions.len(), 2);
+    let vector = lib
+        .plan_blocking(SIM, REGION, Vector, f.source())
+        .unwrap()
+        .selected_bytes;
+    for row in &report.regions {
+        assert_eq!(row.usage.shared_bytes, vector);
+        assert_eq!(row.usage.exclusive_bytes, row.usage.selected_bytes - vector);
+    }
+    assert_eq!(report.regions[0].interest.region, REGION);
+    let first = report.regions[0].usage.exclusive_bytes;
+    lib.remove_blocking(SIM, REGION).unwrap();
+    assert_eq!(
+        lib.app_storage_blocking(SIM)
+            .unwrap()
+            .storage
+            .reclaimable_bytes,
+        first
+    );
+    assert_eq!(lib.purge_blocking().unwrap(), first);
+    let remaining = lib.app_storage_blocking(SIM).unwrap();
+    assert_eq!(remaining.regions[0].usage.shared_bytes, 0);
+    assert_eq!(remaining.usage.exclusive_bytes, plan.selected_bytes - first);
+    lib.open_blocking(SIM, SECOND).unwrap();
+}
+
+#[test]
+fn app_view_excludes_foreign_interests_and_predicts_purge_across_games() {
+    let f = Shared::new();
+    let lib = &f.library;
+    let all = lib.sync_blocking(SIM, REGION, Compact, f.source()).unwrap();
+    let bag = lib
+        .sync_blocking(BAG, REGION, Vector, Source::Installed(SIM))
+        .unwrap();
+    lib.set_interest_blocking(BAG, "private-place", Compact)
+        .unwrap();
+    lib.set_interest_blocking(SIM, REGION, Vector).unwrap();
+    lib.set_quota_blocking(0).unwrap();
+    let report = lib.app_storage_blocking(SIM).unwrap();
+    assert_eq!(report.storage.quota_bytes, Some(0));
+    assert_eq!(report.storage.stored_bytes, all.selected_bytes);
+    assert_eq!(report.regions.len(), 1);
+    let target = &report.regions[0].interest;
+    assert!(target.pending);
+    assert_eq!(target.scope, Vector);
+    assert_eq!(target.active.as_ref().unwrap().scope, Compact);
+    assert_eq!(report.usage.shared_bytes, bag.selected_bytes);
+    assert_eq!(report.regions[0].usage.shared_bytes, bag.selected_bytes);
+    let encoded = serde_json::to_string(&report).unwrap();
+    assert!(!encoded.contains(BAG) && !encoded.contains("private-place"));
+    assert!(lib.app_storage_blocking("../outside").is_err());
+    lib.remove_blocking(SIM, REGION).unwrap();
+    let exclusive = all.selected_bytes - bag.selected_bytes;
+    assert_eq!(report.usage.exclusive_bytes, exclusive);
+    assert_eq!(lib.purge_blocking().unwrap(), exclusive);
+    assert_eq!(
+        lib.app_storage_blocking(BAG).unwrap().usage.exclusive_bytes,
+        bag.selected_bytes
+    );
+    assert!(lib.app_storage_blocking(SIM).unwrap().regions.is_empty());
+}
