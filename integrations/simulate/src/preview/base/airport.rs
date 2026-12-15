@@ -108,11 +108,18 @@ impl BaseEarth {
             (resident_limit / 8 * 3)
                 .clamp(2 * ground::TILE_BYTES, 6 << 20)
                 .min(resident_limit)
+        } else if self.0.profile(ArtifactKind::CoverPmtiles).is_some()
+            && resident_limit < ground::cover::POINT_BYTES
+        {
+            // Keep room for pavement and runway relief before loading cover.
+            (resident_limit / 4 * 3)
+                .max(2 * ground::TILE_BYTES)
+                .min(resident_limit)
         } else {
             resident_limit
         };
         let mut ground =
-            self.ground_at_blocking(field.lon_deg, field.lat_deg, budget, base_limit)?;
+            self.ground_at_blocking(field.lon_deg, field.lat_deg, budget, base_limit, !local)?;
         let spare = resident_limit.saturating_sub(ground.decoded_bytes);
         let surface = surface_blocking(field, spare)?;
         let bytes = surface.as_ref().map_or(0, |s| s.len() as u64);

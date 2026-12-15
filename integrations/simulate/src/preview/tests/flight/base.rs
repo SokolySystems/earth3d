@@ -1,5 +1,6 @@
 //! Exercise the host with only the local base and a real GPU.
 mod airport;
+mod cover;
 mod relief;
 mod vicinity;
 use super::*;
