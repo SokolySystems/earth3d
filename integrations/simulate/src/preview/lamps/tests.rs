@@ -376,3 +376,22 @@ fn facade_admission_respects_prior_layers_and_owns_overlaps_once() {
             .is_some()
     );
 }
+
+#[test]
+fn frame_credit_is_shared_in_whole_instances_until_the_deadline() {
+    let rows = vec![[0; 16]; 5000];
+    let mut budget = StreetUploadBudget {
+        bytes: (64 << 10) + 47,
+        deadline: None,
+    };
+    assert_eq!(budget.admit(&rows).unwrap().len(), 4096);
+    assert_eq!(budget.admit(&rows).unwrap().len(), 2);
+    assert!(budget.admit(&rows).is_none());
+    assert_eq!(budget.bytes, 15);
+    let mut expired = StreetUploadBudget {
+        bytes: u64::MAX,
+        deadline: Some(std::time::Instant::now()),
+    };
+    assert!(expired.admit(&rows).is_none());
+    assert_eq!(expired.bytes, u64::MAX);
+}

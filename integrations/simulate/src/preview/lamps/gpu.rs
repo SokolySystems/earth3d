@@ -1,4 +1,4 @@
-use super::{HostGpu, INSTANCE_BYTES, Key, Kind, Tiles, UNIFORM_BYTES};
+use super::{HostGpu, INSTANCE_BYTES, Key, Kind, StreetUploadBudget, Tiles, UNIFORM_BYTES};
 use std::collections::BTreeMap;
 
 pub(super) struct Pass {
@@ -77,30 +77,31 @@ impl Pass {
         }
     }
 
-    pub(super) fn upload(&mut self, queue: &wgpu::Queue, tiles: &Tiles, room: &mut usize) -> u32 {
-        if self.count as usize == tiles.capacity || *room == 0 {
+    pub(super) fn upload(
+        &mut self,
+        queue: &wgpu::Queue,
+        tiles: &Tiles,
+        budget: &mut StreetUploadBudget,
+    ) -> u32 {
+        if self.count as usize == tiles.capacity || budget.exhausted() {
             return 0;
         }
         let before = self.count;
-        for (key, slot) in &tiles.cells {
+        'tiles: for (key, slot) in &tiles.cells {
             let Some(rows) = slot.get() else { continue };
             let start = self.uploaded.entry(*key).or_default();
-            let Some(batch) = rows.get(*start..rows.len().min(*start + *room)) else {
-                continue;
-            };
-            if batch.is_empty() {
-                continue;
-            }
-            queue.write_buffer(
-                &self.positions,
-                u64::from(self.count) * INSTANCE_BYTES,
-                batch.as_flattened(),
-            );
-            self.count = self.count.saturating_add(batch.len() as u32);
-            *start = start.saturating_add(batch.len());
-            *room -= batch.len();
-            if *room == 0 {
-                break;
+            while *start < rows.len() {
+                let Some(batch) = rows.get(*start..).and_then(|pending| budget.admit(pending))
+                else {
+                    break 'tiles;
+                };
+                queue.write_buffer(
+                    &self.positions,
+                    u64::from(self.count) * INSTANCE_BYTES,
+                    batch.as_flattened(),
+                );
+                self.count = self.count.saturating_add(batch.len() as u32);
+                *start = start.saturating_add(batch.len());
             }
         }
         self.count - before

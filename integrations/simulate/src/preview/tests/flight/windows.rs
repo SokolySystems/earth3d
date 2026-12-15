@@ -76,7 +76,11 @@ fn depth_control(preview: &mut Preview, gpu: &HostGpu) -> Value {
     for z in [1., 0.] {
         weather::clear_depth(preview, gpu, z);
         let before = preview.read_rgba().unwrap();
-        preview.lamps.as_mut().unwrap().draw(&preview.scene);
+        preview
+            .lamps
+            .as_mut()
+            .unwrap()
+            .draw(&preview.scene, StreetUploadBudget::default());
         changed.push(difference(&before, &preview.read_rgba().unwrap()));
     }
     preview.set_street_lights(true);

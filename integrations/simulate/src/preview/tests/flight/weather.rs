@@ -282,7 +282,10 @@ fn depth_control(view: &mut Preview, gpu: &HostGpu, rwy: &LandingRunwayGeometry)
     );
     view.set_street_lights(true);
     let redraw = |view: &mut Preview| {
-        view.lamps.as_mut().unwrap().draw(&view.scene);
+        view.lamps
+            .as_mut()
+            .unwrap()
+            .draw(&view.scene, StreetUploadBudget::default());
         view.read_rgba().unwrap()
     };
     let visible = difference(&baseline.pixels, &redraw(view));

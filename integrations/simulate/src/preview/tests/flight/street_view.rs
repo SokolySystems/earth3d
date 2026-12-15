@@ -21,7 +21,7 @@ pub(super) struct View {
 }
 
 impl View {
-    fn eye(&self, ns: u64) -> ConformalFrameStamp {
+    pub(super) fn eye(&self, ns: u64) -> ConformalFrameStamp {
         let location = Geodetic::from_degrees(self.lat, self.lon, self.altitude);
         conformal_stamp_from_vehicle(
             SimInstant::from_nanos(ns),

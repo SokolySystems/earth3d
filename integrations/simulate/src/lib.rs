@@ -12,6 +12,7 @@ pub use preview::{
     BaseEarth, BuildingFormat, Ground, GroundError, Landmark, LandmarkBudget, LandmarkError,
     LandmarkSet, LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region,
     RouteCities, RouteScenery, SceneWeather, SceneryBudget, SceneryPools, SceneryStats,
+    StreetUploadBudget,
 };
 pub use resources::{ResourceAccess, ResourceStep, WorldResources};
 pub use route::flight_resources_blocking;

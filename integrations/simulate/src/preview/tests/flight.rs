@@ -5,6 +5,7 @@ mod base;
 mod corridor;
 mod native;
 mod roads;
+mod startup;
 mod street_view;
 mod trees;
 mod weather;

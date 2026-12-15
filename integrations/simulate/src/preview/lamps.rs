@@ -2,6 +2,8 @@
 //! Trees write reversed depth before additive street lights test against it.
 mod gpu;
 mod tiles;
+mod upload;
+pub use upload::StreetUploadBudget;
 mod walls;
 
 use super::*;
@@ -184,6 +186,7 @@ impl Plan {
                     tiles,
                     pass: None,
                     disabled: false,
+                    active: false,
                     drawn: 0,
                     uploaded: 0,
                 })
@@ -207,6 +210,7 @@ struct Layer {
     prepared: Option<wgpu::RenderPipeline>,
     pass: Option<gpu::Pass>,
     disabled: bool,
+    active: bool,
     drawn: u32,
     uploaded: u32,
 }
@@ -258,6 +262,28 @@ impl Preview {
         })
     }
 
+    /// Decoded instance bytes waiting for upload on layers active in the
+    /// last frame. Does not count pending fetches, decodes or uniform writes.
+    /// Disabled layers, daytime lights and distant facades do not hold up startup.
+    #[must_use]
+    pub fn pending_street_bytes(&self) -> u64 {
+        self.lamps
+            .iter()
+            .flat_map(|city| &city.layers)
+            .filter(|layer| layer.active)
+            .map(|layer| {
+                let ready: usize = layer
+                    .tiles
+                    .cells
+                    .values()
+                    .filter_map(OnceLock::get)
+                    .map(Vec::len)
+                    .sum();
+                ready.saturating_sub(layer.drawn as usize) as u64 * INSTANCE_BYTES
+            })
+            .sum()
+    }
+
     /// Reserved street payload in bytes, including CPU and GPU instances, uniform
     /// and 1x resolved depth, excluding driver, allocator and tile index overhead.
     #[must_use]
@@ -293,8 +319,9 @@ impl City {
         self.extinction = 3. / visibility + 0.0065 * cloud;
     }
 
-    pub(super) fn draw(&mut self, scene: &TruthSceneMap) {
+    pub(super) fn draw(&mut self, scene: &TruthSceneMap, mut budget: StreetUploadBudget) {
         for layer in &mut self.layers {
+            layer.active = false;
             layer.drawn = 0;
             layer.uploaded = 0;
         }
@@ -313,7 +340,6 @@ impl City {
         }
         let (streets, windows) =
             native::lighting::night_gains(eye.anchor.lat_deg, eye.anchor.lon_deg, sun, band);
-        let mut room = 4096;
         for layer in &mut self.layers {
             let gain = if layer.tiles.kind == Kind::Windows {
                 windows
@@ -330,6 +356,10 @@ impl City {
                 continue;
             };
             if !layer.tiles.in_range(delta.length()) {
+                continue;
+            }
+            layer.active = true;
+            if budget.exhausted() && layer.pass.is_none() {
                 continue;
             }
             let basis = anchor_enu_from_local_enu(&eye, origin.lat_deg(), origin.lon_deg());
@@ -353,7 +383,7 @@ impl City {
                     layer.prepared.take(),
                 )
             });
-            layer.uploaded = pass.upload(&self.host.queue, &layer.tiles, &mut room);
+            layer.uploaded = pass.upload(&self.host.queue, &layer.tiles, &mut budget);
             layer.drawn = pass.render(&self.host, target, depth, clip, params, camera);
         }
     }

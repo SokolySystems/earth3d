@@ -23,6 +23,7 @@ pub use base::BaseEarth;
 mod cities;
 mod ground;
 mod lamps;
+pub use lamps::StreetUploadBudget;
 mod roads;
 pub use cities::{RouteCities, RouteScenery};
 pub use ground::{Ground, GroundError};
@@ -442,6 +443,18 @@ impl Preview {
         timestamp: Duration,
         eye: ConformalFrameStamp,
     ) -> Result<(), MapAdapterError> {
+        self.render_with_street_budget(timestamp, eye, StreetUploadBudget::default())
+    }
+
+    /// Set this frame's combined instance-write allowance for trees, lamps and
+    /// windows. Zero keeps resident instances visible. The default
+    /// [Self::render] allows 64 KiB. MapLibre uploads and uniforms are separate.
+    pub fn render_with_street_budget(
+        &mut self,
+        timestamp: Duration,
+        eye: ConformalFrameStamp,
+        budget: StreetUploadBudget,
+    ) -> Result<(), MapAdapterError> {
         self.scene.render_frame_slots(
             TruthSceneFrame {
                 timestamp,
@@ -457,7 +470,7 @@ impl Preview {
             TruthSlotMask::OTW_ONLY,
         )?;
         if let Some(city) = &mut self.lamps {
-            city.draw(&self.scene);
+            city.draw(&self.scene, budget);
         }
         Ok(())
     }
