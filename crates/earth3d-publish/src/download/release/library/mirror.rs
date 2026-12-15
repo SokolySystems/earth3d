@@ -19,6 +19,12 @@ pub trait LocalMirror {
         false
     }
 
+    /// Restrict reusable devices to the app that selected them. By default the
+    /// host supplies a single-use mirror for an already authorized step.
+    fn permits_app(&self, _app: &str) -> bool {
+        true
+    }
+
     /// Filter locally before a request. A paired device may offer just one object.
     fn offers(&self, _sha256: &str) -> bool {
         true
@@ -129,22 +135,11 @@ impl Library {
             return Ok(None);
         };
         let mut transfer = Transfer::publisher(limit);
-        transfer.mirror = Some(mirror);
+        transfer.mirror = Some(mirror).filter(|device| device.permits_app(app));
         transfer.check()?;
         let update = self.prepare_blocking(app, region, scope, Source::Publisher(publisher))?;
         let progress = self.apply_blocking(&slot, region, update, &mut transfer)?;
-        Ok(Some(MirrorProgress {
-            scope,
-            publisher_bytes: progress.transferred_bytes - transfer.accepted - transfer.rejected,
-            mirror_requests: transfer.requests,
-            mirror_hits: transfer.hits,
-            publisher_requests: transfer.publisher_requests,
-            mirror_us: transfer.wait.as_micros(),
-            elapsed_us: started.elapsed().as_micros(),
-            progress,
-            accepted_bytes: transfer.accepted,
-            rejected_bytes: transfer.rejected,
-        }))
+        Ok(Some(transfer.finish(scope, progress, started)))
     }
 }
 
@@ -162,9 +157,29 @@ pub(super) struct Transfer<'a> {
 }
 
 impl<'a> Transfer<'a> {
-    pub fn cancellable(remaining: u64, cancel: &'a AtomicBool) -> Self {
+    pub fn finish(self, scope: MapScope, progress: Progress, started: Instant) -> MirrorProgress {
+        MirrorProgress {
+            scope,
+            publisher_bytes: progress.transferred_bytes - self.accepted - self.rejected,
+            mirror_requests: self.requests,
+            mirror_hits: self.hits,
+            publisher_requests: self.publisher_requests,
+            mirror_us: self.wait.as_micros(),
+            elapsed_us: started.elapsed().as_micros(),
+            progress,
+            accepted_bytes: self.accepted,
+            rejected_bytes: self.rejected,
+        }
+    }
+
+    pub fn cancellable(
+        remaining: u64,
+        cancel: &'a AtomicBool,
+        mirror: Option<&'a mut dyn LocalMirror>,
+    ) -> Self {
         Self {
             cancel: Some(cancel),
+            mirror,
             ..Self::publisher(remaining)
         }
     }

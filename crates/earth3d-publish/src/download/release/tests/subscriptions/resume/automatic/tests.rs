@@ -97,3 +97,108 @@ fn no_implicit_updates_after_local_requests_pause_cancellation_or_removal() {
     assert!(!f.part().exists());
     assert!(!f.stored().exists());
 }
+
+struct InvalidBlock<'a> {
+    cancel: Option<&'a AtomicBool>,
+    app: &'a str,
+}
+
+impl crate::library::LocalMirror for InvalidBlock<'_> {
+    fn permits_app(&self, app: &str) -> bool {
+        app == self.app
+    }
+    fn read_blocking(&mut self, _: &str, _: u64, bytes: &mut [u8]) -> usize {
+        if let Some(stop) = self.cancel {
+            stop.store(true, std::sync::atomic::Ordering::Release);
+        }
+        bytes.fill(42);
+        bytes.len()
+    }
+}
+
+#[test]
+fn automated_delivery_enforces_scope_origin_and_aggregate_bytes_even_on_bad_data() {
+    let mut f = Shared::indexed();
+    f.site.policy["layers"]["buildings.pmtiles"]["uses"] =
+        json!(["offline", "peer_share", "redistribute"]);
+    let bytes = fs::read(f.site.dist.join("buildings.pmtiles")).unwrap();
+    f.publish_indexed(&bytes, 3);
+    let stop = AtomicBool::new(false);
+    let lib = &f.library;
+    lib.follow_blocking(SIM, REGION, Vector, &f.base).unwrap();
+    let mut mirror = InvalidBlock {
+        cancel: None,
+        app: SIM,
+    };
+    let rejected = lib
+        .update_followed_with_mirror_blocking(SIM, REGION, &f.base, BYTES, &stop, Some(&mut mirror))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            rejected.rejected_bytes,
+            rejected.publisher_bytes,
+            rejected.accepted_bytes
+        ),
+        (BYTES, 0, 0)
+    );
+    assert_eq!(rejected.progress.next_bytes, Some(BYTES));
+    assert!(lib.open_blocking(SIM, REGION).is_err());
+    mirror.cancel = Some(&stop);
+    assert!(matches!(
+        lib.update_followed_with_mirror_blocking(
+            SIM,
+            REGION,
+            &f.base,
+            LENGTH * 2,
+            &stop,
+            Some(&mut mirror)
+        ),
+        Err(PublishError::DownloadCancelled)
+    ));
+    assert!(!f.stored().exists());
+    mirror.app = BAG;
+    let active = lib
+        .update_followed_with_mirror_blocking(
+            SIM,
+            REGION,
+            &f.base,
+            LENGTH,
+            &AtomicBool::new(false),
+            Some(&mut mirror),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (active.mirror_requests, active.publisher_bytes),
+        (0, LENGTH)
+    );
+    assert_eq!(fs::read(f.stored()).unwrap(), bytes);
+}
+
+#[test]
+fn offline_only_layers_do_not_expose_digests_to_a_preferred_peer() {
+    let f = Shared::indexed();
+    let stop = AtomicBool::new(false);
+    let mut device = InvalidBlock {
+        cancel: Some(&stop),
+        app: SIM,
+    };
+    f.library
+        .follow_blocking(SIM, REGION, Vector, &f.base)
+        .unwrap();
+    let p = f
+        .library
+        .update_followed_with_mirror_blocking(
+            SIM,
+            REGION,
+            &f.base,
+            LENGTH,
+            &stop,
+            Some(&mut device),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!((p.mirror_requests, p.publisher_bytes), (0, LENGTH));
+    assert!(!stop.load(std::sync::atomic::Ordering::Acquire));
+}

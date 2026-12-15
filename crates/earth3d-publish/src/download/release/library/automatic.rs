@@ -6,8 +6,8 @@ use std::{fs, io::Read, path::Path, sync::atomic::AtomicBool};
 
 use super::super::digest;
 use super::{
-    Library, MapScope, Progress, PublishError, Source, encode, interest, io, json,
-    mirror::Transfer, reject, staging,
+    Library, LocalMirror, MapScope, MirrorProgress, Progress, PublishError, Source, encode,
+    interest, io, json, mirror::Transfer, reject, staging,
 };
 
 const FILE: &str = "automatic.json";
@@ -123,7 +123,34 @@ impl Library {
         limit: u64,
         cancel: &AtomicBool,
     ) -> Result<Option<Progress>, PublishError> {
-        let mut transfer = Transfer::cancellable(limit, cancel);
+        Ok(self
+            .update_followed_with_mirror_blocking(app, region, publisher, limit, cancel, None)?
+            .map(|report| report.progress))
+    }
+
+    /// Run an opted-in update with optional authenticated local delivery. The
+    /// pinned publisher still supplies the signed release. A local miss permits
+    /// fallback only within the same allowance. Host cancellation ends both paths.
+    ///
+    /// # Errors
+    ///
+    /// Same as [Self::update_followed_blocking]. Invalid mirror bytes consume
+    /// allowance but cannot be activated.
+    pub fn update_followed_with_mirror_blocking<'a>(
+        &self,
+        app: &str,
+        region: &str,
+        publisher: &str,
+        limit: u64,
+        cancel: &'a AtomicBool,
+        mirror: Option<&'a mut dyn LocalMirror>,
+    ) -> Result<Option<MirrorProgress>, PublishError> {
+        let started = std::time::Instant::now();
+        let mut transfer = Transfer::cancellable(
+            limit,
+            cancel,
+            mirror.filter(|device| device.permits_app(app)),
+        );
         transfer.check()?;
         let _writer = self.writer_blocking()?;
         let slot = self.slot_blocking(app, region)?;
@@ -142,7 +169,7 @@ impl Library {
         transfer.check()?;
         let update =
             self.prepare_blocking(app, region, target.scope, Source::Publisher(publisher))?;
-        self.apply_blocking(&slot, region, update, &mut transfer)
-            .map(Some)
+        let progress = self.apply_blocking(&slot, region, update, &mut transfer)?;
+        Ok(Some(transfer.finish(target.scope, progress, started)))
     }
 }
