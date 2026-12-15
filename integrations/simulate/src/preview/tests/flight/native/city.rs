@@ -235,7 +235,8 @@ fn city_replay() {
             metrics["drapes"] = drapes::replay(create(None), &gpu, pose, &out);
         }
         if std::env::var("SIMULATE_CHECK_CITY_PACING").as_deref() == Ok("1") {
-            metrics["pacing"] = cities::pacing::region(&gpu, pose, &out, create);
+            metrics["pacing"] =
+                cities::pacing::region(&gpu, pose, &out, &region, &options.budget, create);
         }
         report["formats"][format!("{preferred:?}")] = metrics;
         if let Some(pixels) = vector.as_deref() {
@@ -252,6 +253,10 @@ fn city_replay() {
         serde_json::to_vec_pretty(&report).unwrap(),
     )
     .unwrap();
+    verify_formats(&report);
+}
+
+fn verify_formats(report: &Value) {
     assert!(report["formats"]["Mvt"].is_object());
     if std::env::var("SIMULATE_REQUIRE_MLT").as_deref() == Ok("1") {
         assert!(report["formats"]["Mlt"].is_object(), "MLT was not admitted");

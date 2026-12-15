@@ -1,8 +1,10 @@
 //! Queue only the cost of a pending payload. Holding a range permit while
 //! waiting for a frame can starve metadata and ground reads on the same pool.
+mod batch;
 mod stream;
 use super::{ByteRange, SourceFetchError};
 use crate::{BuildingFormat, SceneryBudget};
+use batch::Batch;
 use std::{
     collections::VecDeque,
     ops::Range,
@@ -76,7 +78,11 @@ struct Request {
     order: usize,
     priority: (u8, u64),
     bytes: u64,
-    ready: oneshot::Sender<()>,
+    offset: u64,
+    archive: String,
+    limit: u64,
+    batch: Option<Arc<Batch>>,
+    ready: oneshot::Sender<Option<Arc<Batch>>>,
 }
 
 #[derive(Default)]
@@ -109,16 +115,33 @@ impl Sender {
 }
 
 impl Gate<'_> {
+    #[cfg(test)]
     pub(crate) async fn wait(&self, range: ByteRange) -> Result<(), SourceFetchError> {
+        self.admit(range, "", 0).await.map(drop)
+    }
+
+    pub(super) async fn admit(
+        &self,
+        range: ByteRange,
+        archive: &str,
+        capacity: u32,
+    ) -> Result<Option<Arc<Batch>>, SourceFetchError> {
         let traffic = &self.sender.traffic;
         if !self.payload.contains(&range.offset) {
             traffic.metadata.fetch_add(range.length, Ordering::Relaxed);
-            return Ok(());
+            return Ok(None);
         }
         traffic.payload.fetch_add(range.length, Ordering::Relaxed);
         if !traffic.enabled.load(Ordering::Acquire) {
-            return Ok(());
+            return Ok(None);
         }
+        // MapLibre owns each returned Vec. Budget the shared read and all
+        // slices together and never coalesce across the end of tile data.
+        let limit = if range.length <= self.payload.end - range.offset {
+            u64::from(capacity / 2).min(super::MAX_RANGE)
+        } else {
+            0
+        };
         let (ready, rx) = oneshot::channel();
         let bytes = range.length.saturating_mul(self.factor);
         let closed = || SourceFetchError::temporary(std::io::Error::other("city view closed"));
@@ -127,6 +150,10 @@ impl Gate<'_> {
             .send(Request {
                 bytes,
                 ready,
+                batch: None,
+                offset: range.offset,
+                archive: archive.to_owned(),
+                limit,
                 tile: TILE.try_with(|t| *t).ok(),
                 length: range.length,
                 arrived: Duration::ZERO,
@@ -224,6 +251,7 @@ impl Controller {
         } else {
             0
         };
+        let mut admitted = Vec::new();
         while let Some(request) = self.queue.pop_front() {
             if request.ready.is_closed() {
                 stats.cancelled = stats.cancelled.wrapping_add(1);
@@ -242,20 +270,20 @@ impl Controller {
                 self.queue.push_front(request);
                 break;
             }
-            if request.ready.send(()).is_ok() {
-                if self.stream.policy.prioritize_view
-                    && self.queue.iter().any(|other| other.order < request.order)
-                {
-                    stats.promoted = stats.promoted.wrapping_add(1);
-                }
-                self.stream.spend(request.length);
-                stats.released_bytes = stats.released_bytes.saturating_add(request.length);
-                stats.released = stats.released.wrapping_add(1);
-                stats.estimated_bytes = stats.estimated_bytes.saturating_add(request.bytes);
-                stats.oversized = oversized;
-                room = room.saturating_sub(request.bytes);
+            if self.stream.policy.prioritize_view
+                && self.queue.iter().any(|other| other.order < request.order)
+            {
+                stats.promoted = stats.promoted.wrapping_add(1);
             }
+            self.stream.spend(request.length);
+            stats.released_bytes = stats.released_bytes.saturating_add(request.length);
+            stats.released = stats.released.wrapping_add(1);
+            stats.estimated_bytes = stats.estimated_bytes.saturating_add(request.bytes);
+            stats.oversized = oversized;
+            room = room.saturating_sub(request.bytes);
+            admitted.push(request);
         }
+        batch::release(admitted);
         if self.stream.policy.prioritize_view {
             self.queue
                 .make_contiguous()

@@ -1,5 +1,6 @@
 //! Separate gains from smaller city tiles and paced reads at the same zoom.
 use super::*;
+mod ranges;
 use crate::SceneryBudget;
 use std::num::NonZeroU64;
 
@@ -169,6 +170,8 @@ pub(in super::super) fn region(
     gpu: &HostGpu,
     pose: Pose,
     out: &Path,
+    region: &Region,
+    budget: &ReadBudget,
     create: impl Fn(Option<SceneryBudget>) -> NativeScenery,
 ) -> Value {
     let rate = std::env::var("SIMULATE_CITY_KBPS").ok().map(|v| {
@@ -178,6 +181,7 @@ pub(in super::super) fn region(
     let mut result = json!({"upload_target_bytes": LIMIT.upload_bytes,"bytes_per_second":rate});
     let mut reference: Vec<Vec<u8>> = Vec::new();
     let mut smaller: Vec<Vec<u8>> = Vec::new();
+    let ledger = ranges::Ledger::watch(budget);
     for mode in ["base", "split", "paced"] {
         let mut map = create((mode != "base").then_some(LIMIT));
         result[mode]["zoom"] = json!(map.pinned_building_zoom());
@@ -217,6 +221,7 @@ pub(in super::super) fn region(
                 }
             }
         }
+        result[mode]["ranges"] = ledger.finish_blocking(region, &result[mode]["day"]);
         let day = &result[mode]["day"];
         assert!(day["payload"].as_u64().unwrap() > 0);
         assert_eq!(

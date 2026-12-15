@@ -20,7 +20,7 @@ pub struct ReadStats {
     pub failed: u64,
     /// Maximum simultaneous admitted read tasks.
     pub peak_reads: usize,
-    /// Maximum combined requested bytes of admitted tasks.
+    /// Maximum reserved buffer bytes, including copies for batched delivery.
     pub peak_bytes: usize,
 }
 
@@ -133,7 +133,24 @@ impl Reservation {
         self,
         read: impl FnOnce(&mut [u8]) -> Result<(), E>,
     ) -> Result<(Vec<u8>, Self), E> {
-        let mut data = vec![0; self.bytes.num_permits()];
+        let length = self.bytes.num_permits();
+        self.fill_blocking(length, read)
+    }
+
+    pub(crate) fn read_batch_blocking<E>(
+        self,
+        read: impl FnOnce(&mut [u8]) -> Result<(), E>,
+    ) -> Result<(Vec<u8>, Self), E> {
+        let length = self.bytes.num_permits() / 2;
+        self.fill_blocking(length, read)
+    }
+
+    fn fill_blocking<E>(
+        self,
+        length: usize,
+        read: impl FnOnce(&mut [u8]) -> Result<(), E>,
+    ) -> Result<(Vec<u8>, Self), E> {
+        let mut data = vec![0; length];
         if let Err(error) = read(&mut data) {
             self.state.failed.fetch_add(1, Relaxed);
             return Err(error);

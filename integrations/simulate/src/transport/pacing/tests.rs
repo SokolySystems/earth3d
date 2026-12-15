@@ -214,3 +214,100 @@ fn mesh_and_fallback_streets_share_one_queue_with_distinct_costs() {
     assert_eq!(c.last.payload_bytes, 17);
     assert_eq!(c.waiting(), 0);
 }
+
+#[test]
+fn adjacent_reads_share_one_reservation_even_if_the_first_request_is_dropped() {
+    let (mut c, s) = Controller::new();
+    let gate = s.gate(BuildingFormat::Mlt, 100..200);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    let range = |offset| ByteRange { offset, length: 2 };
+    let mut jobs = [102, 104, 100].map(|offset| Box::pin(gate.admit(range(offset), "mesh", 12)));
+    for job in &mut jobs {
+        assert!(poll(job.as_mut()).is_pending());
+    }
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    assert_eq!(
+        (
+            c.last.released,
+            c.last.released_bytes,
+            c.last.estimated_bytes
+        ),
+        (3, 6, 96)
+    );
+    let [cancelled, last, first] = jobs;
+    drop(cancelled);
+    let budget = crate::ReadBudget::new(1, 12).unwrap();
+    let budget = &budget;
+    let read = |whole: ByteRange| async move {
+        assert_eq!((whole.offset, whole.length), (100, 6));
+        let slot = budget.reserve(12).await.unwrap();
+        slot.read_batch_blocking(|bytes| {
+            bytes.copy_from_slice(b"abcdef");
+            Ok(())
+        })
+    };
+    pollster::block_on(async {
+        let tail = last.await.unwrap().unwrap();
+        assert_eq!(tail.slice("mesh", range(104), read).await.unwrap(), b"ef");
+        drop(tail);
+        let mut another = Box::pin(budget.reserve(1));
+        assert!(poll(another.as_mut()).is_pending());
+        let head = first.await.unwrap().unwrap();
+        assert!(head.slice("mesh", range(105), read).await.is_err());
+        assert_eq!(head.slice("mesh", range(100), read).await.unwrap(), b"ab");
+        drop(head);
+        assert!(matches!(poll(another.as_mut()), Poll::Ready(Some(_))));
+    });
+    let stats = budget.stats();
+    assert_eq!((stats.reads, stats.bytes, stats.peak_bytes), (1, 6, 12));
+}
+
+#[test]
+fn coalescing_respects_archive_payload_and_memory_boundaries() {
+    for (offset, archive, capacity, end) in [
+        (103, "mesh", 8, 200),
+        (101, "mesh", 8, 200),
+        (102, "street", 8, 200),
+        (102, "mesh", 7, 200),
+        (102, "mesh", 8, 103),
+    ] {
+        let (mut c, s) = Controller::new();
+        c.advance(limit(), 0, Duration::ZERO, [None, None]);
+        let gate = s.gate(BuildingFormat::Mlt, 100..end);
+        let mut a = Box::pin(gate.admit(payload(2), "mesh", capacity));
+        let mut b = Box::pin(gate.admit(ByteRange { offset, length: 2 }, archive, capacity));
+        assert!(poll(a.as_mut()).is_pending());
+        assert!(poll(b.as_mut()).is_pending());
+        c.advance(limit(), 0, Duration::ZERO, [None, None]);
+        assert!(matches!(poll(a.as_mut()), Poll::Ready(Ok(None))));
+        assert!(matches!(poll(b.as_mut()), Poll::Ready(Ok(None))));
+        assert_eq!(c.last.released, 2);
+    }
+}
+
+#[test]
+fn no_neighbour_is_pulled_into_an_earlier_frame() {
+    let (mut c, s) = Controller::new();
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    let gate = s.gate(BuildingFormat::Mvt, 100..200);
+    let mut first = Box::pin(gate.admit(payload(7), "street", 64));
+    let mut second = Box::pin(gate.admit(
+        ByteRange {
+            offset: 107,
+            length: 4,
+        },
+        "street",
+        64,
+    ));
+    assert!(poll(first.as_mut()).is_pending());
+    assert!(poll(second.as_mut()).is_pending());
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    assert!(matches!(poll(first.as_mut()), Poll::Ready(Ok(None))));
+    assert!(poll(second.as_mut()).is_pending());
+    assert_eq!((c.last.released_bytes, c.last.waiting), (7, 1));
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    assert!(c.last.spacing);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
+    assert!(matches!(poll(second.as_mut()), Poll::Ready(Ok(None))));
+    assert_eq!((c.last.released_bytes, c.last.waiting), (4, 0));
+}

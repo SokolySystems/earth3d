@@ -26,7 +26,14 @@ pub(super) struct Offline {
 }
 
 fn checked_range(url: &str, archive: &str, range: ByteRange) -> Option<u32> {
-    if url != archive || !(1..=MAX_RANGE).contains(&range.length) {
+    if url != archive {
+        return None;
+    }
+    range_size(range)
+}
+
+fn range_size(range: ByteRange) -> Option<u32> {
+    if !(1..=MAX_RANGE).contains(&range.length) {
         return None;
     }
     range.offset.checked_add(range.length)?;
@@ -41,7 +48,7 @@ impl HttpClient for Offline {
 
     async fn fetch_range(&self, url: &str, range: ByteRange) -> Result<Vec<u8>, SourceFetchError> {
         let missing = || SourceFetchError::not_found(url);
-        let size = checked_range(url, &self.archive, range)
+        checked_range(url, &self.archive, range)
             .or_else(|| checked_range(url, self.street_archive.as_deref()?, range))
             .ok_or_else(missing)?;
         let kind = url
@@ -55,8 +62,32 @@ impl HttpClient for Offline {
                 _ => return Err(missing()),
             };
             let payload = self.map.tile_payload(kind).ok_or_else(missing)?;
-            sender.gate(format, payload).wait(range).await?;
+            let batch = sender
+                .gate(format, payload)
+                .admit(range, url, self.budget.capacity_bytes())
+                .await?;
+            if let Some(batch) = batch {
+                return batch
+                    .slice(url, range, |whole| self.read(url, kind, whole, true))
+                    .await;
+            }
         }
+        self.read(url, kind, range, false)
+            .await
+            .map(|(bytes, _)| bytes)
+    }
+}
+
+impl Offline {
+    async fn read(
+        &self,
+        url: &str,
+        kind: ArtifactKind,
+        range: ByteRange,
+        batched: bool,
+    ) -> Result<(Vec<u8>, crate::budget::Reservation), SourceFetchError> {
+        let size = range_size(range).ok_or_else(|| SourceFetchError::not_found(url))?;
+        let size = if batched { size * 2 } else { size };
         let map = Arc::clone(&self.map);
         let worker = tokio::runtime::Handle::try_current().map_err(SourceFetchError::temporary)?;
         let slot = self
@@ -66,16 +97,20 @@ impl HttpClient for Offline {
             .ok_or_else(|| SourceFetchError::http_response(url, 413, OverBudget(size)))?;
         worker
             .spawn_blocking(move || {
-                slot.read_blocking(|bytes| map.read_range_blocking(kind, range.offset, bytes))
+                let read = |bytes: &mut [u8]| map.read_range_blocking(kind, range.offset, bytes);
+                if batched {
+                    slot.read_batch_blocking(read)
+                } else {
+                    slot.read_blocking(read)
+                }
             })
             .await
             .map_err(SourceFetchError::temporary)?
-            .map(|(bytes, _reservation)| {
+            .map_err(|source| SourceFetchError::http_response(url, 416, source))
+            .inspect(|_| {
                 #[cfg(test)]
                 self.budget.record_range(url, range.offset, range.length);
-                bytes
             })
-            .map_err(|source| SourceFetchError::http_response(url, 416, source))
     }
 }
 
