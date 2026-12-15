@@ -226,7 +226,7 @@ impl Region {
             streets: streets != streets::Source::Disabled,
         }
         .create(gpu, workers, size, scenery, options)?;
-        map.pacer = Some(controller);
+        map.pacer = Some(controller.with_levels(map.building_zoom_range()));
         map.set_scenery_budget(limit);
         Ok(map)
     }

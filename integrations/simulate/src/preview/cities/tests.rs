@@ -99,7 +99,8 @@ fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
     };
     use maplibre::io::source_client::ByteRange;
     use std::task::{Context, Waker};
-    let (mut c, s) = Controller::new();
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 15)));
     c.configure(CityStreaming {
         prioritize_view: true,
         bytes_per_second: std::num::NonZeroU64::new(4),
@@ -109,26 +110,26 @@ fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
         |c: &mut Controller, ms| c.advance(None, 0, Duration::from_millis(ms), [None, Some(&eye)]);
     let mut cx = Context::from_waker(Waker::noop());
     let gate = s.gate(BuildingFormat::Mvt, 100..200);
-    let fetch = |lon, lat| {
+    let fetch = |lon, lat, length| {
         let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, 15);
         Box::pin(TILE.scope(
             (15, x, y),
             gate.wait(ByteRange {
                 offset: 100,
-                length: 1,
+                length,
             }),
         ))
     };
     step(&mut c, 0);
-    let mut old = fetch(-74.1, 40.6);
-    let mut visible = fetch(-73.988, 40.755);
+    let mut old = fetch(-74.1, 40.6, 4);
+    let mut visible = fetch(-73.988, 40.755, 1);
     assert!(old.as_mut().poll(&mut cx).is_pending());
     assert!(visible.as_mut().poll(&mut cx).is_pending());
     step(&mut c, 0);
     assert_eq!(c.last.promoted, 1);
     assert!(visible.as_mut().poll(&mut cx).is_ready());
     assert!(old.as_mut().poll(&mut cx).is_pending());
-    let mut next = fetch(-73.982, 40.761);
+    let mut next = fetch(-73.982, 40.761, 1);
     assert!(next.as_mut().poll(&mut cx).is_pending());
     step(&mut c, 1000);
     assert!(old.as_mut().poll(&mut cx).is_ready());
@@ -144,7 +145,8 @@ fn slow_backlog_keeps_the_new_view_responsive_without_starving_overscan() {
     };
     use maplibre::io::source_client::ByteRange;
     use std::task::{Context, Waker};
-    let (mut c, s) = Controller::new();
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
     c.configure(CityStreaming {
         prioritize_view: true,
         bytes_per_second: std::num::NonZeroU64::new(4),
@@ -153,7 +155,7 @@ fn slow_backlog_keeps_the_new_view_responsive_without_starving_overscan() {
     let step =
         |c: &mut Controller, ms| c.advance(None, 0, Duration::from_millis(ms), [Some(&eye), None]);
     let mut cx = Context::from_waker(Waker::noop());
-    let gate = s.gate(BuildingFormat::Mvt, 100..200);
+    let gate = s.gate(BuildingFormat::Mlt, 100..200);
     let fetch = |lon, lat, z, offset, length| {
         let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
         Box::pin(TILE.scope((z, x, y), gate.wait(ByteRange { offset, length })))

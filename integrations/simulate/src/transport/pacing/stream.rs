@@ -13,10 +13,10 @@ pub struct CityStreaming {
     /// initial and idle burst is a quarter second. Larger pending tiles can
     /// accumulate enough credit for one whole read. None removes the limit.
     pub bytes_per_second: Option<NonZeroU64>,
-    /// Prefer broad coverage in either eye before finer detail and
-    /// overscan. Both ground and screen samples contribute. Requests regain
-    /// arrival priority after one second, extended up to eight seconds for
-    /// the queued compressed payload at the configured rate.
+    /// Prefer the current view in either eye over overscan. Fixed zooms
+    /// use screen coverage and restore arrival priority after one second.
+    /// Multi-level sources favor visible parents and sample ground coverage.
+    /// Their priority window scales with queued bytes from one to eight seconds.
     pub prioritize_view: bool,
 }
 
@@ -87,7 +87,7 @@ struct Eye<'a> {
 impl Eye<'_> {
     // This is a sorting hint at mean sea level. Height and terrain uncertainty
     // must never cause us to reject a tile the renderer considers necessary.
-    fn score(&self, center: &Geodetic, width_rad: f64, z: u8) -> Option<(u16, u64)> {
+    fn score(&self, center: &Geodetic, width_rad: f64, level: Option<u8>) -> Option<(u16, u64)> {
         let offset = local_enu_from_geodetic(self.frame, center, 0.)?;
         let half = width_rad * self.frame.render_body.radius_meters * 0.5;
         let clip = self.projection * offset.extend(1.);
@@ -99,7 +99,7 @@ impl Eye<'_> {
         }
         // Each level has two ranks. Keep conservative frustum hits
         // ahead of finer detail even if a ground-plane sample misses.
-        let rank = 1 + u16::from(z) * 2;
+        let rank = 1 + u16::from(level.unwrap_or_default()) * 2;
         let hits = self
             .samples
             .iter()
@@ -107,6 +107,9 @@ impl Eye<'_> {
             .filter(|p| (p.x - offset.x).abs() <= half && (p.y - offset.y).abs() <= half)
             .count();
         if hits > 0 {
+            if level.is_none() {
+                return Some((rank, u64::MAX - hits as u64));
+            }
             // Screen samples favor the foreground. A second grid on the
             // tile rewards blocks that contribute across the skyline.
             let mut visible = 0u64;
@@ -153,7 +156,7 @@ fn samples(frame: &ConformalFrameStamp, p: DMat4) -> [Option<DVec2>; 63] {
     })
 }
 
-pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>) {
+pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>, multilevel: bool) {
     let eyes = eyes.map(|frame| {
         frame.map(|frame| {
             let projection = clip_from_anchor_enu(frame);
@@ -175,7 +178,7 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>) {
             let width_rad = (b.max_lon - b.min_lon).to_radians() * lat.to_radians().cos();
             eyes.iter()
                 .flatten()
-                .filter_map(|e| e.score(&center, width_rad, z))
+                .filter_map(|e| e.score(&center, width_rad, multilevel.then_some(z)))
                 .min()
                 .unwrap_or((u16::MAX, 0))
         } else {

@@ -170,6 +170,7 @@ pub(crate) struct Controller {
     traffic: Arc<Traffic>,
     rx: mpsc::Receiver<Request>,
     queue: VecDeque<Request>,
+    multilevel: bool,
     stream: stream::Stream,
     pub(crate) last: CityAdmission,
 }
@@ -187,11 +188,19 @@ impl Controller {
                 traffic,
                 rx,
                 queue: VecDeque::new(),
+                multilevel: false,
                 stream: stream::Stream::default(),
                 last: CityAdmission::default(),
             },
             sender,
         )
+    }
+
+    // A constrained mount can pin a multi-level archive to a single zoom.
+    // Only the mounted source determines whether parent coverage can help.
+    pub(crate) fn with_levels(mut self, levels: Option<(u8, u8)>) -> Self {
+        self.multilevel = levels.is_some_and(|(min, max)| min < max);
+        self
     }
 
     pub(crate) fn waiting(&self) -> usize {
@@ -218,12 +227,17 @@ impl Controller {
             self.queue.push_back(request);
         }
         if self.queue.len() > pending {
-            let bytes = self
-                .queue
-                .iter()
-                .map(|r| r.length)
-                .fold(0, u64::saturating_add);
-            let deadline = now.saturating_add(self.stream.view_window(bytes));
+            let window = if self.multilevel {
+                let bytes = self
+                    .queue
+                    .iter()
+                    .map(|r| r.length)
+                    .fold(0, u64::saturating_add);
+                self.stream.view_window(bytes)
+            } else {
+                Duration::from_secs(1)
+            };
+            let deadline = now.saturating_add(window);
             for request in self.queue.iter_mut().skip(pending) {
                 request.fifo_at = deadline;
             }
@@ -231,7 +245,7 @@ impl Controller {
         self.stream
             .refill(now, self.queue.iter().map(|r| r.length).max().unwrap_or(0));
         if self.stream.policy.prioritize_view && self.queue.len() > 1 {
-            stream::prioritize(self.queue.make_contiguous(), now, eyes);
+            stream::prioritize(self.queue.make_contiguous(), now, eyes, self.multilevel);
         }
     }
 
