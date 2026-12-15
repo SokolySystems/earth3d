@@ -187,7 +187,9 @@ fn city_replay() {
     let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
     let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
     let name = std::env::var("SIMULATE_CITY_REGION").unwrap();
-    let region = Region::open_blocking(&root, &trust, &name).unwrap();
+    let mut region = Region::open_blocking(&root, &trust, &name).unwrap();
+    let near = std::env::var("SIMULATE_NEAR_MESH_DETAIL").as_deref() == Ok("1");
+    region.set_near_mesh_detail(near);
     let pose = Pose(serde_json::from_str(&std::env::var("SIMULATE_CITY_POSE").unwrap()).unwrap());
     let [w, s, e, n] = region.map.verified().manifest().bounds;
     let [lat, lon, _, _, pitch] = pose.0;
@@ -200,7 +202,7 @@ fn city_replay() {
         .unwrap();
     let out = PathBuf::from(std::env::var_os("SIMULATE_VISUAL_OUT_DIR").unwrap());
     let (scenery, ground) = benchmark_ground(&region);
-    let mut report = json!({"region":name,"pose":pose.0,"ground":ground,"viewport":SIZE,"frames_per_phase":60,
+    let mut report = json!({"region":name,"near_mesh_detail":near,"pose":pose.0,"ground":ground,"viewport":SIZE,"frames_per_phase":60,
         "attribution":region.attribution(),"adapter":gpu.adapter.get_info().name,
         "release":region.release_id(),"tier":format!("{:?}",native_tier()),"formats":{}});
     let mut vector = None;

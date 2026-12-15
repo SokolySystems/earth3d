@@ -9,7 +9,10 @@ use earth3d_core::{BuildingRecord, GeoBbox, NetworkStats, ViewerHints, build_vie
 use earth3d_ingest::PortionKind;
 use earth3d_pack::{
     MeshTilesConfig, PmtilesBuildConfig, PmtilesBuildStats, TunnelWay, VectorOverlays,
-    mesh_tiles::build_mesh_archive_with_lights, pmtiles_out::build_pmtiles_archive_with_lights,
+    mesh_tiles::{
+        MeshTileBudget, build_mesh_archive_with_budget_blocking, build_mesh_archive_with_lights,
+    },
+    pmtiles_out::build_pmtiles_archive_with_lights,
 };
 
 use super::overlays::RegionOverlays;
@@ -121,7 +124,7 @@ pub(super) fn build_region_archives(
     bbox: GeoBbox,
     zoom: (u8, u8),
     (fused, overlays): (&[BuildingRecord], &RegionOverlays),
-    (out_dir, meshes): (&Path, bool),
+    (out_dir, meshes): (&Path, super::MeshOutput),
 ) -> Result<(PmtilesBuildStats, Option<PmtilesBuildStats>), CliError> {
     let vector = build_region_pmtiles(
         (region_id, attribution),
@@ -131,19 +134,25 @@ pub(super) fn build_region_archives(
         overlays,
         &out_dir.join("buildings.pmtiles"),
     )?;
-    if !meshes {
+    if matches!(meshes, super::MeshOutput::Off) {
         return Ok((vector, None));
     }
     let cfg = MeshTilesConfig::new(
         format!("earth3d {region_id} building meshes"),
         attribution.to_string(),
     );
-    let meshes = build_mesh_archive_with_lights(
-        fused,
-        &overlays.lights,
-        bbox,
-        &cfg,
-        &out_dir.join(MESH_ARCHIVE),
-    )?;
+    let path = out_dir.join(MESH_ARCHIVE);
+    let meshes = if matches!(meshes, super::MeshOutput::Refined) {
+        build_mesh_archive_with_budget_blocking(
+            fused,
+            &overlays.lights,
+            bbox,
+            &cfg,
+            MeshTileBudget::default(),
+            &path,
+        )?
+    } else {
+        build_mesh_archive_with_lights(fused, &overlays.lights, bbox, &cfg, &path)?
+    };
     Ok((vector, Some(meshes)))
 }

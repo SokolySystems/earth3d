@@ -245,10 +245,14 @@ fn compact_zoom(tier: CockpitDeviceTier, base: u8, max: u8) -> u8 {
 }
 
 // Each zoom duplicates every building. A single level avoids cycling duplicate
-// geometry through the pool. The penultimate level keeps the pitched camera's
-// mid-distance skyline that the finest-only covering misses.
+// geometry through the pool. Keep the pitched camera's skyline at z14 even
+// when a pack offers finer levels for upload-constrained clients.
 fn mesh_zoom(profile: &ArchiveProfile) -> u8 {
-    profile.max_zoom.saturating_sub(1).max(profile.min_zoom)
+    profile
+        .max_zoom
+        .saturating_sub(1)
+        .min(14)
+        .max(profile.min_zoom)
 }
 
 fn compatible_mesh(profile: &ArchiveProfile, limit: u64) -> bool {

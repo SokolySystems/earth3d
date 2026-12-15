@@ -33,6 +33,25 @@ use manifest::{ManifestInputs, attribution_for, build_region_manifest};
 use overlays::{RegionOverlays, fetch_region_overlays, overture_runway_exclusions};
 use vector::build_region_archives;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MeshOutput {
+    Off,
+    Fixed,
+    Refined,
+}
+
+impl MeshOutput {
+    pub(crate) fn from_flags(m: &clap::ArgMatches, enabled: bool) -> Self {
+        if m.get_flag("refine-mesh-tiles") {
+            Self::Refined
+        } else if enabled || m.get_flag("building-meshes") {
+            Self::Fixed
+        } else {
+            Self::Off
+        }
+    }
+}
+
 /// Builds a `PMTiles` archive from an ingested dataset directory.
 pub fn run_build_pmtiles(
     in_dir: &Path,
@@ -121,8 +140,8 @@ pub struct RegionBuildArgs<'a> {
     pub min_height_m: f32,
     /// `--clip-polygon` slug or GeoJSON path.
     pub clip_polygon: Option<&'a str>,
-    /// `--building-meshes`: also write the buildings as MLT v2 mesh tiles.
-    pub building_meshes: bool,
+    /// MLT v2 mesh archive selection.
+    pub building_meshes: MeshOutput,
     /// Include deployable offline elevation and orthophoto layers.
     pub usgs_ground: bool,
     /// Reproject the high-detail DEM from USGS 3DEP during packaging.

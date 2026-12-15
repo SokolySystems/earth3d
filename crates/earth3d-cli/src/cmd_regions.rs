@@ -135,6 +135,6 @@ pub(crate) fn run_build_from_list(
         clip_polygon: spec.clip_polygon.as_deref(),
         usgs_ground: m.get_flag("usgs-ground"),
         usgs_3dep: m.get_flag("usgs-3dep"),
-        building_meshes: spec.building_meshes || m.get_flag("building-meshes"),
+        building_meshes: crate::cmd_build::MeshOutput::from_flags(m, spec.building_meshes),
     })
 }

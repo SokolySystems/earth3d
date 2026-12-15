@@ -1,0 +1,178 @@
+use super::*;
+use crate::pmtiles_out::tests::building;
+use mlt_core::{Decoder, Parser};
+use std::io::Read;
+
+fn config() -> MeshTilesConfig {
+    MeshTilesConfig {
+        min_zoom: 15,
+        ..MeshTilesConfig::new("Midtown".into(), "Test".into())
+    }
+}
+
+fn shifted(offset: f64) -> BuildingRecord {
+    let mut record = building();
+    for corner in &mut record.footprint.exterior {
+        corner.lon += offset;
+    }
+    record
+}
+
+fn contents(data: &[u8]) -> (Vec<u64>, usize, usize) {
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(data)
+        .read_to_end(&mut raw)
+        .unwrap();
+    let (mut ids, mut triangles, mut lamps) = (Vec::new(), 0, 0);
+    for layer in Parser::default().parse_layers(&raw).unwrap() {
+        let decoded = layer.into_tile(&mut Decoder::default()).unwrap().unwrap();
+        if decoded.is_meshes() {
+            for feature in decoded.features() {
+                ids.push(feature.id().unwrap());
+                triangles += feature.triangles().unwrap().len();
+            }
+        } else {
+            assert_eq!(decoded.name(), "street_lights");
+            lamps += decoded.features().len();
+        }
+    }
+    (ids, triangles, lamps)
+}
+
+#[test]
+fn dense_pair_splits_without_losing_remote_buildings_or_lamps() {
+    let cfg = config();
+    let records = [building(), shifted(-0.003), shifted(0.05)];
+    let lamps = [(
+        LonLat {
+            lon: -73.96,
+            lat: 40.748,
+        },
+        RoadClass::Local,
+    )];
+    let mut pyramid = Pyramid::default();
+    let mut budget = MeshTileBudget::default();
+    let mut single = Pyramid::default();
+    single.append(&records[..1], &[], &cfg, None).unwrap();
+    budget.triangles = contents(&single.tiles[0].1).1;
+    let (_, refine) = pyramid
+        .append(&records, &lamps, &cfg, Some(budget))
+        .unwrap();
+    assert!(refine);
+    let base = pyramid.tiles.len();
+    let finer = MeshTilesConfig {
+        min_zoom: 16,
+        zoom: 16,
+        ..cfg.clone()
+    };
+    let (_, more) = pyramid
+        .append(&records, &lamps, &finer, Some(budget))
+        .unwrap();
+    assert!(!more);
+    for (i, level) in [&pyramid.tiles[..base], &pyramid.tiles[base..]]
+        .iter()
+        .enumerate()
+    {
+        let (mut ids, mut points) = (Vec::new(), 0);
+        for (_, bytes) in *level {
+            let (features, triangles, lights) = contents(bytes);
+            assert!(i == 0 || triangles <= budget.triangles);
+            ids.extend(features);
+            points += lights;
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(points, 1);
+    }
+    let out = std::env::temp_dir().join(format!("earth3d_split_{}.pmtiles", std::process::id()));
+    let bounds = GeoBbox::new(-73.99, 40.74, -73.93, 40.75).unwrap();
+    let stats =
+        build_mesh_archive_with_budget_blocking(&records, &lamps, bounds, &cfg, budget, &out)
+            .unwrap();
+    let bytes = std::fs::read(&out).unwrap();
+    std::fs::remove_file(out).unwrap();
+    assert_eq!(stats.tile_count, pyramid.tiles.len());
+    assert_eq!(stats.vector_layers[0].maxzoom, 16);
+    assert_eq!(&bytes[100..102], &[15, 16]);
+}
+
+#[test]
+fn street_only_tile_obeys_both_exact_byte_limits() {
+    let cfg = config();
+    let lights = [(
+        LonLat {
+            lon: -73.986,
+            lat: 40.748,
+        },
+        RoadClass::Local,
+    )];
+    let mut original = Pyramid::default();
+    original.append(&[], &lights, &cfg, None).unwrap();
+    let data = &original.tiles[0].1;
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(data.as_slice())
+        .read_to_end(&mut raw)
+        .unwrap();
+    let exact = MeshTileBudget {
+        gzip_bytes: data.len(),
+        raw_bytes: raw.len(),
+        triangles: 0,
+        max_zoom: 15,
+    };
+    let mut bounded = Pyramid::default();
+    let (_, more) = bounded.append(&[], &lights, &cfg, Some(exact)).unwrap();
+    assert!(!more);
+    assert_eq!(bounded.tiles, original.tiles);
+    for budget in [
+        MeshTileBudget {
+            gzip_bytes: data.len() - 1,
+            ..exact
+        },
+        MeshTileBudget {
+            raw_bytes: raw.len() - 1,
+            ..exact
+        },
+    ] {
+        let result = Pyramid::default().append(&[], &lights, &cfg, Some(budget));
+        assert!(matches!(
+            result,
+            Err(PackError::MeshBudget {
+                zoom: 15,
+                triangles: 0,
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn unsplittable_building_never_replaces_an_installed_archive() {
+    let cfg = config();
+    let bounds = GeoBbox::new(-73.99, 40.74, -73.93, 40.75).unwrap();
+    let out = std::env::temp_dir().join(format!("earth3d_limit_{}.pmtiles", std::process::id()));
+    build_mesh_archive(&[building()], bounds, &cfg, &out).unwrap();
+    let original = std::fs::read(&out).unwrap();
+    let build = |budget| {
+        build_mesh_archive_with_budget_blocking(&[building()], &[], bounds, &cfg, budget, &out)
+    };
+    let limit = MeshTileBudget {
+        triangles: 0,
+        ..MeshTileBudget::default()
+    };
+    assert!(matches!(
+        build(limit),
+        Err(PackError::MeshBudget {
+            zoom: 17,
+            triangles: 1..,
+            ..
+        })
+    ));
+    for max_zoom in [14, 25] {
+        assert!(matches!(
+            build(MeshTileBudget { max_zoom, ..limit }),
+            Err(PackError::MeshZoom { .. })
+        ));
+    }
+    assert_eq!(std::fs::read(&out).unwrap(), original);
+    std::fs::remove_file(out).unwrap();
+}

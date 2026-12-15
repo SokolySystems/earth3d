@@ -46,7 +46,15 @@ fn only_known_mesh_encoding_and_bounded_payloads_are_admitted() {
 
 #[test]
 fn one_mesh_level_always_stays_inside_the_declared_archive() {
-    for (min_zoom, max_zoom, want) in [(12, 15, 14), (15, 15, 15), (0, 0, 0), (8, 10, 9)] {
+    for (min_zoom, max_zoom, want) in [
+        (12, 15, 14),
+        (12, 16, 14),
+        (12, 17, 14),
+        (15, 17, 15),
+        (15, 15, 15),
+        (0, 0, 0),
+        (8, 10, 9),
+    ] {
         let profile = ArchiveProfile {
             min_zoom,
             max_zoom,

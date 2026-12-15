@@ -52,6 +52,42 @@ pub enum PackError {
         /// Explanation.
         reason: String,
     },
+    /// Refinement must stay inside the grid resolution supported by world units.
+    #[error("mesh zoom ceiling {ceiling} must be between {start} and 24")]
+    MeshZoom {
+        /// Finest requested base zoom.
+        start: u8,
+        /// Refinement ceiling.
+        ceiling: u8,
+    },
+    /// A finer level omitted an existing mesh.
+    #[error("mesh {id} missing at zoom {zoom}")]
+    MeshCoverage {
+        /// Incomplete zoom.
+        zoom: u8,
+        /// Missing feature.
+        id: u64,
+    },
+    /// A tile still exceeds its budget at the refinement ceiling.
+    #[error(
+        "mesh tile {zoom}/{x}/{y} has {gzip} gzip bytes, {raw} MLT bytes, {triangles} triangles, exceeds {limit:?}"
+    )]
+    MeshBudget {
+        /// Finest zoom.
+        zoom: u8,
+        /// Column.
+        x: u32,
+        /// Row.
+        y: u32,
+        /// Compressed length.
+        gzip: usize,
+        /// Inflated length.
+        raw: usize,
+        /// Mesh triangles.
+        triangles: usize,
+        /// Requested limits.
+        limit: crate::mesh_tiles::MeshTileBudget,
+    },
     /// JSON serialization error.
     #[error("JSON serialization failed: {0}")]
     Json(String),

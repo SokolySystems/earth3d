@@ -147,6 +147,7 @@ fn cmd_build_region_def() -> Command {
         .arg(Arg::new("clip-polygon").long("clip-polygon").value_name("SLUG_OR_GEOJSON"))
         .arg(Arg::new("usgs-3dep").long("usgs-3dep").requires("usgs-ground").action(ArgAction::SetTrue).help("Build z12–13 terrain from USGS 1/3 arc-second DEMs via gdalwarp and local NAVD88 to EGM96 transformation grids"))
         .arg(Arg::new("usgs-ground").long("usgs-ground").action(ArgAction::SetTrue).help("Include offline Terrarium DEM and USGS imagery for a small contiguous US region"))
+        .arg(Arg::new("refine-mesh-tiles").long("refine-mesh-tiles").action(ArgAction::SetTrue).help("Build MLT meshes and append complete levels through z17 as needed to fit 192 KiB gzip, 1 MiB inflated and 48000 triangles per finest tile"))
         .arg(Arg::new("building-meshes").long("building-meshes").action(ArgAction::SetTrue).help("Also write the buildings as landmarks.pmtiles, an archive of MLT v2 mesh tiles"))
         .arg(Arg::new("slug").long("slug").value_name("REGION_ID").help("region_id for a --bbox build, or the entry to build with --from"))
         .arg(Arg::new("from").long("from").value_name("REGION_LIST").help("Build the --slug entry of this region list with the flags it records"))
@@ -321,7 +322,7 @@ fn run_build_region_cmd(m: &ArgMatches) -> Result<(), CliError> {
         clip_polygon: opt_str(m, "clip-polygon"),
         usgs_ground: m.get_flag("usgs-ground"),
         usgs_3dep: m.get_flag("usgs-3dep"),
-        building_meshes: m.get_flag("building-meshes"),
+        building_meshes: cmd_build::MeshOutput::from_flags(m, false),
     })
 }
 

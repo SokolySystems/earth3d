@@ -32,7 +32,10 @@ const Z_STEP_EXPONENT: i8 = -2;
 const Z_UNITS_PER_METRE: f32 = 100.0;
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
 
+mod refinement;
 mod streets;
+
+pub use refinement::{MeshTileBudget, build_mesh_archive_with_budget_blocking};
 
 /// How a region's building meshes are tiled.
 #[derive(Clone, Debug)]
@@ -266,6 +269,14 @@ pub fn encode_mesh_tiles(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
 ) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
+    encode_counted(buildings, cfg, |_, _| {})
+}
+
+fn encode_counted(
+    buildings: &[BuildingRecord],
+    cfg: &MeshTilesConfig,
+    mut measure: impl FnMut(MeshTileKey, &TileBuildings<'_>),
+) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
     let mut by_tile: BTreeMap<MeshTileKey, TileBuildings<'_>> = BTreeMap::new();
     for (index, rec) in buildings.iter().enumerate() {
         let Some(mesh) = building_mesh(rec) else {
@@ -284,7 +295,12 @@ pub fn encode_mesh_tiles(
     }
     by_tile
         .into_iter()
-        .map(|(key, meshes)| Ok((key, encode_tile((key.1, key.2), meshes, cfg)?)))
+        .map(|(key, meshes)| {
+            if key.0 == cfg.zoom {
+                measure(key, &meshes);
+            }
+            Ok((key, encode_tile((key.1, key.2), meshes, cfg)?))
+        })
         .collect()
 }
 
@@ -315,36 +331,7 @@ pub fn build_mesh_archive_with_lights(
     cfg: &MeshTilesConfig,
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
-    let mut encoded = encode_mesh_tiles(buildings, cfg)?;
-    let layers = streets::append(&mut encoded, lights, cfg)?;
-    let mut tiles = Vec::new();
-    for ((zoom, x, y), raw) in encoded {
-        let coord = TileCoord::new(zoom, x, y).map_err(|err| PackError::MeshTile {
-            x,
-            y,
-            reason: err.to_string(),
-        })?;
-        let mut encoder = GzEncoder::new(Vec::new(), GzCompression::fast());
-        let gzip = |err: std::io::Error| PackError::MeshTile {
-            x,
-            y,
-            reason: err.to_string(),
-        };
-        encoder.write_all(&raw).map_err(gzip)?;
-        tiles.push((TileId::from(coord), encoder.finish().map_err(gzip)?));
-    }
-    tiles.sort_by_key(|(id, _)| id.value());
-    let document = ArchiveDocument {
-        title: &cfg.title,
-        attribution: &cfg.attribution,
-        format: "mlt",
-        encoding: None,
-        // The archive format predates MLT and has no code for it.
-        tile_type: pmtiles::TileType::Unknown,
-        min_zoom: cfg.min_zoom.min(cfg.zoom),
-        max_zoom: cfg.zoom,
-    };
-    write_archive(&tiles, layers, bounds, &document, out_path)
+    refinement::write_archive_blocking(buildings, lights, bounds, cfg, None, out_path)
 }
 
 #[cfg(test)]

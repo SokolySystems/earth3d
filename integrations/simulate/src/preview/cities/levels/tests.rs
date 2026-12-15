@@ -62,3 +62,29 @@ fn single_region_selects_finer_tiles_without_relaxing_the_range_limit() {
         ));
     }
 }
+
+#[test]
+fn avoid_trading_skyline_for_a_soft_target_without_opt_in() {
+    let mut levels = Levels::default();
+    levels.mesh[14..17].copy_from_slice(&[900_000, 420_000, 100_000]);
+    levels.vector = levels.mesh;
+    let limit = Some(SceneryBudget {
+        resident_bytes: 1 << 30,
+        reserved_bytes: 0,
+        upload_bytes: 4 << 20,
+        late_upload_reserve: 256 << 10,
+        adaptive_drapes: false,
+    });
+    let reads = ReadBudget::new(2, 2 << 20).unwrap();
+    let narrow = ReadBudget::new(2, 200_000).unwrap();
+    let mesh = BuildingFormat::Mlt;
+    assert_eq!(levels.select(mesh, 14, &reads, limit), Some(15));
+    assert_eq!(levels.select(mesh, 14, &narrow, limit), Some(16));
+    assert_eq!(
+        levels.select(BuildingFormat::Mvt, 14, &reads, limit),
+        Some(16)
+    );
+    levels.near_mesh_detail = true;
+    assert_eq!(levels.select(mesh, 14, &reads, limit), Some(16));
+    assert_eq!(levels.select(mesh, 14, &reads, None), Some(14));
+}

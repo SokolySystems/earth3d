@@ -243,3 +243,36 @@ fn delivery_pricing_needs_both_rates_and_explicit_reporting() {
         .is_err()
     );
 }
+
+#[test]
+fn mesh_refinement_is_an_explicit_archive_request() {
+    use cmd_build::MeshOutput;
+    let flags = |extra: &[&str]| {
+        let mut args = vec!["build-region", "--out-dir", "region"];
+        args.extend_from_slice(extra);
+        parse(&args).unwrap().remove_subcommand().unwrap().1
+    };
+    let plain = flags(&[]);
+    assert!(matches!(
+        MeshOutput::from_flags(&plain, false),
+        MeshOutput::Off
+    ));
+    assert!(matches!(
+        MeshOutput::from_flags(&plain, true),
+        MeshOutput::Fixed
+    ));
+    let fixed = flags(&["--building-meshes"]);
+    assert!(matches!(
+        MeshOutput::from_flags(&fixed, false),
+        MeshOutput::Fixed
+    ));
+    let refined = flags(&["--refine-mesh-tiles"]);
+    assert!(matches!(
+        MeshOutput::from_flags(&refined, false),
+        MeshOutput::Refined
+    ));
+    assert!(matches!(
+        MeshOutput::from_flags(&refined, true),
+        MeshOutput::Refined
+    ));
+}

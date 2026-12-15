@@ -7,6 +7,15 @@ use pmtiles::{PmtError, PmtResult, TileCoord, TileId};
 type Sizes = [u64; 23];
 
 impl Region {
+    /// Allow upload pacing to favor smaller mesh tiles even when MapLibre
+    /// stops drawing distant blocks in pitched views. Off by default.
+    /// Set before mounting. The global read limit always takes precedence.
+    pub fn set_near_mesh_detail(&mut self, enabled: bool) {
+        if let Some(levels) = &mut self.levels {
+            levels.near_mesh_detail = enabled;
+        }
+    }
+
     // A large leaf hierarchy cannot establish tighter per-level bounds. Keep
     // the normal transport checks and avoid fetching leaves during startup.
     pub(in crate::preview) fn inspect_levels_blocking(&mut self) -> Result<(), PreviewError> {
@@ -80,6 +89,7 @@ impl Region {
 pub(in crate::preview) struct Levels {
     vector: Sizes,
     mesh: Sizes,
+    near_mesh_detail: bool,
 }
 
 impl Levels {
@@ -129,6 +139,12 @@ fn include_archive_blocking(
 }
 
 impl RouteCities {
+    /// Apply the same optional near-field tradeoff as [`Region::set_near_mesh_detail`]
+    /// to the shared level of all cities before mounting.
+    pub fn set_near_mesh_detail(&mut self, enabled: bool) {
+        self.levels.near_mesh_detail = enabled;
+    }
+
     pub(in crate::preview) fn level(
         &self,
         format: BuildingFormat,
@@ -162,8 +178,17 @@ impl Levels {
             BuildingFormat::Mlt => &self.mesh,
         };
         let cap = u64::from(budget.capacity_bytes()).min(transport::MAX_RANGE);
+        // Pinned z16 can leave entire distant blocks below the source
+        // minimum in a pitched view. Keep the first transport-safe level
+        // available even when the archive itself starts above z15.
+        let first = choose(sizes, target, cap)?;
+        let sizes = if format == BuildingFormat::Mlt && !self.near_mesh_detail {
+            sizes.get(..=usize::from(first.max(15)))?
+        } else {
+            sizes.as_slice()
+        };
         match limit {
-            None => choose(sizes, target, cap),
+            None => Some(first),
             Some(b) => prefer_small(
                 sizes,
                 target,
@@ -174,7 +199,7 @@ impl Levels {
     }
 }
 
-fn prefer_small(sizes: &Sizes, target: u8, cap: u64, desired: u64) -> Option<u8> {
+fn prefer_small(sizes: &[u64], target: u8, cap: u64, desired: u64) -> Option<u8> {
     // Never relax the range cap. If no tile layout fits the estimated
     // expansion target, use the smallest eligible peak and pace its reads.
     let start = choose(sizes, target, cap)?;
@@ -187,7 +212,7 @@ fn prefer_small(sizes: &Sizes, target: u8, cap: u64, desired: u64) -> Option<u8>
     choose(sizes, start, desired.max(smallest).min(cap))
 }
 
-fn choose(sizes: &Sizes, target: u8, limit: u64) -> Option<u8> {
+fn choose(sizes: &[u64], target: u8, limit: u64) -> Option<u8> {
     // Preserve the unfiltered skyline. Do not retreat to a zoom that
     // omits low buildings and lamps to satisfy a smaller range allowance.
     let top = sizes.iter().rposition(|&n| n != u64::MAX && n > 0)?;
