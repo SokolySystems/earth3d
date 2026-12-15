@@ -241,6 +241,11 @@ fn dropped_http_body_resumes_in_one_exact_range_and_rejects_bad_responses() {
     let requests = worker.join().unwrap();
     let range = Some(format!("range: bytes={BYTES}-{}", LENGTH - 1));
     assert_eq!(requests, [None, range.clone(), range.clone(), range]);
+    let traffic = f.library.delivery_traffic();
+    assert_eq!(traffic.releases.requests, 4);
+    assert_eq!((traffic.archives.requests, traffic.range_requests), (4, 3));
+    assert_eq!(traffic.archives.failures, 3);
+    assert_eq!(traffic.archives.body_bytes, LENGTH + 123);
     assert_eq!(result.transfer_bytes, LENGTH - BYTES);
     assert!(f.library.open_blocking(SIM, REGION).is_ok());
 }

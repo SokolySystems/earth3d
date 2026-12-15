@@ -81,13 +81,16 @@ pub(super) fn io(path: &Path, source: std::io::Error) -> PublishError {
 }
 
 pub(super) fn fetch_release_blocking(location: &str) -> Result<Envelope, PublishError> {
-    read_release_blocking(open_source_blocking(location)?, location)
+    json(&read_release_bytes_blocking(
+        open_source_blocking(location)?,
+        location,
+    )?)
 }
 
-pub(super) fn read_release_blocking(
+pub(super) fn read_release_bytes_blocking(
     reader: impl Read,
     location: &str,
-) -> Result<Envelope, PublishError> {
+) -> Result<Vec<u8>, PublishError> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_METADATA_BYTES + 1)
@@ -96,7 +99,7 @@ pub(super) fn read_release_blocking(
     if bytes.len() as u64 > MAX_METADATA_BYTES {
         return Err(reject("release exceeds metadata budget"));
     }
-    json(&bytes)
+    Ok(bytes)
 }
 
 pub(super) fn lock_blocking(dir: &Path) -> Result<File, PublishError> {

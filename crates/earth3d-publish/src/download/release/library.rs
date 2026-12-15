@@ -16,6 +16,7 @@ mod reader;
 pub mod route;
 mod sharing;
 mod storage;
+mod traffic;
 mod update;
 
 use std::fs::{self, File};
@@ -33,6 +34,7 @@ pub use mirror::{LocalMirror, MirrorProgress};
 pub use reader::{LandmarkData, OpenMap};
 pub use sharing::{LocalShare, ShareLayer, ShareOptions};
 pub use storage::{AppStorage, RegionStorage, Storage, Usage};
+pub use traffic::{DeliveryCost, DeliveryTraffic, HttpTraffic};
 pub use update::{Plan, Progress, Source};
 
 /// A local selection. The publisher's URL is deliberately absent from the library.
@@ -52,7 +54,7 @@ pub struct Subscription {
 pub struct Library {
     root: PathBuf,
     trust: PathBuf,
-    publisher: ureq::Agent,
+    publisher: publisher::Client,
 }
 
 pub(super) fn identifier(id: &str) -> Result<(), PublishError> {
@@ -90,7 +92,7 @@ impl Library {
         Self {
             root: root.join("earth3d-v1"),
             trust: trust_dir.to_owned(),
-            publisher: publisher::client().build(),
+            publisher: publisher::Client::default(),
         }
     }
 

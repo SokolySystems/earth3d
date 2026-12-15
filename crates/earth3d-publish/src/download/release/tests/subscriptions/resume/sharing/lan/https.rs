@@ -12,6 +12,7 @@ use std::{
 };
 
 mod tests;
+mod validation;
 
 fn certificates() -> (ClientConfig, ServerConfig) {
     let leaf = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
@@ -91,6 +92,7 @@ struct Request {
     line: String,
     range: Option<String>,
     identity: bool,
+    validator: Option<String>,
 }
 
 fn serve_blocking(
@@ -113,6 +115,11 @@ fn serve_blocking(
         let lower = header.to_ascii_lowercase();
         seen.push(Request {
             line: header.lines().next().unwrap().to_string(),
+            validator: header.lines().find_map(|s| {
+                s.split_once(':')
+                    .filter(|(k, _)| k.eq_ignore_ascii_case("If-None-Match"))
+                    .map(|(_, v)| v.trim().to_string())
+            }),
             range: lower
                 .lines()
                 .find_map(|s| s.strip_prefix("range: ").map(str::to_string)),

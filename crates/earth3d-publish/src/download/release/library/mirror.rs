@@ -224,6 +224,7 @@ impl<'a> Transfer<'a> {
 
     pub fn try_blocking(
         &mut self,
+        meter: &super::traffic::Meter,
         art: &ArtifactRecord,
         offset: u64,
         length: u64,
@@ -238,11 +239,14 @@ impl<'a> Transfer<'a> {
             .mirror
             .as_mut()?
             .read_blocking(&art.sha256_hex, offset / BYTES, &mut bytes);
-        self.wait = self.wait.saturating_add(start.elapsed());
+        let wait = start.elapsed();
+        self.wait = self.wait.saturating_add(wait);
         self.requests = self.requests.wrapping_add(1);
         let received = (n as u64).min(length);
         self.remaining -= received;
-        if n == bytes.len() && digest(&bytes) == expected {
+        let accepted = n == bytes.len() && digest(&bytes) == expected;
+        meter.mirror(received, accepted, wait);
+        if accepted {
             self.hits = self.hits.wrapping_add(1);
             self.accepted += received;
             return Some(bytes);

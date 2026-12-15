@@ -101,7 +101,7 @@ impl Library {
         source: Source<'_>,
     ) -> Result<Update, PublishError> {
         let slot = self.slot_blocking(app, region)?;
-        let (envelope, publisher) = match source {
+        let (envelope, publisher, candidate) = match source {
             Source::Publisher(base) => {
                 if base.is_empty() || base.contains(['?', '#']) {
                     return Err(reject(
@@ -109,29 +109,30 @@ impl Library {
                     ));
                 }
                 let root = format!("{}/{region}", base.trim_end_matches('/'));
-                (
-                    super::publisher::release_blocking(
-                        &self.publisher,
-                        &format!("{root}/release.json"),
-                    )?,
-                    Some(root),
-                )
+                let (envelope, candidate) = self
+                    .publisher
+                    .release_blocking(&format!("{root}/release.json"))?;
+                (envelope, Some(root), candidate)
             }
             Source::Installed(other) => {
                 let dir = self.slot_blocking(other, region)?;
                 let existing = selection_blocking(&dir, region)?
                     .ok_or_else(|| reject("no installed subscription to reuse"))?;
-                (existing.receipt.envelope, None)
+                (existing.receipt.envelope, None, None)
             }
         };
-        self.assess_blocking(
+        let update = self.assess_blocking(
             &slot,
             region,
             Receipt { scope, envelope },
             publisher,
             &mut Objects::default(),
             self.budget_blocking()?,
-        )
+        )?;
+        if let Some(verified) = candidate {
+            self.publisher.remember(verified);
+        }
+        Ok(update)
     }
 
     pub(super) fn assess_blocking(
@@ -375,7 +376,7 @@ impl Update {
         &self,
         objects: &Path,
         transfer: &mut Transfer<'_>,
-        client: &ureq::Agent,
+        client: &super::publisher::Client,
     ) -> Result<Option<u64>, PublishError> {
         for (index, ranges) in &self.missing {
             let root = self
@@ -399,7 +400,7 @@ impl Update {
                 continue;
             }
             let staged = if let Some(block) =
-                transfer.try_blocking(local, 0, local.size_bytes, &local.sha256_hex)
+                transfer.try_blocking(&client.meter, local, 0, local.size_bytes, &local.sha256_hex)
             {
                 staging::stage_reader_blocking(local, block.as_slice(), objects)?
             } else {

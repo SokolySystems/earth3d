@@ -35,6 +35,21 @@ impl Block {
         Ok(())
     }
 
+    fn mirror_blocking(
+        &self,
+        art: &ArtifactRecord,
+        transfer: &mut super::mirror::Transfer<'_>,
+        client: &super::publisher::Client,
+    ) -> Option<Vec<u8>> {
+        transfer.try_blocking(
+            &client.meter,
+            art,
+            self.span.start,
+            self.span.end - self.span.start,
+            &self.hash,
+        )
+    }
+
     // A single publisher request can cover the remaining contiguous run.
     fn run(&self, pending: &[Self], allowance: u64) -> usize {
         pending
@@ -170,7 +185,7 @@ impl Ranges {
         art: &ArtifactRecord,
         url: &str,
         transfer: &mut super::mirror::Transfer<'_>,
-        client: &ureq::Agent,
+        client: &super::publisher::Client,
     ) -> Result<Option<u64>, PublishError> {
         if let Some(next) = self
             .first_missing_size()
@@ -189,10 +204,7 @@ impl Ranges {
             }
             let remote = first.origin == Origin::Publisher;
             let start = first.span.start;
-            if remote
-                && let Some(bytes) =
-                    transfer.try_blocking(art, start, first.span.end - start, &first.hash)
-            {
+            if remote && let Some(bytes) = first.mirror_blocking(art, transfer, client) {
                 output
                     .seek(SeekFrom::Start(start))
                     .and_then(|_| output.write_all(&bytes))

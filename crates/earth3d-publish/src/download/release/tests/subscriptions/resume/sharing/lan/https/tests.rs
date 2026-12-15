@@ -63,7 +63,11 @@ fn nas_limit_resumes_one_https_range_and_reuses_tls_across_update_steps() {
         map.read_range_blocking(Pmtiles, 0, &mut bytes).unwrap();
         assert_eq!(digest(&bytes), sha);
     });
-    let requests = requests.unwrap();
+    check_resume(&requests.unwrap());
+    validation::check_mixed(&dest, &f);
+}
+
+fn check_resume(requests: &[Request]) {
     assert_eq!(requests.len(), 4);
     for i in [0, 1, 3] {
         assert_eq!(
@@ -77,6 +81,7 @@ fn nas_limit_resumes_one_https_range_and_reuses_tls_across_update_steps() {
         Request {
             line: format!("GET /maps/{REGION}/buildings.pmtiles HTTP/1.1"),
             range: Some(format!("bytes={BYTES}-{}", LENGTH - 1)),
+            validator: None,
             identity: true
         }
     );
@@ -91,6 +96,15 @@ fn untrusted_tls_ends_before_any_signed_content_is_requested() {
     });
     assert!(matches!(result, Err(PublishError::R2 { .. })));
     assert!(connection.is_err());
+    let traffic = f.library.delivery_traffic();
+    assert_eq!(
+        (
+            traffic.releases.requests,
+            traffic.releases.failures,
+            traffic.releases.body_bytes
+        ),
+        (1, 1, 0)
+    );
 }
 
 #[test]
@@ -165,6 +179,16 @@ fn damaged_digest_object_retries_only_unverified_bytes_over_https() {
         assert_eq!(fs::read(f.stored()).unwrap(), data);
     });
     let requests = log.unwrap();
+    let traffic = f.library.delivery_traffic();
+    assert_eq!(traffic.archives.body_bytes, 2 * BYTES + LENGTH - BYTES);
+    assert_eq!(
+        (
+            traffic.archives.requests,
+            traffic.range_requests,
+            traffic.archives.failures
+        ),
+        (2, 1, 1)
+    );
     let path = format!("GET /maps/{REGION}/{sha}.pmtiles HTTP/1.1");
     assert_eq!(requests[1].line, path);
     assert_eq!(requests[1].range, None);

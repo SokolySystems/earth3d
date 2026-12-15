@@ -1,11 +1,31 @@
 //! A library shares one HTTP connection pool across release checks, range
 //! repairs and route installs. A redirect must never select a different host.
 
-use super::super::{Envelope, installation};
+mod validators;
+
+use super::super::{Envelope, installation, json};
+use super::traffic::Meter;
 use super::{PublishError, io, reject};
 use std::{fs, io::Read, ops::Range, path::Path, time::Duration};
+use validators::{Cache, Entry};
 
-pub(super) fn client() -> ureq::AgentBuilder {
+pub(super) struct Client {
+    agent: ureq::Agent,
+    cache: Cache,
+    pub meter: Meter,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self {
+            agent: client().build(),
+            cache: Cache::default(),
+            meter: Meter::default(),
+        }
+    }
+}
+
+fn client() -> ureq::AgentBuilder {
     ureq::AgentBuilder::new()
         .redirects(0)
         .max_idle_connections(8)
@@ -21,7 +41,7 @@ impl super::Library {
         &mut self,
         config: rustls::ClientConfig,
     ) {
-        self.publisher = client().tls_config(config.into()).build();
+        self.publisher.agent = client().tls_config(config.into()).build();
     }
 }
 
@@ -43,7 +63,7 @@ pub(super) fn archive_url(root: &str, name: &str) -> Result<String, PublishError
     super::super::super::download_url(root, name)
 }
 
-fn get_blocking(request: ureq::Request) -> Result<ureq::Response, PublishError> {
+fn validate_request(request: &ureq::Request) -> Result<(), PublishError> {
     let target = request
         .request_url()
         .map_err(|_| reject("malformed publisher URL"))?;
@@ -57,27 +77,73 @@ fn get_blocking(request: ureq::Request) -> Result<ureq::Response, PublishError> 
             "expected a publisher URL without credentials, query or fragment",
         ));
     }
+    Ok(())
+}
+
+fn get_blocking(request: ureq::Request) -> Result<ureq::Response, PublishError> {
+    let url = request.url().to_string();
     request.call().map_err(|err| PublishError::R2 {
-        url: url.to_string(),
+        url,
         reason: err.to_string(),
     })
 }
 
-pub(super) fn release_blocking(client: &ureq::Agent, url: &str) -> Result<Envelope, PublishError> {
-    if !remote(url) {
-        return installation::fetch_release_blocking(url);
+impl Client {
+    pub(super) fn remember(&self, entry: Entry) {
+        self.cache.insert(entry);
     }
-    let response = get_blocking(client.get(url).timeout(Duration::from_secs(30)))?;
-    if response.status() != 200 || response.has("Content-Range") {
-        return Err(reject(
-            "expected a complete release from the selected publisher",
-        ));
+
+    pub(super) fn release_blocking(
+        &self,
+        url: &str,
+    ) -> Result<(Envelope, Option<Entry>), PublishError> {
+        if !remote(url) {
+            return Ok((installation::fetch_release_blocking(url)?, None));
+        }
+        let mut request = self
+            .agent
+            .get(url)
+            .timeout(Duration::from_secs(30))
+            .set("Accept-Encoding", "identity")
+            .set("Cache-Control", "no-cache");
+        let cached = self.cache.take(url);
+        if let Some(old) = &cached {
+            request = request.set("If-None-Match", &old.tag);
+        }
+        validate_request(&request)?;
+        let mut report = self.meter.start(None, false);
+        let response = get_blocking(request)?;
+        report.headers();
+        if response.has("Content-Range") {
+            return Err(reject("partial signed release"));
+        }
+        if response.status() == 304 {
+            let entry = cached
+                .filter(|e| e.matches(&response))
+                .ok_or_else(|| reject("no matching validated release for HTTP 304"))?;
+            report.revalidated(entry.body.len() as u64);
+            return Ok((json(&entry.body)?, validators::retain(&response, entry)));
+        }
+        if response.status() != 200 {
+            return Err(reject(
+                "expected a complete release from the selected publisher",
+            ));
+        }
+        let candidate = Entry::candidate(url, &response);
+        let bytes = installation::read_release_bytes_blocking(report.body(response), url)?;
+        let envelope = json(&bytes)?;
+        Ok((
+            envelope,
+            candidate.map(|mut e| {
+                e.body = bytes.into();
+                e
+            }),
+        ))
     }
-    installation::read_release_blocking(response.into_reader(), url)
 }
 
 pub(super) fn open_blocking(
-    client: &ureq::Agent,
+    client: &Client,
     url: &str,
     span: Range<u64>,
     total: u64,
@@ -94,11 +160,14 @@ pub(super) fn open_blocking(
     }
     let full = span == (0..total);
     let range = format!("{}-{}", span.start, span.end - 1);
-    let mut request = client.get(url).set("Accept-Encoding", "identity");
+    let mut request = client.agent.get(url).set("Accept-Encoding", "identity");
     if !full {
         request = request.set("Range", &format!("bytes={range}"));
     }
+    validate_request(&request)?;
+    let mut report = client.meter.start(Some(span.end - span.start), !full);
     let resp = get_blocking(request)?;
+    report.headers();
     let status = if full {
         resp.status() == 200 && !resp.has("Content-Range")
     } else {
@@ -120,5 +189,5 @@ pub(super) fn open_blocking(
             "invalid archive response for {url} at {range}"
         )));
     }
-    Ok(resp.into_reader())
+    Ok(Box::new(report.body(resp)))
 }
