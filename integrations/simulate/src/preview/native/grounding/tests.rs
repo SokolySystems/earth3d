@@ -150,3 +150,20 @@ fn host_heights_match_terrarium_encoding_before_interpolation() {
         Some(1. / 1024.)
     );
 }
+
+#[test]
+fn route_uses_local_dem_before_ancestor_and_keeps_uncovered_mesh_relative() {
+    let mut ground = catalog(false);
+    assert!(offsets(&ground, &payload(), &source()).is_none());
+    ground
+        .insert_elevation(
+            TileId {
+                x: 0,
+                y: 0,
+                zoom: 0,
+            },
+            TerrariumTile::from_heights(2, 2, vec![34.; 4]).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(offsets(&ground, &payload(), &source()).unwrap(), [10., 34.]);
+}

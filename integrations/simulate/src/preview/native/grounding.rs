@@ -123,17 +123,19 @@ fn sample(
     if source.maxzoom > 22 || !mx.is_finite() || !(0.0..1.0).contains(&my) {
         return None;
     }
-    // Border features can belong to a tile whose neighbour has already
-    // left the GPU view. Resolve against the full pinned catalog.
-    let scale = 2_f64.powi(i32::from(source.maxzoom));
-    let x = (mx - mx.floor()) * scale;
-    let y = my * scale;
-    let tile = TileId {
-        x: x.floor() as u32,
-        y: y.floor() as u32,
-        zoom: source.maxzoom,
-    };
-    let dem = catalog.elevation_tile(tile)?;
+    // A route can keep different DEM levels at the two airports. Resolve
+    // the centroid at the best resident level, including across tile edges.
+    let (tile, dem, x, y) = (0..=source.maxzoom).rev().find_map(|zoom| {
+        let scale = 2_f64.powi(i32::from(zoom));
+        let x = (mx - mx.floor()) * scale;
+        let y = my * scale;
+        let tile = TileId {
+            x: x.floor() as u32,
+            y: y.floor() as u32,
+            zoom,
+        };
+        Some((tile, catalog.elevation_tile(tile)?, x, y))
+    })?;
     let (w, h) = (dem.width(), dem.height());
     if w == 0 || h == 0 {
         return None;
