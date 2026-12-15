@@ -1,6 +1,8 @@
 use super::*;
 use ArtifactKind::Pmtiles;
 
+#[cfg(feature = "lan")]
+mod lan;
 mod tests;
 
 fn authorized(indexed: bool) -> Shared {

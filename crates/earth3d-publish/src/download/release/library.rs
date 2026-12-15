@@ -6,6 +6,8 @@
 
 mod catalog;
 mod interest;
+#[cfg(feature = "lan")]
+pub mod lan;
 mod mirror;
 mod ranges;
 mod reader;

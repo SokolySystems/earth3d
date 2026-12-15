@@ -15,7 +15,7 @@ pub struct LocalShare<'a> {
     active: Option<OpenMap>,
     kind: ArtifactKind,
     sha256: String,
-    size: u64,
+    pub(super) size: u64,
     remaining: u64,
 }
 
