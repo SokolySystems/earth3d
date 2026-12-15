@@ -22,6 +22,9 @@ pub struct Interest {
     /// A target was explicitly queued or its publisher transfer is incomplete.
     /// An update can be pending even when the installed tier matches.
     pub pending: bool,
+    /// This app opted into recurring downloads for this tier. The host must
+    /// still authorize each step and supply the matching publisher.
+    pub automatic: bool,
     /// Last activated selection, if any.
     pub active: Option<Subscription>,
 }
@@ -98,6 +101,7 @@ pub(super) fn from_selection_blocking(
         region: region.to_owned(),
         scope,
         pending: pending.is_some(),
+        automatic: super::automatic::follows_blocking(slot, scope),
         active,
     }))
 }
@@ -116,7 +120,9 @@ impl Library {
         scope: MapScope,
     ) -> Result<(), PublishError> {
         let _writer = self.writer_blocking()?;
-        save_blocking(&self.slot_blocking(app, region)?, scope)
+        let slot = self.slot_blocking(app, region)?;
+        super::automatic::clear_blocking(&slot)?;
+        save_blocking(&slot, scope)
     }
 
     /// Enumerate targets in stable region order. A selection with no pending

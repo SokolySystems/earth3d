@@ -271,6 +271,7 @@ impl Library {
         // local-only adoption. Publisher transfers can pause before activation.
         staging::validate_destination_blocking(slot, super::interest::FILE)?;
         if update.publisher.is_some() && !update.complete() {
+            super::automatic::check_scope_blocking(slot, update.receipt.scope)?;
             super::interest::save_blocking(slot, update.receipt.scope)?;
         }
         let limit = transfer.remaining;
@@ -321,6 +322,7 @@ impl Update {
             earth3d_release: &self.receipt,
         })?;
         create_dir_blocking(slot)?;
+        super::automatic::check_scope_blocking(slot, self.receipt.scope)?;
         staging::write_record_blocking(slot, "manifest.json", record.as_bytes())?;
         Ok(())
     }

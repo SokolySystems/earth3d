@@ -1,6 +1,9 @@
 //! A local mirror can supply payload bytes, never release metadata or permissions.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
 use super::super::{ArtifactRecord, Usage, VerifiedMap, chunks::BYTES, digest};
 use super::{Library, LocalShare, MapScope, Progress, PublishError, Source};
@@ -147,6 +150,7 @@ impl Library {
 
 pub(super) struct Transfer<'a> {
     pub remaining: u64,
+    cancel: Option<&'a AtomicBool>,
     mirror: Option<&'a mut dyn LocalMirror>,
     eligible: bool,
     accepted: u64,
@@ -157,11 +161,19 @@ pub(super) struct Transfer<'a> {
     wait: Duration,
 }
 
-impl Transfer<'_> {
+impl<'a> Transfer<'a> {
+    pub fn cancellable(remaining: u64, cancel: &'a AtomicBool) -> Self {
+        Self {
+            cancel: Some(cancel),
+            ..Self::publisher(remaining)
+        }
+    }
+
     pub fn publisher(remaining: u64) -> Self {
         Self {
             remaining,
             mirror: None,
+            cancel: None,
             eligible: false,
             accepted: 0,
             rejected: 0,
@@ -173,7 +185,9 @@ impl Transfer<'_> {
     }
 
     pub fn check(&self) -> Result<(), PublishError> {
-        if self.mirror.as_ref().is_some_and(|m| m.cancelled()) {
+        if self.cancel.is_some_and(|c| c.load(Ordering::Acquire))
+            || self.mirror.as_ref().is_some_and(|m| m.cancelled())
+        {
             return Err(PublishError::DownloadCancelled);
         }
         Ok(())

@@ -4,6 +4,7 @@
 //! application. Readers pin file handles and never acquire the update lock. Keep
 //! trust files, private data, bundled assets and disposable caches outside this root.
 
+mod automatic;
 mod catalog;
 mod interest;
 #[cfg(feature = "lan")]
@@ -159,6 +160,7 @@ impl Library {
         let _writer = self.writer_blocking()?;
         let path = dir.join("manifest.json");
         let active = selection_blocking(&dir, region)?.is_some();
+        automatic::clear_blocking(&dir)?;
         let pending = interest::clear_blocking(&dir)?;
         if !active {
             return Ok(pending);

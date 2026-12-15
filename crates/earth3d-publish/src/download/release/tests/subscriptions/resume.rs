@@ -2,6 +2,7 @@ use super::*;
 use MapScope::Vector;
 use chunks::BYTES;
 
+mod automatic;
 mod sharing;
 mod tests;
 
