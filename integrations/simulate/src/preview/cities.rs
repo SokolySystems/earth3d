@@ -37,8 +37,17 @@ impl RouteScenery {
     ) -> Result<Self, PreviewError> {
         let maps = ground::open_route_blocking(library, report, true)?;
         let ground = Ground::from_maps_blocking(&maps, flight, budget, decoded_limit, datum)?;
+        Self::assemble_blocking(ground, maps, None, budget)
+    }
+
+    pub(super) fn assemble_blocking(
+        ground: Ground,
+        maps: Vec<OpenMap>,
+        base: Option<&OpenMap>,
+        budget: &ReadBudget,
+    ) -> Result<Self, PreviewError> {
         let mut lines = Vec::new();
-        for map in &maps {
+        for map in maps.iter().chain(base) {
             let line = map.verified().manifest().attribution.as_str();
             if !lines.contains(&line) {
                 lines.push(line);

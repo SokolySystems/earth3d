@@ -36,7 +36,7 @@ impl Entry {
 
 enum Request {
     Inspect,
-    CheckGround(crate::ReadBudget, u64),
+    CheckGround(flight::Check),
     InstallRoute,
     Apply(String, MapScope, bool),
     Remove(String),
@@ -71,7 +71,7 @@ impl PanelJob {
         let mut resources = WorldResources::load_blocking(library)?;
         let flight = self.1.clone();
         let check = match &self.0 {
-            Request::CheckGround(budget, limit) => Some((budget.clone(), *limit)),
+            Request::CheckGround(check) => Some(check.clone()),
             _ => None,
         };
         let notice = self.change_blocking(&mut resources, library, index, access);
@@ -100,7 +100,7 @@ impl PanelJob {
                 return Ok(if self.1.is_some() {
                     "LINES SHOW COVERAGE BY SIGNED PACK EXTENT"
                 } else {
-                    "SELECT A REGION AND A LAYER SET"
+                    ""
                 }
                 .into());
             }
@@ -199,6 +199,7 @@ pub struct ResourcePanel {
     flight: Option<std::sync::Arc<flight::Flight>>,
     coverage: Option<flight::Coverage>,
     ground_budget: Option<(crate::ReadBudget, u64)>,
+    base: Option<crate::BaseEarth>,
     tier: Option<MapScope>,
     confirm: bool,
     busy: bool,
@@ -264,7 +265,15 @@ impl ResourcePanel {
         self.choose(self.selected);
         match snapshot.notice {
             Ok(text) => {
-                self.notice = text;
+                self.notice = if !text.is_empty() {
+                    text
+                } else if !self.entries.is_empty() {
+                    "SELECT A REGION AND A LAYER SET".into()
+                } else if self.base.is_some() {
+                    "BASE EARTH READY   NO REGIONAL PACKS".into()
+                } else {
+                    "NO REGIONAL PACKS".into()
+                };
                 None
             }
             Err(e) => {
@@ -315,7 +324,11 @@ impl ResourcePanel {
                     Some(limits) => limits.clone(),
                     None => (crate::ReadBudget::new(2, 512 << 10)?, 64 << 20),
                 };
-                return self.start(Request::CheckGround(budget, limit));
+                return self.start(Request::CheckGround(flight::Check {
+                    budget,
+                    limit,
+                    base: self.base.clone(),
+                }));
             }
             Control::InstallRoute => {
                 self.forecast = false;

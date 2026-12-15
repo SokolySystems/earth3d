@@ -132,6 +132,18 @@ earth3d export-catalog --offline --trust-dir keys --dist site/data --out-dir sit
 
 A release can also come from an HTTPS URL. The default signed scope requires the vector archive. Compact requires both offline grants. Use a dedicated install directory per region. To reproduce an expired release in a separate directory, pass its exact `--pin <release_id>`. Pins still require an active key and the minimum trusted revision. Expiry controls new installs. Offline verification uses local trust and rechecks all selected bytes. An export without `--trust-dir` does not verify signatures.
 
+### Bundled Earth
+
+Build a read-only visual base separately from regional subscriptions. Use the [NOAA ETOPO 2022 surface GeoTIFF, 60 arc seconds](https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif) and [NASA Earth Observatory Blue Marble, June 2004 base JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/june/world.200406.3x21600x10800.jpg). The builder checks their SHA-256 digests and uses local GDAL tools with the PROJ EGM2008 and EGM96 grids. The game needs only the signed installation and an independent trust file.
+
+```bash
+earth3d build-earth --etopo ETOPO_2022_v1_60s_N90W180_surface.tif --blue-marble world.200406.3x21600x10800.jpg --max-zoom 6 --out-dir dist/base-earth
+```
+
+Follow the signing workflow above with region `base-earth`, reviewed grants for `terrain.pmtiles` and `imagery.pmtiles`, and `install-release --scope ground`. Keep the installed directory outside the writable library. Review [NOAA source terms and citation](https://www.ncei.noaa.gov/products/etopo-global-relief-model) and [NASA media guidance](https://www.nasa.gov/nasa-brand-center/images-and-media/) before distribution. Display the signed attribution. Offline use and redistribution are separate permissions.
+
+Open the installation once with `OpenMap::bundled_blocking` or Simulate’s `BaseEarth::open_blocking`. Use `at_blocking` before a flight is selected and `flight_blocking` to fill gaps in regional ground under the same raster budget. The base covers Web Mercator up to about 85.05° latitude. It clamps negative heights to sea level. Keep runway, collision and navigation queries on independent simulator data.
+
 ### Shared offline library
 
 Applications under one OS user can share a library. The CLI uses `~/Library/Application Support/earth3d` on macOS, `%LOCALAPPDATA%/earth3d` on Windows and `$XDG_DATA_HOME/earth3d` (default `~/.local/share/earth3d`) elsewhere. Override this with `library --root <directory>`. Supply independent region trust files in `keys/` under that root or pass `--trust-dir`. Keep private surveys, transient cache data and bundled assets outside the managed store. App names separate references. Access control relies on OS permissions.
@@ -166,7 +178,9 @@ Set `SIMULATE_EARTH3D_INDEX` to a local directory of signed `<region>/release.js
 
 Open **Coverage** to select a signed region outline, zoom in, then choose **Manage** to change layers. Supply a local GeoJSON LineString or Feature with `SIMULATE_EARTH3D_ROUTE` to check a flight. **Ground** and **Buildings** show separate centreline gaps. Cyan shows signed pack extents and amber marks gaps. Forecasts and buildings describe extents only.
 
-When installed ground packs cover the route, choose **Check Tiles** to decode the flight’s selected terrain and imagery locally. The worker uses a 64 MiB raster budget by default and releases the temporary catalog when done. Green means both layers returned valid samples along the route at intervals of up to 2 km. Gray means the check failed. This check covers the selected tiles and sampled positions, not every zoom or point in the region. Reload after external changes.
+For a bundled fallback in the panel, set `SIMULATE_BASE_EARTH` to the installation directory and `SIMULATE_BASE_TRUST` to its independent trust file. The base stays outside the shared storage quota.
+
+When ground packs cover the route or a base is configured, choose **Check Tiles** to decode the flight’s selected terrain and imagery locally. The worker uses a 64 MiB raster budget by default and releases the temporary catalog when done. After a successful check, green marks regional coverage and amber labelled **Base** marks gaps filled by the bundle. Gray means the check failed. The check samples both layers at intervals up to 2 km on the centreline using the selected zooms. Reload after external changes.
 
 **Offline** checks the installed archives. With a local index, **Show plan** estimates missing bytes and coverage within the disk quota. **Install route** requires publisher access. Repeat it to resume a paused transfer. The host can pass its EFB plan to `ResourcePanel::load_flight` directly. Waypoints stay local. Archive requests may reveal which regions were selected.
 

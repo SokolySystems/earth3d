@@ -447,3 +447,40 @@ fn check_ground(ui: &mut ResourcePanel, lib: &Library) {
     let stats = budget.stats();
     assert!(stats.reads > 0 && stats.failed == 0 && stats.peak_bytes <= 512 << 10);
 }
+
+#[test]
+#[ignore = "requires the signed Earth bundle and a GPU"]
+fn base_only_preflight_preserves_download_gaps_and_leaves_library_empty() {
+    use earth3d_publish::library::route::{Options, Waypoint};
+    let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
+    let base =
+        crate::BaseEarth::open_blocking(&path("SIMULATE_BASE_EARTH"), &path("SIMULATE_BASE_TRUST"))
+            .unwrap();
+    let mut ui = ResourcePanel::default().with_base_earth(base);
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = Library::new(tmp.path(), tmp.path());
+    let points =
+        [(-73.99, 40.75), (-72.55, 41.5), (-71.01, 42.36)].map(|(lon_deg, lat_deg)| Waypoint {
+            lon_deg,
+            lat_deg,
+            altitude_m: None,
+        });
+    let job = ui.reload().unwrap();
+    complete(&mut ui, &lib, job);
+    assert!(ui.notice.contains("BASE EARTH READY"));
+    capture_blocking(
+        ui.draw([1280, 800], None, false).unwrap(),
+        "base-details.png",
+    );
+    let job = ui.load_route(points.to_vec(), Options::default()).unwrap();
+    complete(&mut ui, &lib, job);
+    ui.draw([1120, 680], None, false).unwrap();
+    assert!(ui.ground_check().is_none());
+    let job = ui.click([974., 565.]).unwrap();
+    complete(&mut ui, &lib, job);
+    let snapshot = ui.coverage.as_ref().unwrap().installed.as_ref().unwrap();
+    assert!(!snapshot.installed && !snapshot.ground_gaps.is_empty());
+    assert!(ui.ground_check().unwrap().unwrap().used_base);
+    assert!(std::fs::read_dir(tmp.path()).unwrap().next().is_none());
+    capture_blocking(ui.draw([1280, 800], None, false).unwrap(), "base-check.png");
+}

@@ -49,15 +49,15 @@ impl Ground {
         Self::from_track_blocking(selected, &points, budget, decoded_limit, datum)
     }
 
-    pub(crate) fn from_track_blocking(
-        selected: &[OpenMap],
+    pub(crate) fn from_track_blocking<'a>(
+        selected: impl IntoIterator<Item = &'a OpenMap>,
         points: &[[f64; 2]],
         budget: &ReadBudget,
         decoded_limit: u64,
         datum: Option<&sim_scenery::RunwayDatum>,
     ) -> Result<Self, GroundError> {
         let maps: Vec<_> = selected
-            .iter()
+            .into_iter()
             .filter(|m| has_ground(m.verified().scope()))
             .collect();
         let mut packs = Vec::new();
@@ -172,9 +172,26 @@ fn allocate(packs: &[Pack], limit: u64, focus: &[[f64; 2]]) -> Result<(Plan, u64
         }
     }
     prioritize(&mut plan, packs, focus, &mut used, limit)?;
-    for (layer, w, owner) in upgrades.into_values().flatten() {
-        let tiles = plan.get_mut(layer).ok_or(GroundError::Coverage)?;
-        admit(tiles, w, owner, &mut used, limit);
+    for (z, levels) in upgrades {
+        for (layer, w, owner) in levels {
+            let tiles = plan.get_mut(layer).ok_or(GroundError::Coverage)?;
+            let pack = packs.get(owner).ok_or(GroundError::Coverage)?;
+            if pack.bounds == earth3d_core::tile_bounds(0, 0, 0) {
+                // The root already covers the planet. Keep ancestors along
+                // the route without decoding entire continents off camera.
+                for &[lon, lat] in focus {
+                    if limit - used < TILE_BYTES {
+                        break;
+                    }
+                    let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
+                    if let Some(parent) = w.around(x, y, 0) {
+                        admit(tiles, parent, owner, &mut used, limit);
+                    }
+                }
+            } else {
+                admit(tiles, w, owner, &mut used, limit);
+            }
+        }
     }
     Ok((plan, used))
 }

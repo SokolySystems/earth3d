@@ -18,6 +18,8 @@ use sim_maplibre::{
     TruthSceneMap, TruthSlotMask, UsdAircraftAsset, truth_real_world_style,
 };
 
+mod base;
+pub use base::BaseEarth;
 mod cities;
 mod ground;
 mod lamps;

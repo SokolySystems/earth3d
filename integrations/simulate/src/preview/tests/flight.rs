@@ -1,6 +1,7 @@
 //! A short, deterministic visual replay. The host camera flies north-east, looks
 //! to the right, teleports outside coverage, then returns to the original pose.
 
+mod base;
 mod corridor;
 mod native;
 mod weather;

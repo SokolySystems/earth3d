@@ -11,6 +11,13 @@ pub(super) struct Flight {
     options: Options,
 }
 
+#[derive(Clone)]
+pub(super) struct Check {
+    pub budget: ReadBudget,
+    pub limit: u64,
+    pub base: Option<crate::BaseEarth>,
+}
+
 pub(super) struct Coverage {
     pub samples: Vec<Sample>,
     pub ground: Option<Result<GroundCheck, GroundError>>,
@@ -22,6 +29,8 @@ pub(super) struct Coverage {
 /// The worker releases the temporary catalog before handing back the snapshot.
 #[derive(Debug)]
 pub struct GroundCheck {
+    /// The read-only base fills gaps in regional ground coverage.
+    pub used_base: bool,
     /// Distinct elevation tiles mounted.
     pub terrain: usize,
     /// Distinct imagery tiles mounted.
@@ -37,26 +46,38 @@ impl Flight {
         &self,
         library: &Library,
         index: Option<&Path>,
-        check: Option<(ReadBudget, u64)>,
+        check: Option<Check>,
     ) -> Result<Coverage, PublishError> {
         let samples = samples(&self.points)?;
         let inspect = |source| library.route_blocking(APP, &self.points, self.options, source);
         let mut ground = None;
-        let installed = if let Some((budget, limit)) = check {
+        let installed = if let Some(Check {
+            budget,
+            limit,
+            base,
+        }) = check
+        {
             library
                 .open_route_blocking(APP, &self.points, self.options)
                 .map(|(report, maps)| {
-                    if report.installed && report.ground_gaps.is_empty() {
+                    let base = base.as_ref().and_then(|b| b.fallback(&report));
+                    if base.is_some() || (report.installed && report.ground_gaps.is_empty()) {
                         let points = samples.iter().map(|s| s.position).collect::<Vec<_>>();
                         ground = Some(
-                            Ground::from_track_blocking(&maps, &points, &budget, limit, None).map(
-                                |g| GroundCheck {
-                                    terrain: g.scenery.elevation_tiles().count(),
-                                    imagery: g.scenery.imagery_tiles().count(),
-                                    decoded_bytes: g.decoded_bytes,
-                                    samples: points.len(),
-                                },
-                            ),
+                            Ground::from_track_blocking(
+                                maps.iter().chain(base),
+                                &points,
+                                &budget,
+                                limit,
+                                None,
+                            )
+                            .map(|g| GroundCheck {
+                                used_base: base.is_some(),
+                                terrain: g.scenery.elevation_tiles().count(),
+                                imagery: g.scenery.imagery_tiles().count(),
+                                decoded_bytes: g.decoded_bytes,
+                                samples: points.len(),
+                            }),
                         );
                     }
                     report
@@ -122,6 +143,17 @@ impl ResourcePanel {
             ground_budget: Some((budget, decoded_bytes)),
             ..Self::default()
         }
+    }
+
+    /// Attach the same authenticated installation used by the flight renderer.
+    /// The base stays outside subscription and disk quota totals.
+    #[must_use]
+    pub fn with_base_earth(mut self, base: crate::BaseEarth) -> Self {
+        self.base = Some(base);
+        if let Some(coverage) = &mut self.coverage {
+            coverage.ground = None;
+        }
+        self
     }
 
     /// Last explicit local tile check. Reloading the library or changing route

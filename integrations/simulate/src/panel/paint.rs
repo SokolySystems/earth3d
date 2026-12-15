@@ -193,6 +193,21 @@ impl Canvas<'_> {
             CYAN,
             &format!("REGIONS   {}", panel.entries.len()),
         )?;
+        if panel.entries.is_empty()
+            && let Some(base) = &panel.base
+        {
+            self.rect([26., 211., 381., 94.], CARD)?;
+            self.text(42., 233., 13., WHITE, "BASE EARTH")?;
+            self.text(
+                42.,
+                259.,
+                11.,
+                GREEN,
+                &format!("BUNDLED   {}   READ ONLY", size(base.archive_bytes())),
+            )?;
+            self.text(42., 283., 10., MUTED, "OUTSIDE LIBRARY QUOTA")?;
+            return Ok(());
+        }
         if first > 0 {
             self.button([251., 171., 74., 29.], Control::Previous, KEY, "PREV")?;
         }
@@ -226,9 +241,52 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    fn base_details(&mut self, base: &crate::BaseEarth) -> Draw {
+        self.text(452., 206., 15., WHITE, "BASE EARTH   OFFLINE")?;
+        self.text(
+            452.,
+            241.,
+            11.,
+            CYAN,
+            "COARSE TERRAIN AND IMAGERY   85 S TO 85 N",
+        )?;
+        self.text(
+            452.,
+            271.,
+            11.,
+            MUTED,
+            "ADD REGIONS FOR AIRPORT AND CITY DETAIL",
+        )?;
+        self.text(452., 324., 12., WHITE, "SOURCES")?;
+        let mut line = String::new();
+        let mut y = 355.;
+        for word in base.attribution().split_whitespace() {
+            if line.len() + word.len() > 70 {
+                self.text(452., y, 10., MUTED, &line)?;
+                y += 20.;
+                if y > 582. {
+                    return Ok(());
+                }
+                line.clear();
+            }
+            // Indicate rejects a whole scene on one unsupported glyph. Keep
+            // the unabridged signed text available via BaseEarth::attribution.
+            line.extend(word.chars().take(70).map(|c| match c.to_ascii_uppercase() {
+                glyph @ ('A'..='Z' | '0'..='9' | '/' | '.' | '-') => glyph,
+                'ö' | 'Ö' => 'O',
+                _ => ' ',
+            }));
+            line.push(' ');
+        }
+        self.text(452., y, 10., MUTED, &line)
+    }
+
     fn details(&mut self, panel: &ResourcePanel, online: bool) -> Draw {
         self.rect([431., 170., 663., 435.], CARD)?;
         let Some((id, entry)) = panel.entries.get(panel.selected) else {
+            if let Some(base) = &panel.base {
+                return self.base_details(base);
+            }
             self.text(452., 206., 15., WHITE, "NO MAPS TO DISPLAY")?;
             return self.text(
                 452.,

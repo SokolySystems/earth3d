@@ -269,6 +269,7 @@ impl Canvas<'_> {
         let missing = gaps(report, panel.vector);
         let checked = checked_ground(panel);
         let color = track_color(panel);
+        let using_base = matches!(checked, Some(Ok(c)) if c.used_base);
         let label = match checked {
             Some(Ok(c)) => format!("{} SAMPLES PASSED", c.samples),
             Some(Err(e)) => ground_failure(e, panel),
@@ -279,7 +280,7 @@ impl Canvas<'_> {
             451.,
             493.,
             12.,
-            if missing.is_empty() && !matches!(checked, Some(Err(_))) {
+            if (using_base || missing.is_empty()) && !matches!(checked, Some(Err(_))) {
                 color
             } else {
                 AMBER
@@ -288,7 +289,8 @@ impl Canvas<'_> {
         )?;
         let detail = if let Some(Ok(c)) = checked {
             format!(
-                "OFFLINE   {} DEM   {} PHOTO   {} DECODED",
+                "{}   {} DEM   {} PHOTO   {} DECODED",
+                if c.used_base { "W/ BASE" } else { "OFFLINE" },
                 c.terrain,
                 c.imagery,
                 size(c.decoded_bytes)
@@ -314,8 +316,17 @@ impl Canvas<'_> {
             None => "EXTENT",
         };
         self.text(941., 521., 11., color, legend)?;
-        self.text(1033., 521., 11., AMBER, "GAP")?;
-        if !panel.forecast && !panel.vector && report.installed && missing.is_empty() {
+        self.text(
+            1033.,
+            521.,
+            11.,
+            AMBER,
+            if using_base { "BASE" } else { "GAP" },
+        )?;
+        if !panel.forecast
+            && !panel.vector
+            && (panel.base.is_some() || (report.installed && missing.is_empty()))
+        {
             self.button(
                 [894., 551., 183., 37.],
                 Control::CheckGround,
@@ -340,18 +351,20 @@ impl Canvas<'_> {
             .get(panel.selected)
             .map_or("ROUTE".into(), |(name, _)| title(name, 29));
         self.text(449., 194., 14., WHITE, &label)?;
-        self.button(
-            [836., 179., 112., 30.],
-            Control::Focus,
-            KEY,
-            if panel.focus { "FIT VIEW" } else { "ZOOM IN" },
-        )?;
-        self.button(
-            [958., 179., 119., 30.],
-            Control::Map(false),
-            ACTIVE,
-            "MANAGE",
-        )?;
+        if !panel.entries.is_empty() {
+            self.button(
+                [836., 179., 112., 30.],
+                Control::Focus,
+                KEY,
+                if panel.focus { "FIT VIEW" } else { "ZOOM IN" },
+            )?;
+            self.button(
+                [958., 179., 119., 30.],
+                Control::Map(false),
+                ACTIVE,
+                "MANAGE",
+            )?;
+        }
         let Some(projection) = Projection::for_panel(panel) else {
             return self.text(451., 256., 12., MUTED, "NO SIGNED FOOTPRINTS");
         };

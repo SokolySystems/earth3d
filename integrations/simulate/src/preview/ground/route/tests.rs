@@ -147,3 +147,23 @@ fn terminal_detail_is_bounded_and_tracks_the_short_arc_at_the_date_line() {
     assert!(samples.iter().all(|[lon, _]| lon.abs() > 179.98));
     assert!(samples[0][0] > 179.99 && samples[1][0] < -179.98);
 }
+
+#[test]
+fn world_only_loads_ancestors_on_the_track_even_with_a_large_budget() {
+    let mut world = pack(-180., 180.);
+    world.bounds = earth3d_core::tile_bounds(0, 0, 0);
+    for layer in &mut world.layers {
+        layer.min_zoom = 0;
+        layer.max_zoom = 6;
+    }
+    let focus = [[-73.778, 40.641]];
+    let (plan, used) = allocate(&[world], 128 << 20, &focus).unwrap();
+    assert!(used <= 12 << 20);
+    for layer in plan {
+        for zoom in 0..=6 {
+            let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.778, 40.641, zoom);
+            assert!(layer.contains_key(&TileId { zoom, x, y }));
+        }
+        assert_eq!(layer.keys().filter(|t| t.zoom == 3).count(), 1);
+    }
+}

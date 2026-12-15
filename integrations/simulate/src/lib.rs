@@ -9,9 +9,9 @@ mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
 pub use preview::{
-    BuildingFormat, Ground, GroundError, Landmark, LandmarkBudget, LandmarkError, LandmarkSet,
-    LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region, RouteCities,
-    RouteScenery, SceneWeather, SceneryBudget, SceneryPools, SceneryStats,
+    BaseEarth, BuildingFormat, Ground, GroundError, Landmark, LandmarkBudget, LandmarkError,
+    LandmarkSet, LandmarkStats, NativeOptions, NativeScenery, Preview, PreviewError, Region,
+    RouteCities, RouteScenery, SceneWeather, SceneryBudget, SceneryPools, SceneryStats,
 };
 pub use resources::{ResourceAccess, ResourceStep, WorldResources};
 pub use route::flight_resources_blocking;

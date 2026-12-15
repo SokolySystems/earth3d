@@ -8,7 +8,7 @@ use earth3d_publish::{
     },
 };
 use earth3d_simulate::{
-    ResourceAccess,
+    BaseEarth, ResourceAccess,
     panel::{PanelJob, PanelSnapshot, ResourcePanel},
 };
 use sim_render::{DirectVectorDraw, FrameOutcome, Renderer};
@@ -234,9 +234,15 @@ fn main() -> Result<(), Failure> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .thread_name("world-resources")
         .build()?;
+    let mut ui = ResourcePanel::default();
+    if let Some(path) = env::var_os("SIMULATE_BASE_EARTH") {
+        let trust = env::var_os("SIMULATE_BASE_TRUST")
+            .ok_or("set SIMULATE_BASE_TRUST for the Earth bundle")?;
+        ui = ui.with_base_earth(BaseEarth::open_blocking(path.as_ref(), trust.as_ref())?);
+    }
     let mut app = App {
         config,
-        ui: ResourcePanel::default(),
+        ui,
         surface: None,
         cursor: None,
         proxy: events.create_proxy(),
