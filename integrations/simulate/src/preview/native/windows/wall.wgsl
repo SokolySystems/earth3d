@@ -1,5 +1,5 @@
 // Compiled alongside MapLibre's projection and mesh vertex functions.
-@group(1) @binding(0) var<uniform> city: vec4<f32>;
+@group(1) @binding(3) var<uniform> city: vec4<f32>;
 
 struct Wall {
     @location(0) @interpolate(flat) color: vec4<f32>,

@@ -99,6 +99,15 @@ fn sample(map: &mut NativeScenery, gpu: &HostGpu, phase: Phase, first: u64) -> S
     Sample { pixels, data }
 }
 
+fn native_tier() -> CockpitDeviceTier {
+    match std::env::var("SIMULATE_NATIVE_TIER").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("desktop") => CockpitDeviceTier::Desktop,
+        Ok("handheld") => CockpitDeviceTier::Handheld,
+        Ok("browser") => CockpitDeviceTier::Browser,
+        _ => panic!("SIMULATE_NATIVE_TIER must be desktop, handheld or browser"),
+    }
+}
+
 fn run(
     gpu: &HostGpu,
     region: &Region,
@@ -116,7 +125,7 @@ fn run(
             [640, 360],
             scenery,
             NativeOptions {
-                tier: CockpitDeviceTier::Desktop,
+                tier: native_tier(),
                 preferred: requested,
                 budget: budget.clone(),
             },
@@ -139,8 +148,8 @@ fn run(
         first += phase.frames();
     }
     let stats = budget.stats();
-    let emission = (format == BuildingFormat::Mlt)
-        .then(|| compare_emission(&mut map, gpu, &samples, first, out));
+    let emission = (format == BuildingFormat::Mlt || label == "mvt")
+        .then(|| compare_emission(&mut map, gpu, &samples, first, out, label));
     drop(map);
     assert_eq!(stats.failed, 0);
     assert!(stats.peak_reads <= 2 && stats.peak_bytes <= budget.capacity_bytes() as usize);
@@ -169,6 +178,7 @@ fn compare_emission(
     lit: &[Sample],
     mut first: u64,
     out: &Path,
+    label: &str,
 ) -> Value {
     map.set_window_lights(false);
     let mut report = json!({});
@@ -177,7 +187,11 @@ fn compare_emission(
         let ambient = sample(map, gpu, phase, first);
         first += phase.frames();
         image::save_buffer(
-            out.join(format!("ambient-{}.png", phase.name())),
+            out.join(format!(
+                "{}ambient-{}.png",
+                if label == "mvt" { "mvt-" } else { "" },
+                phase.name()
+            )),
             &ambient.pixels,
             640,
             360,
@@ -259,7 +273,7 @@ fn native_building_comparison() {
     let ratios = [night_ratio(&vectors, &blank), night_ratio(&meshes, &blank)];
     let drift =
         [&vectors, &meshes, &blank].map(|frames| difference(&frames[0].pixels, &frames[4].pixels));
-    let report = json!({"ground":ground,
+    let report = json!({"ground":ground,"tier":format!("{:?}", native_tier()),
         "return_drift":{"mvt":drift[0],"mesh_request":drift[1],"control":drift[2]},"night_to_day_rgb":{"mvt":ratios[0],"mesh_request":ratios[1]},
         "release":region.release_id(),"attribution":region.attribution(),
         "adapter":gpu.adapter.get_info().name,"viewport":[640,360],"simulation_hz":60,
@@ -272,7 +286,7 @@ fn native_building_comparison() {
     assert!(ratios.iter().all(|r| (0.0..0.6).contains(r)), "{ratios:?}");
     if ground["source"] == "pmtiles" {
         assert!(drift.iter().all(|v| *v < 1000), "return drift: {drift:?}");
-        assert_eq!(mvt["phases"][4]["reads"], 0);
+        verify_vector_cache(&mvt);
     }
     assert_eq!(control["archive"]["reads"], 0);
     assert!(mvt["archive"]["reads"].as_u64().unwrap() > 0);
@@ -289,26 +303,63 @@ fn native_building_comparison() {
     for field in ["mvt_visible", "mlt_visible"] {
         assert_eq!(comparisons[3][field], 0);
     }
-    let require_windows = std::env::var_os("SIMULATE_REQUIRE_WINDOWS").is_some();
-    if mlt["selected"] == "Mlt" {
-        verify_emission(
-            &mlt["emission"],
-            require_windows,
-            ground["source"] == "pmtiles",
-        );
-        verify_mesh_uploads(&mlt, ground["source"] == "pmtiles");
-        assert!(comparisons[0]["different"].as_u64().unwrap() > 1000);
+    verify_formats(&mvt, &mlt, &comparisons, ground["source"] == "pmtiles");
+}
+
+fn verify_vector_cache(mvt: &Value) {
+    let phases = &mvt["phases"];
+    let returned = &phases[4];
+    if native_tier() == CockpitDeviceTier::Desktop {
+        assert_eq!(returned["reads"], 0);
     } else {
-        assert!(!require_windows, "window test requires MLT");
-        assert!(comparisons[0]["different"].as_u64().unwrap() < 1000);
+        // Both constrained tiers put MapLibre under low memory pressure. An
+        // out-of-coverage excursion may evict buildings, but coming back must
+        // cost no more archive I/O than a single cold load of the same view.
+        for field in ["bytes", "reads"] {
+            assert!(
+                returned[field].as_u64().unwrap() <= phases[0][field].as_u64().unwrap(),
+                "{returned}"
+            );
+        }
+    }
+    for i in [5, 6] {
+        assert_eq!(phases[i]["reads"], 0);
+        assert!(phases[i]["upload_bytes"].as_u64().unwrap() < 1 << 20);
     }
 }
 
-fn verify_emission(report: &Value, required: bool, pinned: bool) {
+fn verify_formats(mvt: &Value, mlt: &Value, comparisons: &[Value], pinned: bool) {
+    let first = &comparisons[0];
+    let require_windows = std::env::var_os("SIMULATE_REQUIRE_WINDOWS").is_some();
+    let vector_windows = std::env::var_os("SIMULATE_REQUIRE_VECTOR_WINDOWS").is_some();
+    verify_emission(mvt, vector_windows, pinned);
+    if mlt["selected"] == "Mlt" {
+        verify_emission(mlt, require_windows, pinned);
+        verify_mesh_uploads(mlt, pinned);
+        assert!(first["different"].as_u64().unwrap() > 1000);
+    } else {
+        assert!(!require_windows, "mesh window test requires MLT");
+        assert!(comparisons[6]["different"].as_u64().unwrap() < 1000);
+        assert!(first["different"].as_u64().unwrap() < 1000);
+    }
+}
+
+fn verify_emission(run: &Value, required: bool, pinned: bool) {
+    let report = &run["emission"];
     let brighter = |phase: &str| report[phase]["brighter_pixels"].as_u64().unwrap();
     if required {
         assert!(brighter("night") > 1000 && brighter("night") > brighter("dusk"));
         assert!(brighter("dusk") > 0);
+        let night = &run["phases"][6];
+        let ambient = &report["night"]["ambient"];
+        assert_eq!(night["peak_draws"], ambient["peak_draws"]);
+        if pinned {
+            assert_eq!(night["reads"], 0);
+            assert_eq!(
+                night["upload_bytes"].as_u64().unwrap(),
+                ambient["upload_bytes"].as_u64().unwrap() + 16
+            );
+        }
     }
     if pinned {
         assert_eq!(brighter("return"), 0);

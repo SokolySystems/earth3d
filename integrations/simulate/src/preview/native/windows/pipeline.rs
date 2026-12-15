@@ -1,15 +1,14 @@
-//! Use the renderer's own mesh layout, projection and surface shading functions.
+//! Use the renderer's own geometry layouts, projection and surface shading functions.
 use super::*;
 use maplibre::render::{
     resource::{RenderPipeline, TilePipeline, TilePipelineOptions},
-    shaders::{MeshPass, MeshShader},
+    shaders::{
+        ExtrusionPass, FillExtrusionCompactShader, FillExtrusionShader, MeshPass, MeshShader,
+        ShaderLayerMetadata,
+    },
 };
 
-pub(super) fn create(
-    renderer: &Renderer,
-    projection: &ProjectionGpuResources,
-    [x, y, scale]: [f32; 3],
-) -> Material {
+pub(super) fn create(renderer: &Renderer, [x, y, scale]: [f32; 3]) -> Material {
     let device = &renderer.device;
     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("earth3d facade origin and daylight"),
@@ -24,7 +23,7 @@ pub(super) fn create(
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("earth3d facade layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
+            binding: 3,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
@@ -38,52 +37,35 @@ pub(super) fn create(
         label: Some("earth3d facade uniforms"),
         layout: &layout,
         entries: &[wgpu::BindGroupEntry {
-            binding: 0,
+            binding: 3,
             resource: uniform.as_entire_binding(),
         }],
     });
-    let pipeline = compile(renderer, projection, &layout);
+
     Material {
-        pipeline,
+        layout,
+        pipelines: Default::default(),
         uniform,
         group,
         parameters,
     }
 }
 
-fn compile(
+pub(super) fn compile(
     renderer: &Renderer,
     projection: &ProjectionGpuResources,
     layout: &wgpu::BindGroupLayout,
+    kind: Surface,
 ) -> wgpu::RenderPipeline {
     let device = &renderer.device;
     let surface = &renderer.resources.surface;
-    let shader = MeshShader {
-        format: surface.surface_format(),
-        pass: MeshPass::Opaque,
+    let format = surface.surface_format();
+    let state = descriptor(renderer, kind, format);
+    let (vertex_code, fragment_code) = if kind == Surface::Mesh {
+        (include_str!("wall.wgsl"), include_str!("mesh.wgsl"))
+    } else {
+        (include_str!("extrusion.wgsl"), include_str!("vector.wgsl"))
     };
-    let options = TilePipelineOptions {
-        depth_stencil_enabled: true,
-        update_stencil: false,
-        debug_stencil: true,
-        wireframe: false,
-        multisampling: surface.is_multisampling_supported(renderer.settings.msaa),
-        textured: false,
-    };
-    let mut state = TilePipeline::new(
-        "earth3d windows".into(),
-        renderer.settings,
-        shader.describe_vertex_for_globe(true),
-        shader.describe_fragment_for_globe(true),
-        options,
-    )
-    .with_depth_write()
-    .describe_render_pipeline();
-    state.primitive.cull_mode = None;
-    if let Some(depth) = &mut state.depth_stencil {
-        depth.depth_compare = Some(wgpu::CompareFunction::GreaterEqual);
-        depth.stencil = wgpu::StencilState::default();
-    }
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("earth3d window bindings"),
         bind_group_layouts: &[Some(projection.as_ref()), Some(layout)],
@@ -95,8 +77,11 @@ fn compile(
             source: wgpu::ShaderSource::Wgsl(format!("{base}\n{extension}").into()),
         })
     };
-    let vertex = module(state.vertex.source, include_str!("wall.wgsl"));
-    let fragment = module(state.fragment.source, include_str!("emission.wgsl"));
+    let vertex = module(state.vertex.source, vertex_code);
+    let fragment = module(
+        state.fragment.source,
+        &format!("{}\n{}", include_str!("emission.wgsl"), fragment_code),
+    );
     let buffers: Vec<_> = state
         .vertex
         .buffers
@@ -114,7 +99,11 @@ fn compile(
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &vertex,
-            entry_point: Some("facade_vertex"),
+            entry_point: Some(if kind == Surface::Compact {
+                "compact_facade_vertex"
+            } else {
+                "facade_vertex"
+            }),
             buffers: &buffers,
             compilation_options: Default::default(),
         },
@@ -130,4 +119,97 @@ fn compile(
         multiview_mask: None,
         cache: None,
     })
+}
+
+fn descriptor(
+    renderer: &Renderer,
+    kind: Surface,
+    format: wgpu::TextureFormat,
+) -> maplibre::render::resource::RenderPipelineDescriptor {
+    let surface = &renderer.resources.surface;
+    let (mut vertex, fragment) = match kind {
+        Surface::Mesh => {
+            let shader = MeshShader {
+                format,
+                pass: MeshPass::Opaque,
+            };
+            (
+                shader.describe_vertex_for_globe(true),
+                shader.describe_fragment_for_globe(true),
+            )
+        }
+        Surface::Compact => {
+            let shader = FillExtrusionCompactShader {
+                format,
+                pass: ExtrusionPass::Color,
+            };
+            (
+                shader.describe_vertex_for_globe(true),
+                shader.describe_fragment_for_globe(true),
+            )
+        }
+        Surface::Uniform | Surface::Vector => {
+            let shader = FillExtrusionShader {
+                format,
+                pass: ExtrusionPass::Color,
+            };
+            (
+                shader.describe_vertex_for_globe(true),
+                shader.describe_fragment_for_globe(true),
+            )
+        }
+    };
+    if kind == Surface::Uniform
+        && let [_, _, layer, ..] = vertex.buffers.as_mut_slice()
+    {
+        layer.attributes.push(wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            shader_location: 8,
+            offset: std::mem::offset_of!(ShaderLayerMetadata, uniform_color) as u64,
+        });
+        vertex.buffers.truncate(3);
+    }
+    let options = TilePipelineOptions {
+        depth_stencil_enabled: true,
+        update_stencil: false,
+        debug_stencil: true,
+        wireframe: false,
+        multisampling: surface.is_multisampling_supported(renderer.settings.msaa),
+        textured: false,
+    };
+    let mut state = TilePipeline::new(
+        "earth3d windows".into(),
+        renderer.settings,
+        vertex,
+        fragment,
+        options,
+    )
+    .with_depth_write()
+    .describe_render_pipeline();
+    state.primitive.cull_mode = None;
+    if let Some(depth) = &mut state.depth_stencil {
+        configure_depth(depth, kind);
+    }
+    state
+}
+
+fn configure_depth(depth: &mut wgpu::DepthStencilState, kind: Surface) {
+    depth.depth_compare = Some(wgpu::CompareFunction::GreaterEqual);
+    depth.stencil = wgpu::StencilState::default();
+    if kind != Surface::Mesh {
+        // Keep MapLibre's depth prepass. The high stencil bit covers
+        // overlapping extrusions once, leaving the tile mask untouched.
+        depth.depth_write_enabled = Some(false);
+        let mark = wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::Equal,
+            pass_op: wgpu::StencilOperation::Invert,
+            ..Default::default()
+        };
+        depth.stencil = wgpu::StencilState {
+            front: mark,
+            back: mark,
+            read_mask: 0x80,
+            write_mask: 0x80,
+        };
+    }
 }

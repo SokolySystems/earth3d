@@ -145,7 +145,7 @@ impl Region {
         self.map.verified().id()
     }
 
-    fn style(&self, endpoints: &SceneryEndpoints) -> Result<Style, PreviewError> {
+    fn style(&self, endpoints: &SceneryEndpoints, buildings: Value) -> Result<Style, PreviewError> {
         let mut style = truth_real_world_style(endpoints)?;
         let mut source = self.source.clone();
         // Align footprint and DEM boundaries. Finer footprint tiles can
@@ -165,7 +165,7 @@ impl Region {
             fields.insert("maxzoom".into(), zoom.into());
         }
         style.add_source("earth3d", serde_json::from_value(source)?)?;
-        style.add_layer(self.layer.clone(), None)?;
+        style.add_layer(buildings, None)?;
         Ok(style)
     }
 
@@ -223,7 +223,12 @@ impl Region {
             otw_depth_readout: false,
             ..TruthSceneConfig::default()
         };
-        let mut scene = TruthSceneMap::new(&runtime, self.style(&endpoints)?, config, aircraft)?;
+        let mut scene = TruthSceneMap::new(
+            &runtime,
+            self.style(&endpoints, self.layer.clone())?,
+            config,
+            aircraft,
+        )?;
         scene.supply_dem_synchronously(&scenery)?;
         scene.supply_ortho_synchronously(&scenery)?;
         Ok(Preview { scene, budget })

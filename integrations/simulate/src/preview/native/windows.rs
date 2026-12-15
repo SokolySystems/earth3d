@@ -1,4 +1,4 @@
-//! Shade opaque building meshes in their original MapLibre draw. Keep its
+//! Shade opaque walls in their original MapLibre draw. Keep its
 //! tile selection, vertex buffers, clipping, depth and upload accounting.
 
 mod pipeline;
@@ -19,16 +19,24 @@ use maplibre::{
     },
     schedule::{RenderStageLabel, Schedule, system::SystemResult},
     tcs::world::World,
+    vector::{IndexEntry, VectorBufferPool},
 };
 use std::rc::Rc;
 
 pub(super) struct Facades(pub(super) [f64; 4]);
 
 struct Material {
-    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    pipelines: [Option<wgpu::RenderPipeline>; 4],
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     parameters: [f32; 4],
+}
+
+impl Material {
+    fn pipeline(&self, kind: Surface) -> Option<&wgpu::RenderPipeline> {
+        self.pipelines.get(kind as usize)?.as_ref()
+    }
 }
 
 impl Plugin<HeadlessEnvironment> for Facades {
@@ -59,25 +67,100 @@ fn anchor([w, s, e, n]: [f64; 4]) -> [f32; 3] {
     ]
 }
 
+pub(super) fn paint() -> serde_json::Value {
+    serde_json::json!([
+        "to-color",
+        [
+            "concat",
+            ["get", "facade_rgb"],
+            ["coalesce", ["get", "window_v1"], "ff"]
+        ],
+        "#9aa4b2"
+    ])
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Mesh,
+    Vector,
+    Uniform,
+    Compact,
+}
+
+fn surface(world: &World, item: &LayerItem) -> Option<&'static Surface> {
+    match item.draw_kind {
+        LayerDrawKind::MeshOpaque if item.style_layer.as_str() == "buildings-meshes" => {
+            Some(&Surface::Mesh)
+        }
+        LayerDrawKind::ExtrusionColor if item.style_layer.as_str() == "buildings" => {
+            let Initialized(pool) = world.resources.get::<Eventually<VectorBufferPool>>()? else {
+                return None;
+            };
+            let entry =
+                pool.as_ref()
+                    .resolve_entry(item.tile.coords, item.style_layer, item.entry_slot)?;
+            Some(if entry.is_compact_extrusion() {
+                &Surface::Compact
+            } else if entry.is_uniform_feature_metadata() {
+                &Surface::Uniform
+            } else {
+                &Surface::Vector
+            })
+        }
+        _ => None,
+    }
+}
+
 fn queue(ctx: &mut MapContext, origin: [f32; 3], items: &mut Vec<LayerItem>) -> SystemResult {
-    let resources = &mut ctx.world.resources;
+    let resources = &ctx.world.resources;
     let Some(phase) = resources.get::<RenderPhase<LayerItem>>() else {
         return Ok(());
     };
-    if !phase
-        .as_ref()
-        .iter()
-        .any(|it| it.draw_kind == LayerDrawKind::MeshOpaque)
-    {
+    // The extrusion color pass must stay between the depth pass and stencil clear.
+    items.clear();
+    let mut needed = [None; 4];
+    for (index, item) in phase.as_ref().iter().enumerate() {
+        let Some(kind) = surface(&ctx.world, item) else {
+            continue;
+        };
+        if let Some(slot) = needed.get_mut(*kind as usize) {
+            *slot = Some(*kind);
+        }
+        if items.is_empty() {
+            items.extend_from_slice(phase.as_ref());
+        }
+        if let Some(replacement) = items.get_mut(index) {
+            replacement.draw_function = kind;
+            replacement.draw_kind = LayerDrawKind::Other;
+        }
+    }
+    if items.is_empty() {
         return Ok(());
     }
+    let resources = &mut ctx.world.resources;
     if resources.get::<Material>().is_none() {
-        let Some(Initialized(projection)) = resources.get::<Eventually<ProjectionGpuResources>>()
-        else {
+        resources.insert(pipeline::create(&ctx.renderer, origin));
+    }
+    for kind in needed.into_iter().flatten() {
+        if resources
+            .get::<Material>()
+            .is_some_and(|m| m.pipeline(kind).is_some())
+        {
+            continue;
+        }
+        let (Some(Initialized(projection)), Some(material)) = (
+            resources.get::<Eventually<ProjectionGpuResources>>(),
+            resources.get::<Material>(),
+        ) else {
             return Ok(());
         };
-        let material = pipeline::create(&ctx.renderer, projection, origin);
-        resources.insert(material);
+        let compiled = pipeline::compile(&ctx.renderer, projection, &material.layout, kind);
+        if let Some(slot) = resources
+            .get_mut::<Material>()
+            .and_then(|m| m.pipelines.get_mut(kind as usize))
+        {
+            *slot = Some(compiled);
+        }
     }
     let strength = ctx
         .style
@@ -95,45 +178,69 @@ fn queue(ctx: &mut MapContext, origin: [f32; 3], items: &mut Vec<LayerItem>) -> 
         );
     }
     if let Some(phase) = resources.get_mut::<RenderPhase<LayerItem>>() {
-        items.clear();
-        phase.retain(|item| {
-            if item.draw_kind != LayerDrawKind::MeshOpaque {
-                return true;
-            }
-            items.push(LayerItem {
-                draw_function: &Building,
-                draw_kind: LayerDrawKind::Other,
-                ..*item
-            });
-            false
-        });
+        phase.clear();
         phase.extend_from_slice(items);
     }
     Ok(())
 }
 
-struct Building;
-impl Draw<LayerItem> for Building {
+enum Geometry<'a> {
+    Mesh(&'a MeshBufferPool),
+    Vector(&'a VectorBufferPool),
+}
+
+impl<'a> Geometry<'a> {
+    fn entry(&self, item: &LayerItem) -> Option<&'a IndexEntry> {
+        let index = match self {
+            Self::Mesh(pool) => (*pool).as_ref(),
+            Self::Vector(pool) => (*pool).as_ref(),
+        };
+        index.resolve_entry(item.tile.coords, item.style_layer, item.entry_slot)
+    }
+    fn bind(
+        &self,
+        pass: &mut TrackedRenderPass<'a>,
+        entry: &'a IndexEntry,
+        kind: Surface,
+    ) -> (u32, i32) {
+        let feature = matches!(kind, Surface::Vector | Surface::Mesh).then_some(3);
+        let (indices, metadata) = match self {
+            Self::Mesh(pool) => (
+                pool.bind_layer(pass, entry, (feature, false)),
+                pool.metadata_for(entry),
+            ),
+            Self::Vector(pool) => (
+                pool.bind_layer(pass, entry, (feature, false)),
+                pool.metadata_for(entry),
+            ),
+        };
+        pass.set_vertex_buffer(2, metadata.slice(entry.layer_metadata_buffer_range()));
+        indices
+    }
+}
+
+impl Draw<LayerItem> for Surface {
     fn draw<'w>(&self, pass: &mut TrackedRenderPass<'w>, world: &'w World, item: &LayerItem) {
         let r = &world.resources;
-        let (
-            Some(material),
-            Some(Initialized(pool)),
-            Some(Initialized(pattern)),
-            Some(Initialized(projection)),
-        ) = (
+        let geometry = if *self == Self::Mesh {
+            let Some(Initialized(pool)) = r.get::<Eventually<MeshBufferPool>>() else {
+                return;
+            };
+            Geometry::Mesh(pool)
+        } else {
+            let Some(Initialized(pool)) = r.get::<Eventually<VectorBufferPool>>() else {
+                return;
+            };
+            Geometry::Vector(pool)
+        };
+        let (Some(material), Some(Initialized(pattern)), Some(Initialized(projection))) = (
             r.get::<Material>(),
-            r.get::<Eventually<MeshBufferPool>>(),
             r.get::<Eventually<WgpuTileViewPattern>>(),
             r.get::<Eventually<ProjectionGpuResources>>(),
-        )
-        else {
+        ) else {
             return;
         };
-        let Some(entry) =
-            pool.as_ref()
-                .resolve_entry(item.tile.coords, item.style_layer, item.entry_slot)
-        else {
+        let (Some(entry), Some(pipeline)) = (geometry.entry(item), material.pipeline(*self)) else {
             return;
         };
         let Some(instance) = item.source_shape.buffer_range() else {
@@ -147,16 +254,14 @@ impl Draw<LayerItem> for Building {
         if range.is_empty() {
             return;
         }
-        pass.set_pipeline(&material.pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, projection.bind_group_for(item.projection), &[]);
         pass.set_bind_group(1, &material.group, &[]);
-        let (first, base) = pool.bind_layer(pass, entry, (Some(3), false));
+        if *self != Self::Mesh {
+            pass.set_stencil_reference(u32::from(item.source_shape.stencil_reference()));
+        }
+        let (first, base) = geometry.bind(pass, entry, *self);
         pass.set_vertex_buffer(1, pattern.buffer().slice(instance));
-        pass.set_vertex_buffer(
-            2,
-            pool.metadata_for(entry)
-                .slice(entry.layer_metadata_buffer_range()),
-        );
         pass.draw_indexed(first + range.start..first + range.end, base, 0..1);
     }
 }

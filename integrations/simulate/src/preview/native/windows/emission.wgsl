@@ -1,5 +1,5 @@
-// Compiled alongside MapLibre's mesh lighting function.
-@group(1) @binding(0) var<uniform> city: vec4<f32>;
+// Binding 0 through 2 belong to MapLibre extrusion patterns.
+@group(1) @binding(3) var<uniform> city: vec4<f32>;
 
 fn random_cell(cell: vec2<f32>, seed: f32) -> f32 {
     var p = fract(vec3<f32>(cell, seed) * vec3<f32>(0.1031, 0.1030, 0.0973));
@@ -38,21 +38,4 @@ fn windows(meters: vec3<f32>, normal: vec3<f32>, code: f32) -> vec3<f32> {
     let wall = 1.0 - smoothstep(0.12,0.4,abs(normal.z));
     let light = mix(lit,average,smoothstep(0.38,1.1,footprint));
     return select(vec3<f32>(0.0), light * wall * city.w, emissive);
-}
-
-@fragment
-fn facade_fragment(
-    @builtin(front_facing) front: bool,
-    @location(0) @interpolate(flat) color: vec4<f32>, @location(1) normal: vec3<f32>,
-    @location(2) @interpolate(flat) sun: vec4<f32>,
-    @location(3) @interpolate(flat) light: vec3<f32>,
-    @location(4) horizon: f32, @location(5) meters: vec3<f32>,
-) -> Output {
-    let base = shade_mesh_fragment(vec4<f32>(color.rgb, 1.0),normal,sun,light,front);
-    var emission = vec3<f32>(0.0);
-    if city.w > 0.0 {
-        emission = windows(meters,normal,round(color.a*255.0));
-    }
-    if horizon < 0.0 { discard; }
-    return Output(vec4<f32>(base.rgb + emission,base.a));
 }

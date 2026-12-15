@@ -75,13 +75,38 @@ impl Region {
         Ok(BuildingFormat::Mvt)
     }
 
+    // The custom shader owns color alpha only for our opaque building layer.
+    // Leave generic styles and the simulator's independent truth map alone.
+    fn has_vector_windows(&self) -> bool {
+        self.layer.get("id").and_then(Value::as_str) == Some("buildings")
+            && self
+                .layer
+                .get("paint")
+                .and_then(|paint| paint.get("fill-extrusion-opacity"))
+                .and_then(Value::as_f64)
+                == Some(1.0)
+            && self
+                .map
+                .verified()
+                .manifest()
+                .vector_layers
+                .iter()
+                .any(|l| l.id == "buildings" && l.fields.iter().any(|f| f.name == "window_v1"))
+    }
+
     fn native_style(
         &self,
         format: BuildingFormat,
         endpoints: &SceneryEndpoints,
     ) -> Result<(Style, String), PreviewError> {
         if format == BuildingFormat::Mvt {
-            return Ok((self.style(endpoints)?, self.archive.clone()));
+            let mut layer = self.layer.clone();
+            if self.has_vector_windows()
+                && let Some(fields) = layer.get_mut("paint").and_then(Value::as_object_mut)
+            {
+                fields.insert("fill-extrusion-color".into(), windows::paint());
+            }
+            return Ok((self.style(endpoints, layer)?, self.archive.clone()));
         }
         let (archive, profile) = self.mesh.as_ref().ok_or_else(|| {
             PreviewError::Buildings(self.map.verified().manifest().region_id.clone())
@@ -100,7 +125,7 @@ impl Region {
                 "id":"buildings-meshes","type":"mesh","source":"earth3d","source-layer":"landmarks",
                 "paint":{"mesh-color":["match",["get","part"],"roof",
                     ["to-color",["get","roof_rgb"],"#8a9199"],
-                    "wall", ["to-color",["concat",["get","facade_rgb"],["coalesce",["get","window_v1"],"ff"]], "#9aa4b2"],
+                    "wall", windows::paint(),
                     ["to-color",["get","facade_rgb"],"#9aa4b2"]]}
             }),
             None,
@@ -151,6 +176,7 @@ impl Region {
                 format,
                 pinned_dem.then(|| scenery.clone()),
                 self.map.verified().manifest().bounds,
+                self.has_vector_windows(),
             ),
         )
         .map_err(|source| MapAdapterError::Assemble { source })?;
@@ -195,6 +221,7 @@ fn plugins(
     format: BuildingFormat,
     pinned_dem: Option<Arc<CatalogScenery>>,
     bounds: [f64; 4],
+    vector_windows: bool,
 ) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
@@ -210,6 +237,8 @@ fn plugins(
         list.push(Box::new(maplibre::mesh::MeshPlugin::<
             DefaultVectorTransferables,
         >::default()));
+    }
+    if format == BuildingFormat::Mlt || vector_windows {
         list.push(Box::new(windows::Facades(bounds)));
     }
     list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
@@ -234,7 +263,7 @@ impl NativeScenery {
         self.format
     }
 
-    /// Enable procedural lights on annotated MLT walls (enabled by default).
+    /// Enable procedural lights on annotated MVT or MLT walls (enabled by default).
     /// Switching them leaves ambient sunlight and ground shading unchanged.
     pub fn set_window_lights(&mut self, enabled: bool) {
         self.lighting.set_window_lights(enabled);
