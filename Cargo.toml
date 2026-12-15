@@ -8,6 +8,7 @@ members = [
     "crates/earth3d-pack",
     "crates/earth3d-publish",
     "crates/earth3d-cli",
+    "crates/earth3d-mirror",
 ]
 
 [workspace.package]

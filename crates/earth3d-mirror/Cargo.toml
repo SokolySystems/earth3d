@@ -1,0 +1,24 @@
+[package]
+name = "earth3d-mirror"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Opt-in read-only local mirror for signed earth3d offline maps"
+
+[dependencies]
+clap.workspace = true
+earth3d-core.workspace = true
+earth3d-publish = { workspace = true, features = ["lan"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde_json.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+
+[dev-dependencies]
+earth3d-pack.workspace = true
+ring = "0.17"
+
+[lints]
+workspace = true
