@@ -57,11 +57,10 @@ pub(super) fn compile(
     projection: &ProjectionGpuResources,
     layout: &wgpu::BindGroupLayout,
     kind: Surface,
+    mask: bool,
 ) -> wgpu::RenderPipeline {
     let device = &renderer.device;
-    let surface = &renderer.resources.surface;
-    let format = surface.surface_format();
-    let state = descriptor(renderer, kind, format);
+    let state = descriptor(renderer, kind, mask);
     let (vertex_code, fragment_code) = if kind == Surface::Mesh {
         (include_str!("wall.wgsl"), include_str!("mesh.wgsl"))
     } else if kind.lamp() {
@@ -87,7 +86,7 @@ pub(super) fn compile(
         module(
             state.fragment.source,
             &format!(
-                "@group(1) @binding(3) var<uniform> city: vec4<f32>;\n{}\n{}",
+                "const city_mask: bool = {mask};\n@group(1) @binding(3) var<uniform> city: vec4<f32>;\n{}\n{}",
                 EMISSION_WGSL, fragment_code
             ),
         )
@@ -131,12 +130,36 @@ pub(super) fn compile(
     })
 }
 
+// Lamp opacity modulates the fraction not already emitting, leaving the
+// renderer's color blend intact. Opaque walls replace both channels.
+pub(super) fn mask_blend(target: &mut wgpu::ColorTargetState, kind: Surface) {
+    if kind.lamp() {
+        target
+            .blend
+            .get_or_insert(wgpu::BlendState::ALPHA_BLENDING)
+            .alpha = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+    } else {
+        target.blend = None;
+    }
+}
+
+fn configure_mask(targets: &mut [Option<wgpu::ColorTargetState>], kind: Surface) {
+    for target in targets.iter_mut().flatten() {
+        mask_blend(target, kind);
+    }
+}
+
 fn descriptor(
     renderer: &Renderer,
     kind: Surface,
-    format: wgpu::TextureFormat,
+    mask: bool,
 ) -> maplibre::render::resource::RenderPipelineDescriptor {
     let surface = &renderer.resources.surface;
+    let format = surface.surface_format();
     let (mut vertex, fragment) = match kind {
         Surface::Lamp | Surface::UniformLamp => {
             let shader = CircleShader { format };
@@ -200,6 +223,9 @@ fn descriptor(
     )
     .with_depth_write()
     .describe_render_pipeline();
+    if mask {
+        configure_mask(&mut state.fragment.targets, kind);
+    }
     state.primitive.cull_mode = None;
     if let Some(depth) = &mut state.depth_stencil {
         configure_depth(depth, kind);

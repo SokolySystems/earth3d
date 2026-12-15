@@ -10,5 +10,7 @@ fn facade_fragment(
         emission = windows(meters, normal_code.xyz, round(normal_code.w * 255.0), city.w);
     }
     if horizon < 0.0 { discard; }
-    return Output(vec4<f32>(base.rgb + emission, base.a));
+    let peak = max(emission.r, max(emission.g, emission.b));
+    let alpha = select(base.a, 1.0 - clamp(peak, 0.0, 1.0), city_mask);
+    return Output(vec4<f32>(base.rgb + emission, alpha));
 }

@@ -37,6 +37,7 @@ pub struct Facades {
     vector: Option<StyleLayerId>,
     mesh: Option<StyleLayerId>,
     curbs: Option<StyleLayerId>,
+    emission_mask: bool,
 }
 
 impl Facades {
@@ -49,6 +50,7 @@ impl Facades {
             vector: None,
             mesh: None,
             curbs: None,
+            emission_mask: false,
         }
     }
 
@@ -70,6 +72,16 @@ impl Facades {
     #[must_use]
     pub fn with_curbs(mut self, id: &str) -> Self {
         self.curbs = Some(StyleLayerId::intern(id));
+        self
+    }
+
+    /// Reserve destination alpha for a host that relights an opaque scene.
+    /// The host must start with alpha one and recover the light weight as
+    /// `1 - alpha` before compositing. RGB remains the normal shaded result.
+    /// Leave this disabled on surfaces that need transparency.
+    #[must_use]
+    pub fn with_emission_mask(mut self) -> Self {
+        self.emission_mask = true;
         self
     }
 
@@ -246,7 +258,13 @@ fn queue(
         ) else {
             return Ok(());
         };
-        let compiled = pipeline::compile(&ctx.renderer, projection, &material.layout, kind);
+        let compiled = pipeline::compile(
+            &ctx.renderer,
+            projection,
+            &material.layout,
+            kind,
+            layers.emission_mask,
+        );
         if let Some(slot) = resources
             .get_mut::<Material>()
             .and_then(|m| m.pipelines.get_mut(kind as usize))
