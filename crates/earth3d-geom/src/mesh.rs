@@ -1,12 +1,12 @@
 //! Local-ENU 3D building mesh generator (Y-up glTF convention: `[east, up, -north]`).
 
 use earth3d_core::{
-    BuildingRecord, FACADE_STYLE_LANDMARK_STONE, LonLat, MeshSurfaceKind, geodetic_to_enu,
-    style::default_facade_rgb,
+    BuildingRecord, FACADE_STYLE_LANDMARK_STONE, LonLat, MeshSurfaceKind, RoofShape,
+    geodetic_to_enu, style::default_facade_rgb,
 };
 use glam::Vec3;
 
-use crate::roof::append_roof_geometry;
+use crate::roof::{Skillion, append_roof_geometry};
 use crate::roof_details::append_rooftop_superstructures;
 
 /// Vertex alpha marker for sunlit Art Deco / Landmark sloped crowns and spires (`COLOR_0.a == 11`).
@@ -306,17 +306,21 @@ fn append_skirt_and_walls(
         append_wall_ring(
             ext_en,
             ground_y - rec.skirt_depth_m,
-            ground_y,
+            |_| ground_y,
             [68, 66, 64, 7],
             MeshSurfaceKind::Skirt,
             feature_id,
             mesh,
         );
     }
+    let peak = ground_y + rec.height_m;
+    let slope = (rec.roof_shape == RoofShape::Skillion && peak > eave_y + 0.05)
+        .then(|| Skillion::new(ext_en, rec.roof_direction_deg, eave_y, peak));
+    let top = |p| slope.as_ref().map_or(eave_y, |plane| plane.height(p));
     append_wall_ring(
         ext_en,
         base_y,
-        eave_y,
+        top,
         wall_rgba,
         MeshSurfaceKind::Wall,
         feature_id,
@@ -326,7 +330,7 @@ fn append_skirt_and_walls(
         append_wall_ring(
             hole,
             base_y,
-            eave_y,
+            top,
             wall_rgba,
             MeshSurfaceKind::Wall,
             feature_id,
@@ -339,17 +343,16 @@ fn append_skirt_and_walls(
 fn append_wall_ring(
     ring_en: &[[f32; 2]],
     y0: f32,
-    y1: f32,
+    top: impl Fn([f32; 2]) -> f32,
     rgba: [u8; 4],
     kind: MeshSurfaceKind,
     feature_id: u32,
     mesh: &mut BuildingMesh,
 ) {
-    if y1 <= y0 || ring_en.len() < 2 {
+    if ring_en.len() < 2 {
         return;
     }
     let ccw = ring_signed_area_en(ring_en) >= 0.0;
-    let v_top = y1 - y0;
     for (idx, p0) in ring_en.iter().enumerate() {
         let next = if idx.wrapping_add(1) == ring_en.len() {
             0
@@ -374,11 +377,13 @@ fn append_wall_ring(
         let Ok(base) = u32::try_from(mesh.positions.len()) else {
             return;
         };
+        let a = top(*p0);
+        let b = top(*p1);
         let quad = [
             ([p0[0], y0, -p0[1]], [0.0, 0.0]),
             ([p1[0], y0, -p1[1]], [seg_len, 0.0]),
-            ([p1[0], y1, -p1[1]], [seg_len, v_top]),
-            ([p0[0], y1, -p0[1]], [0.0, v_top]),
+            ([p1[0], b, -p1[1]], [seg_len, b - y0]),
+            ([p0[0], a, -p0[1]], [0.0, a - y0]),
         ];
         for (pos, uv) in quad {
             mesh.positions.push(pos);

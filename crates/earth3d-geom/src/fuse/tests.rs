@@ -182,3 +182,44 @@ fn any_lod2_source_suppresses_covered_footprints_of_every_tier() {
         "semantic class folded into the covering LoD2 parts"
     );
 }
+
+#[test]
+fn skillion_walls_reach_the_roof_around_the_outer_ring_and_courtyard() {
+    let mut part = base_rec("tower", SourceTier::Tier0Landmark, 326., false);
+    part.is_part = true;
+    part.roof_shape = RoofShape::Skillion;
+    part.roof_height_m = 130.4;
+    part.roof_direction_deg = Some(31.);
+    part.footprint
+        .interiors
+        .push(rect_footprint(-74.013, 40.713, 0.0001).exterior);
+    let (fused, _) = fuse_buildings(vec![part]);
+    let mesh = crate::generate_tile_mesh(&[&fused[0]], (-74.013, 40.713, 2.));
+    let mut roof = Vec::new();
+    let mut walls = Vec::new();
+    for (kind, tri) in mesh
+        .surface_kinds
+        .iter()
+        .zip(mesh.indices.as_chunks::<3>().0)
+    {
+        let corners = tri.map(|i| mesh.positions[i as usize]);
+        match kind {
+            MeshSurfaceKind::Wall => walls.extend(corners.into_iter().filter(|v| v[1] > 0.)),
+            MeshSurfaceKind::Roof => {
+                let normal = glam::Vec3::from(mesh.normals[tri[0] as usize]);
+                assert!(normal.is_normalized() && normal.y > 0.);
+                let [a, b, c] = corners.map(glam::Vec3::from);
+                assert!(normal.dot((b - a).cross(c - a).normalize()) > 0.999);
+                roof.extend(corners);
+            }
+            _ => {}
+        }
+    }
+    walls.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[2].total_cmp(&b[2])));
+    walls.dedup();
+    assert_eq!(walls.len(), 8);
+    assert!(roof.iter().any(|p| (p[1] - 326.).abs() < 0.001));
+    assert!(roof.iter().any(|p| (p[1] - 195.6).abs() < 0.001));
+    assert!(walls.iter().all(|p| roof.contains(p)));
+    assert!(roof.iter().all(|p| walls.contains(p)));
+}

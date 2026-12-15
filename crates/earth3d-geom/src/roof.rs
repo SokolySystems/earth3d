@@ -208,6 +208,47 @@ fn append_ridge_roof(
     }
 }
 
+// Evaluate the same plane at wall and cap vertices, including courtyard
+// boundaries. The outer footprint alone defines its extent.
+pub(crate) struct Skillion {
+    direction: Vec2,
+    min: f32,
+    span: f32,
+    eave: f32,
+    rise: f32,
+}
+
+impl Skillion {
+    pub(crate) fn new(ring: &[[f32; 2]], angle: Option<f32>, eave: f32, peak: f32) -> Self {
+        let (sin, cos) = angle.unwrap_or_default().to_radians().sin_cos();
+        let direction = Vec2::new(sin, cos);
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for &point in ring {
+            let d = Vec2::from(point).dot(direction);
+            min = min.min(d);
+            max = max.max(d);
+        }
+        Self {
+            direction,
+            min,
+            span: (max - min).max(0.001),
+            eave,
+            rise: peak - eave,
+        }
+    }
+
+    pub(crate) fn height(&self, point: [f32; 2]) -> f32 {
+        let t = (Vec2::from(point).dot(self.direction) - self.min) / self.span;
+        self.eave + self.rise * t.clamp(0.0, 1.0)
+    }
+
+    fn normal(&self) -> [f32; 3] {
+        let slope = self.direction * (self.rise / self.span);
+        Vec3::new(-slope.x, 1.0, slope.y).normalize().to_array()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn append_skillion_roof(
     ring_en: &[[f32; 2]],
@@ -219,16 +260,8 @@ fn append_skillion_roof(
     feature_id: u32,
     mesh: &mut BuildingMesh,
 ) {
-    let dir_rad = roof_dir_deg.unwrap_or(0.0).to_radians();
-    let slope_dir = Vec2::new(dir_rad.sin(), dir_rad.cos());
-    let mut min_d = f32::INFINITY;
-    let mut max_d = f32::NEG_INFINITY;
-    for &[e, n] in ring_en {
-        let d = Vec2::new(e, n).dot(slope_dir);
-        min_d = min_d.min(d);
-        max_d = max_d.max(d);
-    }
-    let span = (max_d - min_d).max(1.0);
+    let plane = Skillion::new(ring_en, roof_dir_deg, eave_y, peak_y);
+    let normal = plane.normal();
     let mut flat = Vec::with_capacity(ring_en.len() * 2);
     let mut hole_indices = Vec::with_capacity(holes_en.len());
     for pt in ring_en {
@@ -251,10 +284,8 @@ fn append_skillion_roof(
     for &[ef, nf] in flat.as_chunks::<2>().0 {
         let e = ef as f32;
         let n = nf as f32;
-        let t = ((Vec2::new(e, n).dot(slope_dir) - min_d) / span).clamp(0.0, 1.0);
-        let y = eave_y + (peak_y - eave_y) * t;
-        mesh.positions.push([e, y, -n]);
-        mesh.normals.push([0.0, 1.0, 0.0]);
+        mesh.positions.push([e, plane.height([e, n]), -n]);
+        mesh.normals.push(normal);
         mesh.colors.push(rgba);
         mesh.uvs.push([e * 0.1, n * 0.1]);
         mesh.feature_ids.push(feature_id);
