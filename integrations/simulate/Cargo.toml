@@ -18,6 +18,8 @@ mlt = ["maplibre/mlt"]
 fast-mvt = { version = "0.8", default-features = false, features = ["reader"] }
 glam = "0.33"
 gltf = { version = "1.4", default-features = false }
+indicate-instrument-scene = { git = "https://github.com/SokolySystems/Indicate", rev = "fdc64b85c741e4080327d24a422c6f6fd34118f1" }
+sim-indicate = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 sim-geo = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 earth3d-core = { path = "../../crates/earth3d-core" }
 pmtiles = { version = "0.28", default-features = false, features = ["iter"] }
@@ -35,6 +37,7 @@ tokio = { version = "1", features = ["rt", "sync"] }
 wgpu = "30"
 
 [dev-dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 tempfile = "3"
 geographiclib-rs = { version = "0.2.7", default-features = false }
 sim-core = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }

@@ -1,6 +1,7 @@
 //! Offline, visual-only earth3d previews on the native Simulate renderer.
 
 mod budget;
+pub mod panel;
 mod preview;
 mod resources;
 mod route;

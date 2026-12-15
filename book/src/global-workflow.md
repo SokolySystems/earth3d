@@ -155,4 +155,13 @@ The publisher base contains `<region>/release.json` and its archives. An admitte
 
 Use `library quota --bytes <n>` to limit archive bytes across applications. Allow room for staging updates. The limit excludes control files and filesystem overhead. Use `status --app <app>` to estimate which archive bytes would become eligible for purge. A region’s `exclusive_bytes` excludes files used by any other region or application. The app total counts each archive once across all its regions. `missing_objects` counts absent files only. Use `open` to verify integrity. Removal drops references. Explicit purge also discards paused transfers, and open readers may delay disk recovery.
 
+Run the Simulate resource panel from the repository root. Choose a region, select a layer set and press **Use local copy** to verify and reuse available archives. A missing layer leaves a queued request. **Remove** asks for confirmation and leaves files in the shared store.
+
+```bash
+SIMULATE_EARTH3D_ROOT=/path/to/library SIMULATE_EARTH3D_TRUST=/path/to/keys \
+  cargo run --manifest-path integrations/simulate/Cargo.toml --example world_resources
+```
+
+Set `SIMULATE_EARTH3D_INDEX` to a local directory of signed `<region>/release.json` files to list uninstalled regions. Pack sizes include reusable bytes. Set `SIMULATE_EARTH3D_PUBLISHER` to a publisher directory or HTTPS base to enable **Download**. Each click permits up to `SIMULATE_EARTH3D_TRANSFER_BYTES` archive bytes (default 64 MiB) plus release metadata. Retry a paused download to continue. A defined `SIMULATE_OFFLINE_SCENERY` disables publisher access.
+
 For native clients, create `earth3d_publish::library::Library::new(root, trust_dir)`. Call `open_blocking(app, region)` on an I/O worker once per map revision and share the returned `OpenMap`. Mount `documents()` at a local virtual origin, resolve exact archive paths with `archive_for_path`, and fill caller-owned buffers with `read_range_blocking(kind, offset, buffer)`. Display the attribution from `verified().manifest()`. Keep the snapshot for in-flight reads when switching revisions. The CLI equivalents `library open` and `library read` reopen and verify a selection per invocation.

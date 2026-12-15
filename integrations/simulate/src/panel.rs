@@ -1,0 +1,265 @@
+//! Offline scenery controls for a Simulate vector overlay. The host draws the
+//! panel and dispatches one returned job at a time to a blocking worker.
+
+mod paint;
+pub use paint::DrawError;
+#[cfg(test)]
+mod tests;
+
+use super::{ResourceAccess, WorldResources};
+use earth3d_publish::{
+    PublishError,
+    download::release::MapScope,
+    library::{AppStorage, Library, RegionOffer, RegionStorage, TierOffer},
+};
+use std::{collections::BTreeMap, path::Path};
+
+const PAGE: usize = 7;
+
+#[derive(Default)]
+struct Entry {
+    saved: Option<RegionStorage>,
+    tiers: Vec<TierOffer>,
+}
+
+impl Entry {
+    fn preferred(&self) -> Option<MapScope> {
+        self.saved
+            .as_ref()
+            .map(|s| s.interest.scope)
+            .or_else(|| self.tiers.first().map(|t| t.scope))
+    }
+}
+
+enum Request {
+    Inspect,
+    Apply(String, MapScope, bool),
+    Remove(String),
+}
+
+/// A single user operation. Does not retain publisher addresses or credentials.
+pub struct PanelJob(Request);
+
+/// Updated panel contents, ready to move from the I/O worker to the UI.
+pub struct PanelSnapshot {
+    status: AppStorage,
+    offers: Vec<RegionOffer>,
+    notice: Result<String, PublishError>,
+}
+
+impl PanelJob {
+    /// Read local metadata and apply at most one explicit change. The optional
+    /// local index contains signed releases. Only the Download control can use
+    /// publisher access, even if the host supplies it on every invocation.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the updated inventory cannot be read. Individual transfer errors
+    /// accompany a fresh snapshot so a queued tier remains visible.
+    pub fn run_blocking(
+        self,
+        library: &Library,
+        index: Option<&Path>,
+        access: ResourceAccess<'_>,
+    ) -> Result<PanelSnapshot, PublishError> {
+        let mut resources = WorldResources::load_blocking(library)?;
+        let notice = self.change_blocking(&mut resources, access);
+        Ok(PanelSnapshot {
+            status: resources.status_blocking()?,
+            offers: library.catalog_blocking(index)?,
+            notice,
+        })
+    }
+
+    fn change_blocking(
+        self,
+        resources: &mut WorldResources<'_>,
+        access: ResourceAccess<'_>,
+    ) -> Result<String, PublishError> {
+        let (region, tier, download) = match self.0 {
+            Request::Inspect => return Ok("SELECT A REGION AND A LAYER SET".into()),
+            Request::Remove(region) => {
+                resources.remove_blocking(&region)?;
+                return Ok("REMOVED FROM SIMULATE. ARCHIVES KEPT IN LIBRARY".into());
+            }
+            Request::Apply(region, tier, download) => (region, tier, download),
+        };
+        let access = if download {
+            access
+        } else {
+            ResourceAccess::Offline
+        };
+        if download && matches!(access, ResourceAccess::Offline) {
+            return Ok("DOWNLOAD PAUSED BY HOST".into());
+        }
+        resources.request_blocking(&region, tier)?;
+        let Some(step) = resources.step_blocking(access) else {
+            return Ok("NO QUEUED REQUEST".into());
+        };
+        let Some(update) = step.result? else {
+            return Ok("REQUEST REMOVED".into());
+        };
+        let Some(progress) = update.progress else {
+            return Ok("REQUEST SAVED. LAYERS NOT AVAILABLE LOCALLY".into());
+        };
+        Ok(match progress.next_bytes {
+            Some(bytes) => format!("PAUSED. NEXT PART NEEDS {bytes} BYTES"),
+            None => format!(
+                "INSTALLED AND VERIFIED. {} TRANSFERRED",
+                paint::size(progress.transferred_bytes)
+            ),
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Control {
+    Row(usize),
+    Previous,
+    Next,
+    Tier(MapScope),
+    Local,
+    Download,
+    Remove,
+    Cancel,
+    Reload,
+}
+
+struct Hit {
+    bounds: [f32; 4],
+    control: Control,
+}
+
+impl Hit {
+    fn contains(&self, [x, y]: [f32; 2]) -> bool {
+        let [left, top, w, h] = self.bounds;
+        (left..left + w).contains(&x) && (top..top + h).contains(&y)
+    }
+}
+
+/// Retained interaction state. Only committed subscriptions and explicit
+/// requests survive closing this view. No network work runs in the draw loop.
+#[derive(Default)]
+pub struct ResourcePanel {
+    entries: Vec<(String, Entry)>,
+    status: Option<AppStorage>,
+    selected: usize,
+    tier: Option<MapScope>,
+    confirm: bool,
+    busy: bool,
+    notice: String,
+    hits: Vec<Hit>,
+    vertices: Vec<sim_render::VectorVertex>,
+}
+
+impl ResourcePanel {
+    fn start(&mut self, request: Request) -> Option<PanelJob> {
+        if self.busy {
+            return None;
+        }
+        self.busy = true;
+        self.confirm = false;
+        self.hits.clear();
+        Some(PanelJob(request))
+    }
+
+    /// Load the panel on first display or after external library changes.
+    /// Returns None while a previous job is outstanding.
+    pub fn reload(&mut self) -> Option<PanelJob> {
+        self.start(Request::Inspect)
+    }
+
+    /// Apply the worker result. On failure, return the detailed error for
+    /// host diagnostics. The on-screen message never contains paths or URLs.
+    pub fn finish(&mut self, result: Result<PanelSnapshot, PublishError>) -> Option<PublishError> {
+        self.busy = false;
+        self.hits.clear();
+        let snapshot = match result {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                self.notice = "LIBRARY UNAVAILABLE. CHECK STORAGE AND RELOAD".into();
+                self.entries.clear();
+                self.status = None;
+                return Some(e);
+            }
+        };
+        let selected = self.entries.get(self.selected).map(|(id, _)| id);
+        let mut rows = BTreeMap::<String, Entry>::new();
+        let mut status = snapshot.status;
+        for row in status.regions.drain(..) {
+            let region = row.interest.region.clone();
+            rows.entry(region).or_default().saved = Some(row);
+        }
+        for offer in snapshot.offers {
+            rows.entry(offer.region).or_default().tiers = offer.tiers;
+        }
+        self.selected = rows
+            .keys()
+            .position(|s| Some(s) == selected)
+            .unwrap_or_default();
+        self.entries = rows.into_iter().collect();
+        self.status = Some(status);
+        self.choose(self.selected);
+        match snapshot.notice {
+            Ok(text) => {
+                self.notice = text;
+                None
+            }
+            Err(e) => {
+                self.notice = match &e {
+                    PublishError::Release(msg) if msg.contains("quota exceeded") => {
+                        "QUOTA EXCEEDED. SELECT A SMALLER LAYER SET"
+                    }
+                    _ => "CHANGE FAILED. CHECK SOURCE AND RETRY",
+                }
+                .into();
+                Some(e)
+            }
+        }
+    }
+
+    fn choose(&mut self, row: usize) {
+        self.selected = row;
+        self.tier = self.entries.get(row).and_then(|(_, e)| e.preferred());
+        self.confirm = false;
+    }
+
+    /// Whether moving the pointer changes the highlighted control. The host
+    /// can reuse the same vertex buffer for motion inside a single control.
+    #[must_use]
+    pub fn hover_changed(&self, old: Option<[f32; 2]>, new: Option<[f32; 2]>) -> bool {
+        self.hits
+            .iter()
+            .any(|h| old.is_some_and(|p| h.contains(p)) != new.is_some_and(|p| h.contains(p)))
+    }
+
+    /// Hit-test a primary click in the same physical pixels as the last draw.
+    /// Redraw after every click. Dispatch a returned job before calling finish.
+    pub fn click(&mut self, pixel: [f32; 2]) -> Option<PanelJob> {
+        let control = self.hits.iter().find(|h| h.contains(pixel))?.control;
+        self.hits.clear();
+        self.notice.clear();
+        match control {
+            Control::Reload => return self.reload(),
+            Control::Row(row) => self.choose(row),
+            Control::Next => self.choose((self.selected / PAGE + 1) * PAGE),
+            Control::Previous => self.choose((self.selected / PAGE).saturating_sub(1) * PAGE),
+            Control::Tier(tier) => self.tier = Some(tier),
+            Control::Remove if !self.confirm => self.confirm = true,
+            Control::Cancel => self.confirm = false,
+            Control::Remove => {
+                let (name, _) = self.entries.get(self.selected)?;
+                return self.start(Request::Remove(name.clone()));
+            }
+            Control::Local | Control::Download => {
+                let (name, _) = self.entries.get(self.selected)?;
+                return self.start(Request::Apply(
+                    name.clone(),
+                    self.tier?,
+                    control == Control::Download,
+                ));
+            }
+        }
+        None
+    }
+}
