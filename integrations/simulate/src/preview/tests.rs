@@ -129,6 +129,7 @@ fn capture(mut view: Preview, device: &wgpu::Device) -> (Vec<u8>, Value) {
 
 fn check_reads(region: &Region, scenery: Arc<CatalogScenery>) {
     let offline = transport::Offline {
+        gate: None,
         street_archive: None,
         budget: ReadBudget::for_tier(CockpitDeviceTier::Desktop),
         catalog: CatalogTileLoader::new(scenery),

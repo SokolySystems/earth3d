@@ -12,3 +12,4 @@ pub use preview::{
     RouteScenery, SceneWeather, SceneryBudget, SceneryPools, SceneryStats,
 };
 pub use route::flight_resources_blocking;
+pub use transport::pacing::CityAdmission;

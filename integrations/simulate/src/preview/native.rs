@@ -191,6 +191,7 @@ impl Region {
             catalog: CatalogTileLoader::new(scenery.clone()),
             map: self.map.clone(),
             archive,
+            gate: None,
             street_archive: matches!(streets, streets::Source::Footprints(_))
                 .then(|| self.archive.clone()),
         };
@@ -240,6 +241,7 @@ fn compatible_mesh(profile: &ArchiveProfile, limit: u64) -> bool {
 pub struct NativeScenery {
     map: HeadlessMap,
     still: Option<idle::Still>,
+    pacer: Option<transport::pacing::Controller>,
     drapes: allocation::Drapes,
     workers: Handle,
     slot: ViewSlotId,

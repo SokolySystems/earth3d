@@ -1,3 +1,4 @@
+pub(crate) mod pacing;
 use earth3d_core::ArtifactKind;
 use pmtiles::{BackendResponse, PmTilesReader, PmtError, PmtResult, SyncBackend};
 use std::{io, sync::Arc};
@@ -20,6 +21,7 @@ pub(super) struct Offline {
     pub(super) catalog: CatalogTileLoader,
     pub(super) map: Arc<OpenMap>,
     pub(super) archive: String,
+    pub(super) gate: Option<pacing::Gate>,
     pub(super) street_archive: Option<String>,
 }
 
@@ -46,6 +48,9 @@ impl HttpClient for Offline {
             .strip_prefix("https://sim.earth3d")
             .and_then(|path| self.map.archive_for_path(path))
             .ok_or_else(missing)?;
+        if let Some(gate) = &self.gate {
+            gate.wait(range).await?;
+        }
         let map = Arc::clone(&self.map);
         let worker = tokio::runtime::Handle::try_current().map_err(SourceFetchError::temporary)?;
         let slot = self

@@ -22,3 +22,14 @@ fn dense_footprints_split_before_giving_up_or_losing_low_buildings() {
     sizes[14] = u64::MAX;
     assert_eq!(choose(&sizes, 13, 512 << 10), Some(15));
 }
+
+#[test]
+fn soft_expansion_target_never_relaxes_the_read_cap_or_loses_detail() {
+    let mut sizes = [u64::MAX; 23];
+    sizes[12..17].copy_from_slice(&[100, 580, 310, 175, 200]);
+    assert_eq!(prefer_small(&sizes, 13, 600, 320), Some(14));
+    assert_eq!(prefer_small(&sizes, 13, 600, 0), Some(15));
+    assert_eq!(prefer_small(&sizes, 13, 174, 600), None);
+    assert_eq!(prefer_small(&sizes, 13, 300, 600), Some(15));
+    assert_eq!(prefer_small(&sizes, 18, 600, 150), Some(16));
+}

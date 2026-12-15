@@ -69,6 +69,13 @@ impl NativeScenery {
             });
         }
         let _context = self.workers.enter();
+        if let Some(pacer) = &mut self.pacer {
+            let allocation = &self.landmark.allocation;
+            pacer.advance(
+                allocation.budget(),
+                allocation.last().map_or(0, |s| s.upload_overage),
+            );
+        }
         self.drapes.apply(
             &mut self.map,
             timestamp,

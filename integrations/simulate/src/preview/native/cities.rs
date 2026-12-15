@@ -40,6 +40,23 @@ impl RouteCities {
         scenery: Arc<CatalogScenery>,
         options: NativeOptions,
     ) -> Result<NativeScenery, PreviewError> {
+        self.native_scenery_with_budget(gpu, workers, size, scenery, options, None)
+    }
+
+    /// Choose a fixed full-detail building zoom using the estimated expanded
+    /// payload and the hard archive cap. Each submission releases queued
+    /// reads against the shared upload target. One indivisible tile can
+    /// exceed it, even at zero. Actual GPU writes can arrive in later frames.
+    /// Updating the budget changes pacing without reselecting the zoom.
+    pub fn native_scenery_with_budget(
+        &self,
+        gpu: HostGpu,
+        workers: Handle,
+        size: [u32; 2],
+        scenery: Arc<CatalogScenery>,
+        options: NativeOptions,
+        budget: Option<SceneryBudget>,
+    ) -> Result<NativeScenery, PreviewError> {
         let format = self.select_format(&options)?;
         let endpoints = catalog_endpoints(&scenery);
         let windows = self.regions().all(Region::has_vector_windows);
@@ -66,7 +83,7 @@ impl RouteCities {
             }
         };
         let zoom = self
-            .level(format, target, &options.budget)
+            .pinned_level(format, target, &options.budget, budget)
             .ok_or(PreviewError::Levels)?;
         let mut style = self.style(&endpoints, layer, zoom, crate::preview::cities::TEMPLATE)?;
         lighting::configure(&mut style)?;
@@ -76,14 +93,27 @@ impl RouteCities {
         if streets {
             streets::add_layer(&mut style, "earth3d")?;
         }
-        Mount {
+        let (controller, sender) = transport::pacing::Controller::new(format);
+        let mut map = Mount {
             style,
-            loader: self.loader(&scenery, &options.budget, format, zoom)?,
+            loader: self.loader(&scenery, &options.budget, format, zoom, Some(&sender))?,
             bounds: self.bounds,
             windows,
             streets,
             format,
         }
-        .create(gpu, workers, size, scenery, options)
+        .create(gpu, workers, size, scenery, options)?;
+        map.pacer = Some(controller);
+        map.set_scenery_budget(budget);
+        Ok(map)
+    }
+}
+
+impl NativeScenery {
+    /// Estimated building work released before the last route submission.
+    /// Unbudgeted requests bypass the queue and are excluded from the count.
+    #[must_use]
+    pub fn city_admission(&self) -> Option<crate::CityAdmission> {
+        self.pacer.as_ref().map(|p| p.last)
     }
 }

@@ -297,6 +297,7 @@ impl Region {
         })?;
         let endpoints = catalog_endpoints(&scenery);
         let loader = transport::Offline {
+            gate: None,
             street_archive: None,
             budget: budget.clone(),
             catalog: CatalogTileLoader::new(Arc::clone(&scenery)),

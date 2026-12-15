@@ -106,7 +106,8 @@ impl NativeScenery {
         // The map restores its own camera after rendering the external slots.
         // Its camera_moved bit cannot describe either eye. Compare both above.
         let reasons = self.map.redraw_reasons_at(Some(now));
-        (!reasons.loading
+        (self.pacer.as_ref().is_none_or(|p| p.waiting() == 0)
+            && !reasons.loading
             && !reasons.awaiting_images
             && !reasons.worker_results
             && !self.map.context().has_pending_drapes())

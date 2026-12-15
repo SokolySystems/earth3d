@@ -147,7 +147,7 @@ impl RouteCities {
         let zoom = self
             .level(format, target.max(13), &budget)
             .ok_or(PreviewError::Levels)?;
-        let loader = self.loader(&scenery, &budget, format, zoom)?;
+        let loader = self.loader(&scenery, &budget, format, zoom, None)?;
         let lights = lamps::Plan {
             zoom: (target > 0).then_some(zoom),
             size,
@@ -194,6 +194,7 @@ impl RouteCities {
         budget: &ReadBudget,
         format: BuildingFormat,
         zoom: u8,
+        sender: Option<&transport::pacing::Sender>,
     ) -> Result<SharedLoader, PreviewError> {
         let mut packs = Vec::new();
         for r in self.regions() {
@@ -210,6 +211,9 @@ impl RouteCities {
                 catalog: CatalogTileLoader::new(scenery.clone()),
                 map: r.map.clone(),
                 archive: archive.clone(),
+                gate: sender
+                    .map(|s| self.payload(r, format).map(|p| s.gate(p)))
+                    .transpose()?,
                 street_archive: None,
             };
             packs.push(Pack {

@@ -62,6 +62,7 @@ impl Mount {
         Ok(NativeScenery {
             map,
             still: None,
+            pacer: None,
             drapes,
             workers,
             slot,
