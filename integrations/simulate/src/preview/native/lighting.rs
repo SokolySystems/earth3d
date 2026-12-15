@@ -2,9 +2,9 @@
 //! consume a map-relative style light shared by both geometry representations.
 
 use super::{CelestialSkyInput, HeadlessMap, Style, json};
+use earth3d_maplibre::{CityLight, EMISSION, STREETS};
 use sim_maplibre::CelestialTwilight;
 
-pub(super) const EMISSION: &str = "earth3d-emission";
 const POSITION: &str = "earth3d-position";
 const INTENSITY: &str = "earth3d-intensity";
 
@@ -64,7 +64,7 @@ impl Buildings {
                 map.set_global_state(EMISSION, json!(light.emission));
             }
             if self.last.is_none_or(|last| last.streets != light.streets) {
-                map.set_global_state(super::streets::STREETS, json!(light.streets));
+                map.set_global_state(STREETS, json!(light.streets));
             }
             self.last = Some(light);
         }
@@ -99,16 +99,15 @@ fn local_light(lat: f64, lon: f64, [x, y, z]: [f64; 3], band: CelestialTwilight)
     let east = y * cos_lon - x * sin_lon;
     let north = z * cos_lat - radial * sin_lat;
     let elevation = up.clamp(-1.0, 1.0).asin().to_degrees();
-    let t = ((elevation - band.night_end_deg) / (band.day_start_deg - band.night_end_deg))
-        .clamp(0.0, 1.0);
-    let daylight = t * t * (3.0 - 2.0 * t);
+    let city = CityLight::at_elevation(elevation, band.night_end_deg, band.day_start_deg);
+    let daylight = city.daylight;
     // Intensity controls directional contrast. Under the horizon move the
     // light below the buildings so only the ambient floor reaches the walls.
     let ambient = f64::from(band.night_brightness);
     let quantize = |v: f64| (v * 4.0).round() / 4.0;
     Light {
-        streets: ((1.0 - daylight) * 64.0).round() / 64.0,
-        emission: ((1.0 - daylight) * 1024.0).round() / 1024.0,
+        streets: city.streets,
+        emission: city.emission,
         azimuth: quantize(180.0 + east.atan2(north).to_degrees()),
         polar: quantize(180.0 - daylight * (90.0 + elevation)),
         intensity: (1000.0 * (1.0 - 0.5 * (ambient + (1.0 - ambient) * daylight))).round() / 1000.0,

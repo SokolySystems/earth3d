@@ -2,7 +2,7 @@
 //! may mount the signed footprint archive as an additional source.
 use super::*;
 
-pub(super) const STREETS: &str = "earth3d-street-intensity";
+use earth3d_maplibre::STREETS;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Source {

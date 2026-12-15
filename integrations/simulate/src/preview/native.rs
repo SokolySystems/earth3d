@@ -14,7 +14,7 @@ mod mount;
 use mount::Mount;
 mod stereo;
 mod streets;
-mod windows;
+use earth3d_maplibre as windows;
 
 use super::*;
 use earth3d_publish::library::ArchiveProfile;

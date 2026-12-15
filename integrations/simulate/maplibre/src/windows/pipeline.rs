@@ -88,8 +88,7 @@ pub(super) fn compile(
             state.fragment.source,
             &format!(
                 "@group(1) @binding(3) var<uniform> city: vec4<f32>;\n{}\n{}",
-                include_str!("emission.wgsl"),
-                fragment_code
+                EMISSION_WGSL, fragment_code
             ),
         )
     };

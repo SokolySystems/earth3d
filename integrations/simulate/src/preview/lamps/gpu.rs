@@ -178,18 +178,17 @@ pub(super) fn compile(
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(kind.name()),
-        source: wgpu::ShaderSource::Wgsl(
-            match kind {
-                Kind::Lamps => include_str!("lights.wgsl"),
-                Kind::Trees => include_str!("trees.wgsl"),
-                Kind::Windows => concat!(
-                    include_str!("../native/windows/emission.wgsl"),
-                    "\n",
-                    include_str!("walls.wgsl")
-                ),
-            }
+        source: wgpu::ShaderSource::Wgsl(match kind {
+            Kind::Lamps => include_str!("lights.wgsl").into(),
+            Kind::Trees => include_str!("trees.wgsl").into(),
+            Kind::Windows => [
+                earth3d_maplibre::EMISSION_WGSL,
+                "\n",
+                include_str!("walls.wgsl"),
+            ]
+            .concat()
             .into(),
-        ),
+        }),
     });
     let blend = wgpu::BlendState {
         color: wgpu::BlendComponent {

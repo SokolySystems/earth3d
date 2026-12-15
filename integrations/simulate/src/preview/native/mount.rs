@@ -101,10 +101,17 @@ fn plugins(
         >::default()));
     }
     if format == BuildingFormat::Mlt || vector_windows || streets {
-        list.push(Box::new(windows::Facades {
-            bounds,
-            vector_windows,
-        }));
+        let mut lights = windows::Facades::new(bounds);
+        if format == BuildingFormat::Mlt {
+            lights = lights.with_mesh("buildings-meshes");
+        }
+        if vector_windows {
+            lights = lights.with_vector("buildings");
+        }
+        if streets {
+            lights = lights.with_curbs("earth3d-curbs");
+        }
+        list.push(Box::new(lights));
     }
     list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
     list.push(Box::new(landmark));

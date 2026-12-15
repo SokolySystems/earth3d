@@ -2,6 +2,8 @@
 //! tile selection, vertex buffers, clipping, depth and upload accounting.
 
 mod pipeline;
+#[cfg(test)]
+mod tests;
 
 use maplibre::{
     context::MapContext,
@@ -18,14 +20,67 @@ use maplibre::{
         tracked_pass::TrackedRenderPass,
     },
     schedule::{RenderStageLabel, Schedule, system::SystemResult},
+    style::StyleLayerId,
     tcs::world::World,
     vector::{IndexEntry, VectorBufferPool},
 };
 use std::rc::Rc;
 
-pub(super) struct Facades {
-    pub(super) bounds: [f64; 4],
-    pub(super) vector_windows: bool,
+/// Shared WGSL window pattern for hosts that draw their own facade geometry.
+pub const EMISSION_WGSL: &str = include_str!("windows/emission.wgsl");
+
+/// A single region's material plugin. Only explicitly bound style layers can
+/// replace MapLibre draw functions. Leave unrelated building and POI layers alone.
+#[derive(Clone, Copy)]
+pub struct Facades {
+    bounds: [f64; 4],
+    vector: Option<StyleLayerId>,
+    mesh: Option<StyleLayerId>,
+    curbs: Option<StyleLayerId>,
+}
+
+impl Facades {
+    /// Anchor the procedural grid to geographic [west, south, east, north]
+    /// bounds in degrees. No layers are bound initially.
+    #[must_use]
+    pub fn new(bounds: [f64; 4]) -> Self {
+        Self {
+            bounds,
+            vector: None,
+            mesh: None,
+            curbs: None,
+        }
+    }
+
+    /// Bind a fill-extrusion layer whose color uses [`paint`].
+    #[must_use]
+    pub fn with_vector(mut self, id: &str) -> Self {
+        self.vector = Some(StyleLayerId::intern(id));
+        self
+    }
+
+    /// Bind the opaque pass of a mesh layer carrying earth3d facade metadata.
+    #[must_use]
+    pub fn with_mesh(mut self, id: &str) -> Self {
+        self.mesh = Some(StyleLayerId::intern(id));
+        self
+    }
+
+    /// Bind a circle layer containing earth3d street light points.
+    #[must_use]
+    pub fn with_curbs(mut self, id: &str) -> Self {
+        self.curbs = Some(StyleLayerId::intern(id));
+        self
+    }
+
+    fn accepts(self, kind: LayerDrawKind, id: StyleLayerId) -> bool {
+        match kind {
+            LayerDrawKind::MeshOpaque => self.mesh == Some(id),
+            LayerDrawKind::ExtrusionColor => self.vector == Some(id),
+            LayerDrawKind::VectorCircle => self.curbs == Some(id),
+            _ => false,
+        }
+    }
 }
 
 struct Material {
@@ -37,7 +92,9 @@ struct Material {
     streets: f32,
 }
 
-pub(super) fn uniform_bytes(world: &World) -> u64 {
+/// Resident GPU bytes for the shared lamp uniform, zero before first draw.
+#[must_use]
+pub fn uniform_bytes(world: &World) -> u64 {
     world
         .resources
         .get::<Material>()
@@ -59,10 +116,10 @@ impl Plugin<HeadlessEnvironment> for Facades {
         _: &mut Renderer,
     ) -> Result<(), PluginError> {
         let origin = anchor(self.bounds);
-        let vector_windows = self.vector_windows;
+        let layers = *self;
         let mut items = Vec::new();
         schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
-            queue(ctx, origin, vector_windows, &mut items)
+            queue(ctx, origin, layers, &mut items)
         })?;
         Ok(())
     }
@@ -79,7 +136,9 @@ fn anchor([w, s, e, n]: [f64; 4]) -> [f32; 3] {
     ]
 }
 
-pub(super) fn paint() -> serde_json::Value {
+/// MapLibre color expression packing the signed window code into facade alpha.
+#[must_use]
+pub fn paint() -> serde_json::Value {
     serde_json::json!([
         "to-color",
         [
@@ -107,12 +166,13 @@ impl Surface {
     }
 }
 
-fn surface(world: &World, item: &LayerItem, vector_windows: bool) -> Option<&'static Surface> {
-    match (item.draw_kind, item.style_layer.as_str()) {
-        (LayerDrawKind::MeshOpaque, "buildings-meshes") => Some(&Surface::Mesh),
-        (LayerDrawKind::ExtrusionColor, "buildings") if !vector_windows => None,
-        (LayerDrawKind::ExtrusionColor, "buildings")
-        | (LayerDrawKind::VectorCircle, "earth3d-curbs") => {
+fn surface(world: &World, item: &LayerItem, layers: Facades) -> Option<&'static Surface> {
+    if !layers.accepts(item.draw_kind, item.style_layer) {
+        return None;
+    }
+    match item.draw_kind {
+        LayerDrawKind::MeshOpaque => Some(&Surface::Mesh),
+        LayerDrawKind::ExtrusionColor | LayerDrawKind::VectorCircle => {
             let Initialized(pool) = world.resources.get::<Eventually<VectorBufferPool>>()? else {
                 return None;
             };
@@ -141,7 +201,7 @@ fn surface(world: &World, item: &LayerItem, vector_windows: bool) -> Option<&'st
 fn queue(
     ctx: &mut MapContext,
     origin: [f32; 3],
-    vector_windows: bool,
+    layers: Facades,
     items: &mut Vec<LayerItem>,
 ) -> SystemResult {
     let resources = &ctx.world.resources;
@@ -152,7 +212,7 @@ fn queue(
     items.clear();
     let mut needed = [None; 6];
     for (index, item) in phase.as_ref().iter().enumerate() {
-        let Some(kind) = surface(&ctx.world, item, vector_windows) else {
+        let Some(kind) = surface(&ctx.world, item, layers) else {
             continue;
         };
         if let Some(slot) = needed.get_mut(*kind as usize) {
@@ -206,7 +266,7 @@ fn refresh(ctx: &mut MapContext) {
     let resources = &mut ctx.world.resources;
     let strength = ctx
         .style
-        .global_state_value(super::lighting::EMISSION)
+        .global_state_value(crate::EMISSION)
         .as_f64()
         .unwrap_or(0.0) as f32;
     if let Some(material) = resources.get_mut::<Material>()
@@ -222,7 +282,7 @@ fn refresh(ctx: &mut MapContext) {
     if let Some(material) = resources.get_mut::<Material>() {
         let value = ctx
             .style
-            .global_state_value(super::streets::STREETS)
+            .global_state_value(crate::STREETS)
             .as_f64()
             .unwrap_or(0.0) as f32;
         if material.streets != value

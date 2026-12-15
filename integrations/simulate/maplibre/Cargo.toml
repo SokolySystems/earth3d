@@ -1,0 +1,33 @@
+[package]
+name = "earth3d-maplibre"
+edition = "2024"
+version = "0.1.0"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "MapLibre city window and street lighting for embedded renderers"
+
+[dependencies]
+maplibre.workspace = true
+serde_json = "1"
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+unreachable = "forbid"
+exit = "forbid"
+mem_forget = "forbid"
+get_unwrap = "forbid"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+await_holding_lock = "deny"
+disallowed_types = "deny"
