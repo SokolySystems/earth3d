@@ -8,7 +8,10 @@ mod grounding;
 mod idle;
 mod landmark;
 pub use landmark::{Landmark, LandmarkBudget, LandmarkError, LandmarkSet, LandmarkStats};
+mod cities;
 pub(super) mod lighting;
+mod mount;
+use mount::Mount;
 mod stereo;
 mod streets;
 mod windows;
@@ -120,6 +123,24 @@ impl Region {
         Some(if covered { candidate } else { base })
     }
 
+    fn extrusions(&self, windows: bool) -> Value {
+        let mut layer = self.layer.clone();
+        if windows && let Some(fields) = layer.get_mut("paint").and_then(Value::as_object_mut) {
+            fields.insert("fill-extrusion-color".into(), windows::paint());
+        }
+        layer
+    }
+
+    fn meshes() -> Value {
+        json!({
+            "id":"buildings-meshes","type":"mesh","source":"earth3d","source-layer":"landmarks",
+            "paint":{"mesh-color":["match",["get","part"],"roof",
+                ["to-color",["get","roof_rgb"],"#8a9199"],
+                "wall", windows::paint(),
+                ["to-color",["get","facade_rgb"],"#9aa4b2"]]}
+        })
+    }
+
     fn native_style(
         &self,
         format: BuildingFormat,
@@ -127,12 +148,7 @@ impl Region {
         endpoints: &SceneryEndpoints,
     ) -> Result<(Style, String), PreviewError> {
         if format == BuildingFormat::Mvt {
-            let mut layer = self.layer.clone();
-            if self.has_vector_windows()
-                && let Some(fields) = layer.get_mut("paint").and_then(Value::as_object_mut)
-            {
-                fields.insert("fill-extrusion-color".into(), windows::paint());
-            }
+            let layer = self.extrusions(self.has_vector_windows());
             let zoom = self.footprint_zoom(tier, endpoints.dem_maxzoom);
             let style = self.vector_style(endpoints, layer, None, zoom)?;
             return Ok((style, self.archive.clone()));
@@ -149,16 +165,7 @@ impl Region {
         });
         let mut style = offline_style(endpoints)?;
         style.add_source("earth3d", serde_json::from_value(source)?)?;
-        style.add_layer(
-            json!({
-                "id":"buildings-meshes","type":"mesh","source":"earth3d","source-layer":"landmarks",
-                "paint":{"mesh-color":["match",["get","part"],"roof",
-                    ["to-color",["get","roof_rgb"],"#8a9199"],
-                    "wall", windows::paint(),
-                    ["to-color",["get","facade_rgb"],"#9aa4b2"]]}
-            }),
-            None,
-        )?;
+        style.add_layer(Self::meshes(), None)?;
         Ok((style, archive.clone()))
     }
 
@@ -173,11 +180,12 @@ impl Region {
         options: NativeOptions,
     ) -> Result<NativeScenery, PreviewError> {
         let format = self.select_format(&options)?;
-        let NativeOptions { tier, budget, .. } = options;
+        let tier = options.tier;
+        let budget = &options.budget;
         let endpoints = catalog_endpoints(&scenery);
         let (mut style, archive) = self.native_style(format, tier, &endpoints)?;
         lighting::configure(&mut style)?;
-        let streets = self.add_streets(&mut style, format, &budget, endpoints.dem_maxzoom)?;
+        let streets = self.add_streets(&mut style, format, budget, endpoints.dem_maxzoom)?;
         let loader = transport::Offline {
             budget: budget.clone(),
             catalog: CatalogTileLoader::new(scenery.clone()),
@@ -186,59 +194,15 @@ impl Region {
             street_archive: matches!(streets, streets::Source::Footprints(_))
                 .then(|| self.archive.clone()),
         };
-        let assets = SharedMapAssets::with_loader(SharedLoader::new(loader)).with_asset_cache(
-            maplibre::sdf::assets::AssetCache::with_budget(tier.shared_asset_cache_bytes()),
-        );
-        let [width, height] = size;
-        let size = PhysicalSize::new(width, height)
-            .ok_or(MapAdapterError::InvalidViewportSize { width, height })?;
-        let _context = workers.enter();
-        let settings = tier.truth_scene_settings(wgpu::TextureFormat::Rgba8UnormSrgb);
-        let drapes = allocation::Drapes::new(settings.terrain_drape_size);
-        let (kernel, renderer) =
-            create_headless_renderer_on_host_gpu_with_shared_assets(16, 16, gpu, settings, &assets)
-                .map_err(|source| MapAdapterError::RendererInit { source })?;
-        let air = air::Air::default();
-        let landmark = landmark::Layer::new(height);
-        let mut map = HeadlessMap::new(
+        Mount {
             style,
-            renderer,
-            kernel,
-            plugins(
-                format,
-                scenery.clone(),
-                self.map.verified().manifest().bounds,
-                self.has_vector_windows(),
-                streets != streets::Source::Disabled,
-                air.clone(),
-                landmark.clone(),
-            ),
-        )
-        .map_err(|source| MapAdapterError::Assemble { source })?;
-        map.set_atmosphere(true);
-        map.set_available_memory(tier.available_memory_bytes());
-        map.set_drape_budget(tier.otw_drape_budget());
-        supply_catalog_dem_synchronously(&mut map, &scenery)?;
-        supply_catalog_ortho_synchronously(&mut map, &scenery, "ortho")?;
-        let slot = map.register_view_slot(ViewSlotConfig {
-            size,
-            depth_readout: false,
-        });
-        drop(_context);
-        Ok(NativeScenery {
-            map,
-            still: None,
-            drapes,
-            workers,
-            slot,
-            size,
-            right: None,
-            lighting: lighting::Buildings::default(),
-            air,
-            landmark,
+            loader: SharedLoader::new(loader),
             format,
-            budget,
-        })
+            bounds: self.map.verified().manifest().bounds,
+            windows: self.has_vector_windows(),
+            streets: streets != streets::Source::Disabled,
+        }
+        .create(gpu, workers, size, scenery, options)
     }
 }
 
@@ -269,41 +233,6 @@ fn compatible_mesh(profile: &ArchiveProfile, limit: u64) -> bool {
         && profile
             .max_tile_bytes
             .is_some_and(|size| (1..=limit).contains(&size))
-}
-
-fn plugins(
-    format: BuildingFormat,
-    catalog: Arc<CatalogScenery>,
-    bounds: [f64; 4],
-    vector_windows: bool,
-    streets: bool,
-    air: air::Air,
-    landmark: landmark::Layer,
-) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
-    let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
-        Box::new(RenderPlugin),
-        Box::new(maplibre::starfield::StarfieldPlugin),
-        Box::new(BackgroundPlugin),
-        Box::new(RasterPlugin::<DefaultRasterTransferables>::default()),
-        Box::new(VectorPlugin::<DefaultVectorTransferables>::default()),
-    ];
-    // Both representations use the same immutable host elevation catalog.
-    list.push(Box::new(grounding::PinnedGround(catalog, format)));
-    if format == BuildingFormat::Mlt {
-        list.push(Box::new(maplibre::mesh::MeshPlugin::<
-            DefaultVectorTransferables,
-        >::default()));
-    }
-    if format == BuildingFormat::Mlt || vector_windows || streets {
-        list.push(Box::new(windows::Facades {
-            bounds,
-            vector_windows,
-        }));
-    }
-    list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
-    list.push(Box::new(landmark));
-    list.push(Box::new(air));
-    list
 }
 
 /// Isolated native scene using a Simulate eye and catalog. It contains no aircraft,

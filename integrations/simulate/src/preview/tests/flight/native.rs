@@ -3,6 +3,7 @@
 use super::*;
 
 mod air;
+mod cities;
 mod city;
 mod landmark;
 mod streets;

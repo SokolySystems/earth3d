@@ -43,72 +43,95 @@ impl Region {
     pub fn set_otw_street_budget(&mut self, bytes: u64) {
         self.otw_street_limit = Some(bytes);
     }
+}
 
-    fn lamp_tiles(&self, tier: CockpitDeviceTier, dem: u8, size: [u32; 2]) -> Option<Tiles> {
-        let zoom = self.pinned_zoom(dem)?;
-        let m = self.map.verified().manifest();
-        let info = m.vector_layers.iter().find(|l| l.id == "street_lights")?;
-        let (cap, default_bytes) = match tier {
+pub(super) struct Plan {
+    pub(super) zoom: Option<u8>,
+    pub(super) tier: CockpitDeviceTier,
+    pub(super) size: [u32; 2],
+    pub(super) limit: Option<u64>,
+}
+
+impl Plan {
+    fn lamp_tiles<'a>(&self, regions: impl Iterator<Item = &'a Region>) -> Option<Tiles> {
+        let zoom = self.zoom?;
+        let (cap, default_bytes) = match self.tier {
             CockpitDeviceTier::Desktop => (65_536, 40 << 20),
             _ => (16_384, 10 << 20),
         };
-        let count = info.feature_count;
-        let payload = payload(size, count)?;
-        if !(1..=cap).contains(&count)
-            || payload > self.otw_street_limit.unwrap_or(default_bytes)
-            || !(info.minzoom..=info.maxzoom).contains(&zoom)
-            || self
-                .layer
-                .pointer("/layout/visibility")
-                .and_then(Value::as_str)
-                == Some("none")
-        {
-            return None;
+        let mut count = 0usize;
+        let mut cells = BTreeMap::new();
+        let mut origin = None;
+        for region in regions {
+            let m = region.map.verified().manifest();
+            let Some(info) = m.vector_layers.iter().find(|l| l.id == "street_lights") else {
+                continue;
+            };
+            if !(info.minzoom..=info.maxzoom).contains(&zoom)
+                || region
+                    .layer
+                    .pointer("/layout/visibility")
+                    .and_then(Value::as_str)
+                    == Some("none")
+            {
+                continue;
+            }
+            count = count.checked_add(info.feature_count)?;
+            let [w, s, e, n] = m.bounds;
+            let window = Window::new(GeoBbox::new(w, s, e, n)?, zoom)?;
+            if window.count() > 256 || count > cap {
+                return None;
+            }
+            origin.get_or_insert_with(|| Geodetic::from_degrees((s + n) * 0.5, (w + e) * 0.5, 0.));
+            for key in window.tiles() {
+                cells.entry(key).or_insert_with(OnceLock::new);
+                if cells.len() > 256 {
+                    return None;
+                }
+            }
         }
-        let [w, s, e, n] = m.bounds;
-        let window = Window::new(GeoBbox::new(w, s, e, n)?, zoom)?;
-        if window.count() > 256 {
+        let payload = payload(self.size, count)?;
+        if count == 0 || payload > self.limit.unwrap_or(default_bytes) {
             return None;
         }
         Some(Tiles {
-            origin: Geodetic::from_degrees((s + n) * 0.5, (w + e) * 0.5, 0.),
+            origin: origin?,
             capacity: count,
             payload,
             remaining: AtomicUsize::new(count),
-            cells: window.tiles().map(|key| (key, OnceLock::new())).collect(),
+            cells,
         })
     }
-}
 
-pub(super) fn prepare(
-    region: &Region,
-    ground: &Arc<CatalogScenery>,
-    loader: transport::Offline,
-    gpu: &HostGpu,
-    tier: CockpitDeviceTier,
-    dem_zoom: u8,
-    size: [u32; 2],
-) -> (SharedLoader, Option<City>) {
-    let Some(data) = region.lamp_tiles(tier, dem_zoom, size) else {
-        return (SharedLoader::new(loader), None);
-    };
-    let tiles = Arc::new(data);
-    let source = SharedLoader::new(tiles::Loader {
-        archive: region.archive.clone(),
-        inner: SharedLoader::new(loader),
-        tiles: tiles.clone(),
-        ground: ground.clone(),
-    });
-    let city = City {
-        host: gpu.clone(),
-        tiles,
-        pass: None,
-        sun: None,
-        disabled: false,
-        extinction: 3. / WeatherRenderFrame::CLEAR.visibility_m,
-        drawn: 0,
-    };
-    (source, Some(city))
+    pub(super) fn prepare<'a>(
+        &self,
+        regions: impl Iterator<Item = &'a Region>,
+        ground: &Arc<CatalogScenery>,
+        loader: SharedLoader,
+        gpu: &HostGpu,
+        prefix: String,
+    ) -> (SharedLoader, Option<City>) {
+        let Some(data) = self.lamp_tiles(regions) else {
+            return (loader, None);
+        };
+        let tiles = Arc::new(data);
+        let source = SharedLoader::new(tiles::Loader {
+            prefix,
+            inner: loader,
+            tiles: tiles.clone(),
+            ground: ground.clone(),
+        });
+        let city = City {
+            host: gpu.clone(),
+            tiles,
+            pass: None,
+            sun: None,
+            disabled: false,
+            extinction: 3. / WeatherRenderFrame::CLEAR.visibility_m,
+            drawn: 0,
+        };
+        (source, Some(city))
+    }
 }
 
 pub(super) struct City {

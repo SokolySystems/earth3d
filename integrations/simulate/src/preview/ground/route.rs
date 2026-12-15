@@ -33,29 +33,29 @@ impl Ground {
         decoded_limit: u64,
         datum: Option<&sim_scenery::RunwayDatum>,
     ) -> Result<Self, GroundError> {
-        if !report.installed || !report.ground_gaps.is_empty() {
-            return Err(GroundError::Coverage);
-        }
-        let mut maps = Vec::new();
+        let maps = open_route_blocking(library, report, false)?;
+        Self::from_maps_blocking(&maps, flight, budget, decoded_limit, datum)
+    }
+
+    pub(in crate::preview) fn from_maps_blocking(
+        selected: &[OpenMap],
+        flight: &FlightPlan,
+        budget: &ReadBudget,
+        decoded_limit: u64,
+        datum: Option<&sim_scenery::RunwayDatum>,
+    ) -> Result<Self, GroundError> {
+        let maps: Vec<_> = selected
+            .iter()
+            .filter(|m| has_ground(m.verified().scope()))
+            .collect();
         let mut packs = Vec::new();
-        for r in &report.regions {
-            if !matches!(
-                r.scope,
-                MapScope::Ground | MapScope::Scenery | MapScope::Detailed
-            ) {
-                continue;
-            }
-            let map = library.open_blocking("simulate", &r.region)?;
-            if map.verified().id() != r.release_id || map.verified().scope() != r.scope {
-                return Err(GroundError::Changed(r.region.clone()));
-            }
+        for map in &maps {
             let [w, s, e, n] = map.verified().manifest().bounds;
             let layer = |k| map.profile(k).ok_or(GroundError::Coverage);
             packs.push(Pack {
                 bounds: GeoBbox::new(w, s, e, n).ok_or(GroundError::Coverage)?,
                 layers: [layer(TERRAIN)?, layer(IMAGERY)?],
             });
-            maps.push(map);
         }
         let points = earth3d_publish::library::route::centreline(&crate::route::waypoints(flight))?;
         let (plan, decoded_bytes) = allocate(&packs, decoded_limit, &points)?;
@@ -80,6 +80,35 @@ impl Ground {
             decoded_bytes,
         })
     }
+}
+
+fn has_ground(scope: MapScope) -> bool {
+    matches!(
+        scope,
+        MapScope::Ground | MapScope::Scenery | MapScope::Detailed
+    )
+}
+
+pub(in crate::preview) fn open_route_blocking(
+    library: &Library,
+    report: &Report,
+    include_cities: bool,
+) -> Result<Vec<OpenMap>, GroundError> {
+    if !report.installed || !report.ground_gaps.is_empty() {
+        return Err(GroundError::Coverage);
+    }
+    let mut maps = Vec::new();
+    for r in &report.regions {
+        if !include_cities && !has_ground(r.scope) {
+            continue;
+        }
+        let map = library.open_blocking("simulate", &r.region)?;
+        if map.verified().id() != r.release_id || map.verified().scope() != r.scope {
+            return Err(GroundError::Changed(r.region.clone()));
+        }
+        maps.push(map);
+    }
+    Ok(maps)
 }
 
 fn allocate(packs: &[Pack], limit: u64, focus: &[[f64; 2]]) -> Result<(Plan, u64), GroundError> {
@@ -152,7 +181,9 @@ fn prioritize(
         (DEM, Ring(1), FINEST, &ends),
         (PHOTO, Ring(2), FINEST, &ends),
         (PHOTO, Ring(0), FINEST, focus),
+        (DEM, Ring(0), FINEST, focus),
         (PHOTO, Ring(1), FINEST, focus),
+        (DEM, Ring(1), FINEST, focus),
         (PHOTO, Ring(2), FINEST, focus),
     ] {
         let tiles = plan.get_mut(layer).ok_or(GroundError::Coverage)?;

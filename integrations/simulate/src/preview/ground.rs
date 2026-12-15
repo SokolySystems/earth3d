@@ -4,11 +4,12 @@ use std::{io, sync::Arc};
 
 use earth3d_core::{ArtifactKind, GeoBbox, ground::Window};
 use earth3d_publish::library::{ArchiveProfile, OpenMap};
-use pmtiles::{BackendResponse, PmTilesReader, PmtError, PmtResult, SyncBackend, TileCoord};
+use pmtiles::{PmtError, TileCoord};
 use sim_scenery::{CatalogScenery, ImageryRaster, SceneryError, TerrariumTile, TileId};
 
 use super::{ReadBudget, Region};
 mod route;
+pub(super) use route::open_route_blocking;
 
 const TERRAIN: ArtifactKind = ArtifactKind::TerrainPmtiles;
 const IMAGERY: ArtifactKind = ArtifactKind::ImageryPmtiles;
@@ -66,36 +67,6 @@ pub enum GroundError {
     /// FSGame rejected a catalog insertion.
     #[error("ground catalog: {0}")]
     Catalog(#[from] SceneryError),
-}
-
-struct Local<'a> {
-    map: &'a OpenMap,
-    budget: &'a ReadBudget,
-    kind: ArtifactKind,
-    size: u64,
-}
-
-impl SyncBackend for Local<'_> {
-    fn read(&self, offset: u64, length: usize) -> PmtResult<BackendResponse> {
-        let available = self
-            .size
-            .checked_sub(offset)
-            .ok_or(PmtError::InvalidEntry)?;
-        let length = available.min(length as u64);
-        if length == 0 {
-            return Ok(BackendResponse::new(Vec::new().into()));
-        }
-        if length > crate::transport::MAX_RANGE {
-            return Err(PmtError::InvalidEntry);
-        }
-        let slot = pollster::block_on(self.budget.reserve(length as u32)).ok_or_else(|| {
-            io::Error::other(format!("ground read exceeds budget: {length} bytes"))
-        })?;
-        let (bytes, _permit) = slot
-            .read_blocking(|buf| self.map.read_range_blocking(self.kind, offset, buf))
-            .map_err(io::Error::other)?;
-        Ok(BackendResponse::new(bytes.into()))
-    }
 }
 
 impl Region {
@@ -158,19 +129,7 @@ fn read_tiles_blocking(
     if tiles.peek().is_none() {
         return Ok(());
     }
-    let art = map
-        .verified()
-        .manifest()
-        .artifacts
-        .iter()
-        .find(|a| a.kind == kind)
-        .ok_or(GroundError::Coverage)?;
-    let reader = PmTilesReader::try_from_source(Local {
-        map,
-        budget,
-        kind,
-        size: art.size_bytes,
-    })?;
+    let reader = crate::transport::reader_blocking(map, budget, kind)?;
     for tile in tiles {
         let bytes = reader
             .get_tile(TileCoord::new(tile.zoom, tile.x, tile.y)?)?

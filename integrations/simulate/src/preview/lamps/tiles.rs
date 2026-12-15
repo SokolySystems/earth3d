@@ -2,10 +2,7 @@
 //! decompressed bytes to MapLibre. Never fetch additional tiles for lighting.
 use super::*;
 use fast_mvt::{MvtGeometry, MvtLazyReader, MvtValueRef};
-use maplibre::io::{
-    pmtiles::PmtilesUrl,
-    source_client::{HttpClient, SourceFetchError},
-};
+use maplibre::io::source_client::{HttpClient, SourceFetchError};
 use sim_maplibre::{RenderBody, globe_ned_between_geodetic};
 
 const PREFIX: &str = "https://sim.earth3d/otw/";
@@ -15,7 +12,7 @@ pub(super) type Instance = [u8; 16];
 #[derive(Clone)]
 pub(super) struct Loader {
     pub(super) inner: SharedLoader,
-    pub(super) archive: String,
+    pub(super) prefix: String,
     pub(super) tiles: Arc<Tiles>,
     pub(super) ground: Arc<CatalogScenery>,
 }
@@ -26,15 +23,8 @@ impl HttpClient for Loader {
         let Some(path) = url.strip_prefix(PREFIX) else {
             return self.inner.fetch(url).await;
         };
-        let tile = format!("pmtiles://{}/{path}", self.archive);
-        let Some(PmtilesUrl::Tile { archive, z, x, y }) = PmtilesUrl::parse(&tile) else {
-            return Err(SourceFetchError::not_found(url));
-        };
-        if archive != self.archive {
-            return Err(SourceFetchError::not_found(url));
-        }
-        let bytes = self.inner.fetch(&tile).await?;
-        let key = (z, x, y);
+        let key = cities::coordinates(path).ok_or_else(|| SourceFetchError::not_found(url))?;
+        let bytes = self.inner.fetch(&format!("{}{path}", self.prefix)).await?;
         if self
             .tiles
             .cells

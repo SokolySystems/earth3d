@@ -1,0 +1,283 @@
+//! A view has one style source and one geometry owner per XYZ. A route may
+//! cross unpopulated ground between cities without opening another renderer.
+mod levels;
+
+use super::*;
+use earth3d_core::{GeoBbox, ground::Window};
+use earth3d_publish::{download::release::MapScope, library::route::Report};
+use levels::Levels;
+use maplibre::io::source_client::{HttpClient, SourceFetchError};
+
+/// Ground and optional cities pinned to a single offline flight selection.
+pub struct RouteScenery {
+    /// One immutable catalog for both visual views.
+    pub ground: Ground,
+    /// None for routes containing only terrain and imagery.
+    pub cities: Option<RouteCities>,
+    credits: Arc<str>,
+}
+
+impl RouteScenery {
+    /// Verify each selected release once on a worker before decoding its
+    /// rasters and indexing buildings. No network fallback. The read budget
+    /// covers PMTiles probes and reads, separate from initial file hashing.
+    /// The decoded limit covers the resident ground rasters.
+    ///
+    /// # Errors
+    ///
+    /// Rejects incomplete ground, changed releases, invalid archives and
+    /// insufficient memory for base terrain. Gaps in city coverage are allowed.
+    pub fn open_blocking(
+        library: &Library,
+        report: &Report,
+        flight: &sim_maplibre::FlightPlan,
+        budget: &ReadBudget,
+        decoded_limit: u64,
+        datum: Option<&sim_scenery::RunwayDatum>,
+    ) -> Result<Self, PreviewError> {
+        let maps = ground::open_route_blocking(library, report, true)?;
+        let ground = Ground::from_maps_blocking(&maps, flight, budget, decoded_limit, datum)?;
+        let mut lines = Vec::new();
+        for map in &maps {
+            let line = map.verified().manifest().attribution.as_str();
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        let credits: Arc<str> = lines.join(" | ").into();
+        let cities = RouteCities::from_maps_blocking(maps, credits.clone(), budget)?;
+        Ok(Self {
+            ground,
+            cities,
+            credits,
+        })
+    }
+
+    /// Signed credits for all layers including terrain-only regions.
+    pub fn attribution(&self) -> &str {
+        &self.credits
+    }
+}
+
+/// Trusted city snapshots in route selection order. Keep across day/night
+/// transitions and camera moves. Reopen on a worker when the selection changes.
+/// Where archives overlap, the first populated tile owns the entire XYZ.
+pub struct RouteCities {
+    pub(super) first: Region,
+    others: Vec<Region>,
+    pub(super) bounds: [f64; 4],
+    credits: Arc<str>,
+    levels: Levels,
+}
+
+impl RouteCities {
+    fn from_maps_blocking(
+        maps: Vec<OpenMap>,
+        credits: Arc<str>,
+        budget: &ReadBudget,
+    ) -> Result<Option<Self>, PreviewError> {
+        let mut levels = Levels::default();
+        let mut regions = Vec::new();
+        for map in maps {
+            if map.verified().scope() == MapScope::Ground {
+                continue;
+            }
+            let name = map.verified().manifest().region_id.clone();
+            let region = Region::from_map(map, &name)?;
+            levels.include_blocking(&region, budget)?;
+            regions.push(region);
+        }
+        let mut regions = regions.into_iter();
+        let Some(first) = regions.next() else {
+            return Ok(None);
+        };
+        let mut bounds = first.map.verified().manifest().bounds;
+        let others: Vec<_> = regions.collect();
+        for r in &others {
+            let [w, s, e, n] = r.map.verified().manifest().bounds;
+            bounds = [
+                bounds[0].min(w),
+                bounds[1].min(s),
+                bounds[2].max(e),
+                bounds[3].max(n),
+            ];
+        }
+        Ok(Some(Self {
+            first,
+            others,
+            bounds,
+            credits,
+            levels,
+        }))
+    }
+
+    /// Signed credit lines to display alongside the route.
+    pub fn attribution(&self) -> &str {
+        &self.credits
+    }
+
+    /// Individual snapshots in ownership order, including their optional landmarks.
+    pub fn regions(&self) -> impl Iterator<Item = &Region> {
+        std::iter::once(&self.first).chain(&self.others)
+    }
+
+    /// Limit the combined optional OTW lighting payload for all cities.
+    pub fn set_otw_street_budget(&mut self, bytes: u64) {
+        self.first.set_otw_street_budget(bytes);
+    }
+
+    /// Build a visual-only Simulate exterior view of the selected route.
+    /// All cities share the archive budget, camera and resolved depth texture.
+    pub fn preview_with_budget(
+        &self,
+        gpu: HostGpu,
+        tier: CockpitDeviceTier,
+        size: [u32; 2],
+        scenery: Arc<CatalogScenery>,
+        aircraft: Arc<UsdAircraftAsset>,
+        budget: ReadBudget,
+    ) -> Result<Preview, PreviewError> {
+        let format = self.select_format(&NativeOptions {
+            tier,
+            preferred: BuildingFormat::Mvt,
+            budget: budget.clone(),
+        })?;
+        let endpoints = catalog_endpoints(&scenery);
+        let target = endpoints.dem_maxzoom;
+        let zoom = self
+            .level(format, target.max(13), &budget)
+            .ok_or(PreviewError::Levels)?;
+        let loader = self.loader(&scenery, &budget, format, zoom)?;
+        let lights = lamps::Plan {
+            zoom: (target > 0).then_some(zoom),
+            size,
+            tier,
+            limit: self.first.otw_street_limit,
+        };
+        let (loader, lamps) =
+            lights.prepare(self.regions(), &scenery, loader, &gpu, PREFIX.to_owned());
+        let template = if lamps.is_some() {
+            lamps::TEMPLATE
+        } else {
+            TEMPLATE
+        };
+        let style = self.style(&endpoints, self.first.layer.clone(), zoom, template)?;
+        Exterior {
+            loader,
+            lamps,
+            style,
+            budget,
+        }
+        .create(gpu, tier, size, scenery, aircraft)
+    }
+
+    pub(super) fn style(
+        &self,
+        endpoints: &SceneryEndpoints,
+        layer: Value,
+        zoom: u8,
+        template: &str,
+    ) -> Result<Style, PreviewError> {
+        let mut style = offline_style(endpoints)?;
+        let source = json!({
+            "type":"vector","tiles":[template],"minzoom":zoom,"maxzoom":zoom,
+            "bounds":self.bounds,"attribution":self.attribution(),
+        });
+        style.add_source("earth3d", serde_json::from_value(source)?)?;
+        style.add_layer(layer, None)?;
+        Ok(style)
+    }
+
+    pub(super) fn loader(
+        &self,
+        scenery: &Arc<CatalogScenery>,
+        budget: &ReadBudget,
+        format: BuildingFormat,
+        zoom: u8,
+    ) -> Result<SharedLoader, PreviewError> {
+        let mut packs = Vec::new();
+        for r in self.regions() {
+            let [w, s, e, n] = r.map.verified().manifest().bounds;
+            let window = GeoBbox::new(w, s, e, n)
+                .and_then(|b| Window::new(b, zoom))
+                .ok_or(PreviewError::Levels)?;
+            let archive = match format {
+                BuildingFormat::Mvt => &r.archive,
+                BuildingFormat::Mlt => &r.mesh.as_ref().ok_or(PreviewError::Levels)?.0,
+            };
+            let loader = transport::Offline {
+                budget: budget.clone(),
+                catalog: CatalogTileLoader::new(scenery.clone()),
+                map: r.map.clone(),
+                archive: archive.clone(),
+                street_archive: None,
+            };
+            packs.push(Pack {
+                window,
+                prefix: format!("pmtiles://{archive}/"),
+                loader: SharedLoader::new(loader),
+            });
+        }
+        Ok(SharedLoader::new(Router {
+            packs: packs.into(),
+            zoom,
+            catalog: CatalogTileLoader::new(scenery.clone()),
+        }))
+    }
+}
+
+pub(super) const TEMPLATE: &str = "https://sim.earth3d/cities/{z}/{x}/{y}";
+const PREFIX: &str = "https://sim.earth3d/cities/";
+
+struct Pack {
+    window: Window,
+    prefix: String,
+    loader: SharedLoader,
+}
+
+#[derive(Clone)]
+struct Router {
+    packs: Arc<[Pack]>,
+    zoom: u8,
+    catalog: CatalogTileLoader,
+}
+
+pub(super) fn coordinates(path: &str) -> Option<(u8, u32, u32)> {
+    let mut parts = path.split('/');
+    let z = parts.next()?.parse::<u8>().ok()?;
+    let x = parts.next()?.parse::<u32>().ok()?;
+    let y = parts.next()?.parse::<u32>().ok()?;
+    let side = 1_u32.checked_shl(z.into())?;
+    (x < side && y < side && parts.next().is_none() && path == format!("{z}/{x}/{y}"))
+        .then_some((z, x, y))
+}
+
+#[async_trait::async_trait]
+impl HttpClient for Router {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, SourceFetchError> {
+        let Some(path) = url.strip_prefix(PREFIX) else {
+            return self.catalog.fetch(url).await;
+        };
+        let missing = || SourceFetchError::not_found(url);
+        let (_, x, y) = coordinates(path)
+            .filter(|&(z, _, _)| z == self.zoom)
+            .ok_or_else(missing)?;
+        for pack in self
+            .packs
+            .iter()
+            .filter(|p| p.window.around(x, y, 0).is_some())
+        {
+            // Only a sparse tile can yield ownership. Never hide a read error
+            // or a budget rejection by retrying it against a different release.
+            let tile = format!("{}{path}", pack.prefix);
+            match pack.loader.fetch(&tile).await {
+                Err(e) if e.is_not_found() => continue,
+                result => return result,
+            }
+        }
+        Err(missing())
+    }
+}
+
+#[cfg(test)]
+mod tests;

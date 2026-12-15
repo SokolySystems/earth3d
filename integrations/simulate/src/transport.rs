@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use earth3d_core::ArtifactKind;
+use pmtiles::{BackendResponse, PmTilesReader, PmtError, PmtResult, SyncBackend};
+use std::{io, sync::Arc};
 
 use earth3d_publish::library::OpenMap;
 use maplibre::io::source_client::{ByteRange, HttpClient, SourceFetchError};
@@ -60,6 +62,57 @@ impl HttpClient for Offline {
             .map(|(bytes, _reservation)| bytes)
             .map_err(|source| SourceFetchError::http_response(url, 416, source))
     }
+}
+
+pub(crate) struct Local<'a> {
+    map: &'a OpenMap,
+    budget: &'a ReadBudget,
+    kind: ArtifactKind,
+    size: u64,
+}
+
+impl SyncBackend for Local<'_> {
+    fn read(&self, offset: u64, length: usize) -> PmtResult<BackendResponse> {
+        let available = self
+            .size
+            .checked_sub(offset)
+            .ok_or(PmtError::InvalidEntry)?;
+        let length = available.min(length as u64);
+        if length == 0 {
+            return Ok(BackendResponse::new(Vec::new().into()));
+        }
+        if length > crate::transport::MAX_RANGE {
+            return Err(PmtError::InvalidEntry);
+        }
+        let slot = pollster::block_on(self.budget.reserve(length as u32)).ok_or_else(|| {
+            io::Error::other(format!("archive read exceeds budget: {length} bytes"))
+        })?;
+        let (bytes, _permit) = slot
+            .read_blocking(|buf| self.map.read_range_blocking(self.kind, offset, buf))
+            .map_err(io::Error::other)?;
+        Ok(BackendResponse::new(bytes.into()))
+    }
+}
+
+pub(crate) fn reader_blocking<'a>(
+    map: &'a OpenMap,
+    budget: &'a ReadBudget,
+    kind: ArtifactKind,
+) -> PmtResult<PmTilesReader<Local<'a>>> {
+    let size = map
+        .verified()
+        .manifest()
+        .artifacts
+        .iter()
+        .find(|a| a.kind == kind)
+        .ok_or(PmtError::InvalidEntry)?
+        .size_bytes;
+    PmTilesReader::try_from_source(Local {
+        map,
+        budget,
+        kind,
+        size,
+    })
 }
 
 #[cfg(test)]

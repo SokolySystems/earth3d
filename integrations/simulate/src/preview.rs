@@ -18,8 +18,10 @@ use sim_maplibre::{
     TruthSceneMap, TruthSlotMask, UsdAircraftAsset, truth_real_world_style,
 };
 
+mod cities;
 mod ground;
 mod lamps;
+pub use cities::{RouteCities, RouteScenery};
 pub use ground::{Ground, GroundError};
 mod weather;
 pub use weather::SceneWeather;
@@ -47,6 +49,23 @@ pub enum PreviewError {
         #[source]
         source: LandmarkError,
     },
+    /// Offline route verification or resident terrain admission failed.
+    #[error("preparing offline route")]
+    Ground(#[from] GroundError),
+    /// Could not inspect the tile directory of a signed city.
+    #[error("reading city tile index for {region} ({kind:?})")]
+    Directory {
+        /// Region in the flight selection.
+        region: String,
+        /// Building representation.
+        kind: earth3d_core::ArtifactKind,
+        /// PMTiles directory or local I/O failure.
+        #[source]
+        source: pmtiles::PmtError,
+    },
+    /// No common building level is available for the selected areas.
+    #[error("incompatible city tile levels")]
+    Levels,
     /// The subscription cannot provide building extrusions.
     #[error("missing earth3d vector building layer for {0}")]
     Buildings(String),
@@ -91,6 +110,10 @@ impl Region {
     /// publisher keys. Both formats refer to the same verified release.
     pub fn open_blocking(root: &Path, trust: &Path, region: &str) -> Result<Self, PreviewError> {
         let map = Library::new(root, trust).open_blocking("simulate", region)?;
+        Self::from_map(map, region)
+    }
+
+    fn from_map(map: OpenMap, region: &str) -> Result<Self, PreviewError> {
         let docs = map.documents()?;
         let missing = || PreviewError::Buildings(region.to_owned());
         let path = docs
@@ -280,14 +303,18 @@ impl Region {
             map: Arc::clone(&self.map),
             archive: self.archive.clone(),
         };
-        let (loader, lamps) = lamps::prepare(
-            self,
-            &scenery,
-            loader,
-            &gpu,
-            tier,
-            endpoints.dem_maxzoom,
+        let lights = lamps::Plan {
+            zoom: self.pinned_zoom(endpoints.dem_maxzoom),
             size,
+            tier,
+            limit: self.otw_street_limit,
+        };
+        let (loader, lamps) = lights.prepare(
+            std::iter::once(self),
+            &scenery,
+            SharedLoader::new(loader),
+            &gpu,
+            format!("pmtiles://{}/", self.archive),
         );
         let style = self.vector_style(
             &endpoints,
@@ -296,6 +323,38 @@ impl Region {
             // The truth map samples terrain dynamically. Keep its boundaries aligned.
             self.pinned_zoom(endpoints.dem_maxzoom),
         )?;
+        Exterior {
+            loader,
+            lamps,
+            style,
+            budget,
+        }
+        .create(gpu, tier, size, scenery, aircraft)
+    }
+}
+
+struct Exterior {
+    loader: SharedLoader,
+    lamps: Option<lamps::City>,
+    style: Style,
+    budget: ReadBudget,
+}
+
+impl Exterior {
+    fn create(
+        self,
+        gpu: HostGpu,
+        tier: CockpitDeviceTier,
+        size: [u32; 2],
+        scenery: Arc<CatalogScenery>,
+        aircraft: Arc<UsdAircraftAsset>,
+    ) -> Result<Preview, PreviewError> {
+        let Self {
+            loader,
+            lamps,
+            style,
+            budget,
+        } = self;
         let runtime =
             SharedMapRuntime::new(gpu, tier, wgpu::TextureFormat::Rgba8UnormSrgb, Some(loader))?;
         let config = TruthSceneConfig {

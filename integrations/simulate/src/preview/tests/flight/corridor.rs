@@ -6,7 +6,7 @@ use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 use sim_maplibre::{FixId, FlightPlan, RouteFix};
 use sim_scenery::ElevationSource;
 
-fn demonstration() -> FlightPlan {
+pub(super) fn demonstration() -> FlightPlan {
     let fix = |id, lat_deg, lon_deg, alt| RouteFix {
         id: FixId(id),
         ident: String::new(),
@@ -140,7 +140,8 @@ fn nyc_to_boston() {
         .unwrap_or(64)
         << 20;
     let start = Instant::now();
-    let ground = Ground::route_blocking(&library, &report, &route, &budget, limit, None).unwrap();
+    let RouteScenery { ground, cities, .. } =
+        RouteScenery::open_blocking(&library, &report, &route, &budget, limit, None).unwrap();
     let load_us = start.elapsed().as_micros();
     let stats = budget.stats();
     assert_eq!(stats.failed, 0);
@@ -158,26 +159,80 @@ fn nyc_to_boston() {
     assert_eq!(ground.decoded_bytes, tiles as u64 * 256 * 256 * 4);
     assert!(ground.decoded_bytes <= limit);
     let gpu = host();
-    let region = Region::open_blocking(&root, &trust, "nyc-midtown").unwrap();
-    let mut view = region
-        .preview(
+    let cities = cities.unwrap();
+    assert!(cities.regions().count() >= 2);
+    let mut view = cities
+        .preview_with_budget(
             gpu.clone(),
             CockpitDeviceTier::Desktop,
             [640, 360],
             c,
             Arc::new(UsdAircraftAsset::embedded_c172().unwrap()),
+            budget.clone(),
         )
         .unwrap();
     view.set_celestial(&Phase::Cold.sky());
     let (times, warmup) = render(&mut view, &gpu.device, &positions, &out);
-    assert_eq!(view.read_stats().failed, 0);
+    let all = view.read_stats();
+    assert_eq!(all.failed, 0);
+    assert!(all.peak_reads <= 2 && all.peak_bytes <= 512 * 1024);
+    assert!(all.reads > stats.reads);
+
     let pct = |p: usize| times[(p * times.len()).div_ceil(100) - 1];
     let result = json!({"frames":positions.len(),"timed_frames":times.len(),"startup_redraws":warmup,"distance_m":report.length_m,"tiles":tiles,
         "decoded_bytes":ground.decoded_bytes,"load_us":load_us,"archive_bytes":stats.bytes,"archive_reads":stats.reads,
-        "peak_read_bytes":stats.peak_bytes,"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99)});
+        "total_archive":summary(all),"peak_read_bytes":stats.peak_bytes,"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99)});
     std::fs::write(
         out.join("route.json"),
         serde_json::to_vec_pretty(&result).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+#[ignore = "requires the signed offline NYC–Boston sample library"]
+fn route_snapshot_rejects_changed_release_and_handles_raster_only_flight() {
+    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
+    let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
+    let library = Library::new(&root, &trust);
+    let budget = ReadBudget::new(2, 512 << 10).unwrap();
+    let resolve = |plan: &FlightPlan| {
+        crate::flight_resources_blocking(&library, plan, Options::default(), Source::Installed)
+            .unwrap()
+    };
+    let mut plan = demonstration();
+    let mut selection = resolve(&plan);
+    let other = selection
+        .regions
+        .iter()
+        .find(|r| r.region == "nyc-midtown")
+        .unwrap()
+        .release_id
+        .clone();
+    selection
+        .regions
+        .iter_mut()
+        .find(|r| r.region == "nyc-laguardia")
+        .unwrap()
+        .release_id = other;
+    assert!(
+        matches!(RouteScenery::open_blocking(&library,&selection,&plan,&budget,64<<20,None),
+        Err(PreviewError::Ground(GroundError::Changed(name))) if name=="nyc-laguardia")
+    );
+    assert_eq!(budget.stats().reads, 0);
+    plan.origin = Some([41.5, -72.55]);
+    plan.fixes.remove(0);
+    plan.fixes.remove(0);
+    let selection = resolve(&plan);
+    assert!(
+        selection.installed
+            && selection.ground_gaps.is_empty()
+            && !selection.vector_gaps.is_empty()
+    );
+    let snapshot =
+        RouteScenery::open_blocking(&library, &selection, &plan, &budget, 64 << 20, None).unwrap();
+    assert!(snapshot.cities.is_none());
+    assert!(!snapshot.attribution().is_empty());
+    assert!(snapshot.ground.scenery.elevation_tiles().count() > 0);
+    assert_eq!(budget.stats().failed, 0);
 }

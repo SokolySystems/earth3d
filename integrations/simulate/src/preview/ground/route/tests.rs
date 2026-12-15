@@ -63,3 +63,16 @@ fn approach_tiles_follow_the_track_outside_the_terminal_ring() {
     assert_eq!(layers[PHOTO].get(&TileId { zoom: 15, x, y }), Some(&1));
     assert!(used <= 16 << 20);
 }
+
+#[test]
+fn intermediate_city_gets_fine_dem_before_unrelated_rectangle_upgrades() {
+    let mut city = pack(-73.9, -73.85);
+    city.layers[DEM].max_zoom = 13;
+    city.layers[PHOTO].max_zoom = 15;
+    let route = [[-74.5, 41.], [-73.88, 41.], [-70.5, 41.]];
+    let cap = 32 << 20;
+    let (plan, used) = allocate(&[pack(-75., -70.), city], cap, &route).unwrap();
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.88, 41., 13);
+    assert_eq!(plan[DEM].get(&TileId { zoom: 13, x, y }), Some(&1));
+    assert!(used <= cap);
+}

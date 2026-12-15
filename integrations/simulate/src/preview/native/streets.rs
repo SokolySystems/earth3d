@@ -82,18 +82,23 @@ impl Region {
                 name
             }
         };
-        style.set_global_state(STREETS, json!(0.0));
-        style.add_layer(
-            json!({
-                "id":"earth3d-curbs","source":source,"source-layer":"street_lights","type":"circle",
-                "paint":{
-                    "circle-color":["match",["get","class"],"arterial","#ffe5b4","#ffb36d"],
-                    "circle-radius":2.0,
-                    "circle-pitch-alignment":"viewport","circle-pitch-scale":"viewport"
-                }
-            }),
-            None,
-        )?;
+        add_layer(style, source)?;
         Ok(route)
     }
+}
+
+pub(super) fn add_layer(style: &mut Style, source: &str) -> Result<(), PreviewError> {
+    style.set_global_state(STREETS, json!(0.0));
+    style.add_layer(
+        json!({
+            "id":"earth3d-curbs","source":source,"source-layer":"street_lights","type":"circle",
+            "paint":{
+                "circle-color":["match",["get","class"],"arterial","#ffe5b4","#ffb36d"],
+                "circle-radius":2.0,
+                "circle-pitch-alignment":"viewport","circle-pitch-scale":"viewport"
+            }
+        }),
+        None,
+    )?;
+    Ok(())
 }
