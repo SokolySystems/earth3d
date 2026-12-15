@@ -18,6 +18,8 @@ use sim_maplibre::{
     TruthSceneMap, TruthSlotMask, UsdAircraftAsset, truth_real_world_style,
 };
 
+mod ground;
+pub use ground::{Ground, GroundError};
 mod native;
 pub use native::{BuildingFormat, NativeOptions, NativeScenery};
 
@@ -145,7 +147,24 @@ impl Region {
 
     fn style(&self, endpoints: &SceneryEndpoints) -> Result<Style, PreviewError> {
         let mut style = truth_real_world_style(endpoints)?;
-        style.add_source("earth3d", serde_json::from_value(self.source.clone())?)?;
+        let mut source = self.source.clone();
+        // Align footprint and DEM boundaries. Finer footprint tiles can
+        // change elevation on a return visit to the same camera pose.
+        if endpoints.dem_maxzoom > 0
+            && self
+                .map
+                .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
+                .is_some()
+            && let Some(fields) = source.as_object_mut()
+        {
+            let zoom = endpoints
+                .dem_maxzoom
+                .min(self.vector_profile.max_zoom)
+                .max(self.vector_profile.min_zoom);
+            fields.insert("minzoom".into(), zoom.into());
+            fields.insert("maxzoom".into(), zoom.into());
+        }
+        style.add_source("earth3d", serde_json::from_value(source)?)?;
         style.add_layer(self.layer.clone(), None)?;
         Ok(style)
     }

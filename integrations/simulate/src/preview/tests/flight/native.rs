@@ -103,6 +103,7 @@ fn run(
     gpu: &HostGpu,
     region: &Region,
     workers: &tokio::runtime::Runtime,
+    scenery: Arc<CatalogScenery>,
     requested: BuildingFormat,
     label: &str,
     out: &Path,
@@ -113,7 +114,7 @@ fn run(
             gpu.clone(),
             workers.handle().clone(),
             [640, 360],
-            flat_ground(),
+            scenery,
             NativeOptions {
                 tier: CockpitDeviceTier::Desktop,
                 preferred: requested,
@@ -180,17 +181,14 @@ fn native_building_comparison() {
         .enable_all()
         .build()
         .unwrap();
-    let (vectors, mvt) = run(&gpu, &region, &workers, BuildingFormat::Mvt, "mvt", &out);
-    let (meshes, mlt) = run(&gpu, &region, &workers, BuildingFormat::Mlt, "mlt", &out);
+    let (scenery, ground) = benchmark_ground(&region);
+    let draw = |r: &Region, requested, label: &str| {
+        run(&gpu, r, &workers, scenery.clone(), requested, label, &out)
+    };
+    let (vectors, mvt) = draw(&region, BuildingFormat::Mvt, "mvt");
+    let (meshes, mlt) = draw(&region, BuildingFormat::Mlt, "mlt");
     region.layer["layout"] = json!({"visibility":"none"});
-    let (blank, control) = run(
-        &gpu,
-        &region,
-        &workers,
-        BuildingFormat::Mvt,
-        "control",
-        &out,
-    );
+    let (blank, control) = draw(&region, BuildingFormat::Mvt, "control");
     let mut comparisons = vec![];
     for (i, phase) in PHASES.iter().enumerate() {
         let v = &vectors[i].pixels;
@@ -200,7 +198,10 @@ fn native_building_comparison() {
             "mlt_visible":difference(m,b),"different":difference(v,m)}));
     }
     let ratios = [night_ratio(&vectors, &blank), night_ratio(&meshes, &blank)];
-    let report = json!({"night_to_day_rgb":{"mvt":ratios[0],"mesh_request":ratios[1]},
+    let drift =
+        [&vectors, &meshes, &blank].map(|frames| difference(&frames[0].pixels, &frames[4].pixels));
+    let report = json!({"ground":ground,
+        "return_drift":{"mvt":drift[0],"mesh_request":drift[1],"control":drift[2]},"night_to_day_rgb":{"mvt":ratios[0],"mesh_request":ratios[1]},
         "release":region.release_id(),"attribution":region.attribution(),
         "adapter":gpu.adapter.get_info().name,"viewport":[640,360],"simulation_hz":60,
         "mvt":mvt,"mesh_request":mlt,"control":control,"comparisons":comparisons});
@@ -210,6 +211,10 @@ fn native_building_comparison() {
     )
     .unwrap();
     assert!(ratios.iter().all(|r| (0.0..0.6).contains(r)), "{ratios:?}");
+    if ground["source"] == "pmtiles" {
+        assert!(drift.iter().all(|v| *v < 1000), "return drift: {drift:?}");
+        assert_eq!(mvt["phases"][4]["reads"], 0);
+    }
     assert_eq!(control["archive"]["reads"], 0);
     assert!(mvt["archive"]["reads"].as_u64().unwrap() > 0);
     for i in [0, 1, 2, 4] {

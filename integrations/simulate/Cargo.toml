@@ -15,6 +15,10 @@ default = ["mlt"]
 mlt = ["maplibre/mlt"]
 
 [dependencies]
+earth3d-core = { path = "../../crates/earth3d-core" }
+pmtiles = { version = "0.28", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+pollster = "0.4"
 earth3d-publish = { path = "../../crates/earth3d-publish" }
 sim-maplibre = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 sim-scenery = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
@@ -29,8 +33,6 @@ wgpu = "30"
 sim-core = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 sim-geo = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 glam = "0.33"
-image = { version = "0.25", default-features = false, features = ["png"] }
-pollster = "0.4"
 
 [lints.rust]
 unsafe_code = "forbid"

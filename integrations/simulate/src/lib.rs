@@ -5,4 +5,7 @@ mod preview;
 mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
-pub use preview::{BuildingFormat, NativeOptions, NativeScenery, Preview, PreviewError, Region};
+pub use preview::{
+    BuildingFormat, Ground, GroundError, NativeOptions, NativeScenery, Preview, PreviewError,
+    Region,
+};

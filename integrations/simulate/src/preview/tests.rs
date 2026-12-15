@@ -30,6 +30,30 @@ fn host() -> HostGpu {
     })
 }
 
+fn benchmark_ground(region: &Region) -> (Arc<CatalogScenery>, Value) {
+    let budget = ReadBudget::new(2, 512 * 1024).unwrap();
+    let limit = std::env::var("SIMULATE_GROUND_MIB")
+        .map(|v| v.parse::<u32>().unwrap())
+        .unwrap_or(16);
+    let start = Instant::now();
+    let Some(ground) = region
+        .ground_blocking(&budget, u64::from(limit) << 20)
+        .unwrap()
+    else {
+        return (flat_ground(), json!({"source":"flat"}));
+    };
+    let elapsed = start.elapsed();
+    let stats = budget.stats();
+    let c = ground.scenery;
+    let summary = json!({"source":"pmtiles","budget_mib":limit,"decoded_bytes":ground.decoded_bytes,
+        "dem_tiles":c.elevation_tiles().count(),"dem_zoom":c.elevation_tiles().map(|id|id.zoom).max(),
+        "imagery_tiles":c.imagery_tiles().count(),"imagery_zoom":c.imagery_tiles().map(|id|id.zoom).max(),
+        "load_us":elapsed.as_micros(),"bytes":stats.bytes,"reads":stats.reads,"peak_bytes":stats.peak_bytes});
+    assert_eq!(stats.failed, 0);
+    assert!(stats.peak_bytes <= budget.capacity_bytes() as usize);
+    (c, summary)
+}
+
 fn flat_ground() -> Arc<CatalogScenery> {
     let mut scenery = CatalogScenery::new();
     let tile = TileId {
@@ -153,7 +177,7 @@ fn signed_midtown_changes_otw_pixels_without_rendering_sensor() {
     let region = Region::open_blocking(&root, &trust, "nyc-midtown").unwrap();
     assert!(!region.attribution().is_empty());
     let gpu = host();
-    let catalog = flat_ground();
+    let (catalog, ground) = benchmark_ground(&region);
     check_reads(&region, catalog.clone());
     let render = |region: &Region| {
         capture(
@@ -184,7 +208,7 @@ fn signed_midtown_changes_otw_pixels_without_rendering_sensor() {
         .count();
     if let Some(out) = std::env::var_os("SIMULATE_VISUAL_OUT_DIR") {
         let stats = json!({
-            "release": hidden.release_id(), "attribution": hidden.attribution(),
+            "ground":ground, "release": hidden.release_id(), "attribution": hidden.attribution(),
             "adapter": gpu.adapter.get_info().name, "viewport": [640,360],
             "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
             "warmup_frames":90, "measured_frames":100, "changed_pixels":changed,

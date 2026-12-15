@@ -153,14 +153,18 @@ fn capture_phase(view: &mut Preview, device: &wgpu::Device, phase: Phase, first:
 const MAX_READS: usize = 2;
 const MAX_BYTES: u32 = 512 * 1024;
 
-fn replay(gpu: &HostGpu, region: &Region) -> (Vec<Capture>, ReadStats) {
+fn replay(
+    gpu: &HostGpu,
+    region: &Region,
+    scenery: Arc<CatalogScenery>,
+) -> (Vec<Capture>, ReadStats) {
     let budget = ReadBudget::new(MAX_READS, MAX_BYTES).unwrap();
     let mut view = region
         .preview_with_budget(
             gpu.clone(),
             CockpitDeviceTier::Desktop,
             [640, 360],
-            flat_ground(),
+            scenery,
             Arc::new(UsdAircraftAsset::embedded_c172().unwrap()),
             budget.clone(),
         )
@@ -211,9 +215,10 @@ fn signed_midtown_flight() {
     let out = std::env::var_os("SIMULATE_VISUAL_OUT_DIR").map(PathBuf::from);
     let mut region = Region::open_blocking(&root, &trust, "nyc-midtown").unwrap();
     let gpu = host();
-    let (visible, enabled) = replay(&gpu, &region);
+    let (scenery, ground) = benchmark_ground(&region);
+    let (visible, enabled) = replay(&gpu, &region, scenery.clone());
     region.layer["layout"] = json!({"visibility":"none"});
-    let (base, hidden) = replay(&gpu, &region);
+    let (base, hidden) = replay(&gpu, &region, scenery);
     let mut phases = Vec::new();
     for (a, b) in visible.iter().zip(&base) {
         let name = a.phase.name();
@@ -235,7 +240,8 @@ fn signed_midtown_flight() {
     }
     if let Some(out) = out {
         let report = json!({
-            "release":region.release_id(),"attribution":region.attribution(),
+            "return_drift":difference(&visible[0].pixels, &visible[4].pixels),
+            "ground":ground,"release":region.release_id(),"attribution":region.attribution(),
             "adapter":gpu.adapter.get_info().name, "viewport":[640,360],"simulation_hz":60,
             "read_limits":{"bytes":MAX_BYTES,"reads":MAX_READS},
             "archive":{"buildings":summary(enabled),"hidden":summary(hidden)},
