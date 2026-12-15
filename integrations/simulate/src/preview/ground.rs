@@ -100,6 +100,17 @@ impl Region {
         budget: &ReadBudget,
         decoded_limit: u64,
     ) -> Result<Option<Ground>, GroundError> {
+        self.ground_with_runways_blocking(budget, decoded_limit, None)
+    }
+
+    /// Build the shared catalog with the host's runway grades applied before
+    /// pinning any tiles. This populates host runway profiles without changing the signed archive.
+    pub fn ground_with_runways_blocking(
+        &self,
+        budget: &ReadBudget,
+        decoded_limit: u64,
+        datum: Option<&sim_scenery::RunwayDatum>,
+    ) -> Result<Option<Ground>, GroundError> {
         let profiles = [self.map.profile(TERRAIN), self.map.profile(IMAGERY)];
         if profiles == [None, None] {
             return Ok(None);
@@ -131,6 +142,9 @@ impl Region {
                     .ok_or(GroundError::InvalidTile { kind, tile })?;
                 insert(&mut scenery, kind, tile, &bytes)?;
             }
+        }
+        if let Some(datum) = datum {
+            scenery = scenery.with_runway_datum(datum);
         }
         Ok(Some(Ground {
             scenery: Arc::new(scenery),
@@ -212,10 +226,11 @@ fn insert(
         if image.color().channel_count() < 3 {
             return Err(GroundError::InvalidTile { kind, tile });
         }
-        scenery.insert_elevation(
-            tile,
-            TerrariumTile::from_rgb(256, 256, image.into_rgb8().as_raw())?,
-        )?;
+        // Coastal nodata can form false ridges beside a runway. Match the
+        // simulator's live tile path before resolving any airport heights.
+        let mut dem = TerrariumTile::from_rgb(256, 256, image.into_rgb8().as_raw())?;
+        dem.sanitize_nodata(tile.zoom);
+        scenery.insert_elevation(tile, dem)?;
     } else {
         scenery.insert_imagery(
             tile,

@@ -21,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 pollster = "0.4"
 earth3d-publish = { path = "../../crates/earth3d-publish" }
 sim-maplibre = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
+sim-render = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 sim-scenery = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
 maplibre = { git = "https://github.com/luofang34/maplibre-rs-experimental", rev = "1f7b7ceec4346a5379522496f9fa42dfba456359", default-features = false, features = ["headless", "thread-safe-futures"] }
 async-trait = "0.1"

@@ -69,3 +69,21 @@ fn terrarium_keeps_fractional_heights_and_cannot_be_mounted_as_imagery() {
     assert!(insert(&mut scenery, IMAGERY, tile, bytes.get_ref()).is_err());
     assert!(scenery.imagery_tile(tile).is_none());
 }
+
+#[test]
+fn missing_dem_pixel_is_repaired_before_resolving_runway_profiles() {
+    let tile = TileId {
+        zoom: 13,
+        x: 2415,
+        y: 3077,
+    };
+    let mut scenery = CatalogScenery::new();
+    let mut bytes = io::Cursor::new(Vec::new());
+    let mut rgb = image::RgbImage::from_pixel(256, 256, image::Rgb([128, 20, 0]));
+    rgb.put_pixel(128, 128, image::Rgb([0, 0, 0]));
+    rgb.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    insert(&mut scenery, TERRAIN, tile, bytes.get_ref()).unwrap();
+    let dem = scenery.elevation_tile(tile).unwrap();
+    assert_eq!(dem.texel(128, 128), Some(20.0));
+    assert_eq!(dem.texel(129, 128), Some(20.0));
+}

@@ -2,6 +2,7 @@
 //! to the right, teleports outside coverage, then returns to the original pose.
 
 mod native;
+mod weather;
 
 use super::*;
 use sim_geo::LocalFrame;

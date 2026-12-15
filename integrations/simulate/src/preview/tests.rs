@@ -31,13 +31,20 @@ fn host() -> HostGpu {
 }
 
 fn benchmark_ground(region: &Region) -> (Arc<CatalogScenery>, Value) {
+    benchmark_catalog(region, None)
+}
+
+fn benchmark_catalog(
+    region: &Region,
+    datum: Option<&sim_scenery::RunwayDatum>,
+) -> (Arc<CatalogScenery>, Value) {
     let budget = ReadBudget::new(2, 512 * 1024).unwrap();
     let limit = std::env::var("SIMULATE_GROUND_MIB")
         .map(|v| v.parse::<u32>().unwrap())
         .unwrap_or(16);
     let start = Instant::now();
     let Some(ground) = region
-        .ground_blocking(&budget, u64::from(limit) << 20)
+        .ground_with_runways_blocking(&budget, u64::from(limit) << 20, datum)
         .unwrap()
     else {
         return (flat_ground(), json!({"source":"flat"}));
@@ -77,7 +84,7 @@ fn absent_subscription_fails_before_creating_a_map() {
     ));
 }
 
-fn midtown_eye() -> ConformalFrameStamp {
+pub(super) fn midtown_eye() -> ConformalFrameStamp {
     let (lat, lon) = (40.746_f64, -73.994_f64);
     let undulation = egm96_undulation_m(lat.to_radians(), lon.to_radians());
     let geo = Geodetic::from_degrees(lat, lon, 245.0 + undulation);

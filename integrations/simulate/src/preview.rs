@@ -20,6 +20,8 @@ use sim_maplibre::{
 
 mod ground;
 pub use ground::{Ground, GroundError};
+mod weather;
+pub use weather::SceneWeather;
 mod native;
 pub use native::{BuildingFormat, NativeOptions, NativeScenery};
 
