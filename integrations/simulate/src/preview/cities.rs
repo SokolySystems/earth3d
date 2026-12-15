@@ -5,6 +5,7 @@ mod levels;
 use super::*;
 use earth3d_core::{GeoBbox, ground::Window};
 use earth3d_publish::{download::release::MapScope, library::route::Report};
+pub(super) use levels::FootprintLevels;
 use levels::Levels;
 use maplibre::io::source_client::{HttpClient, SourceFetchError};
 

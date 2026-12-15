@@ -7,6 +7,64 @@ use pmtiles::{PmtError, PmtResult, TileCoord, TileId};
 use std::{collections::BTreeMap, ops::Range};
 type Sizes = [u64; 23];
 
+pub(in crate::preview) struct FootprintLevels(Sizes);
+
+impl FootprintLevels {
+    // Single-region previews open on a worker before the view has a device.
+    // As with release verification, finish all directory I/O before rendering.
+    pub(in crate::preview) fn inspect_blocking(
+        region: &Region,
+    ) -> Result<Option<Self>, PreviewError> {
+        let kind = ArtifactKind::Pmtiles;
+        let budget = ReadBudget::for_tier(CockpitDeviceTier::Handheld);
+        let (sizes, _) = inspect_blocking(&region.map, &budget, kind).map_err(|source| {
+            PreviewError::Directory {
+                region: region.map.verified().manifest().region_id.clone(),
+                kind,
+                source,
+            }
+        })?;
+        Ok(sizes.map(|mut sizes| {
+            for (z, n) in sizes.iter_mut().enumerate() {
+                if !region.map.has_vector_layer(kind, "buildings", z as u8) {
+                    *n = u64::MAX;
+                }
+            }
+            Self(sizes)
+        }))
+    }
+}
+
+impl Region {
+    pub(in crate::preview) fn otw_zoom(
+        &self,
+        dem: u8,
+        tier: CockpitDeviceTier,
+        budget: &ReadBudget,
+    ) -> Result<Option<u8>, PreviewError> {
+        let pinned = self.pinned_zoom(dem);
+        if let (Some(target), Some(levels)) = (pinned, &self.otw_levels) {
+            let limit = u64::from(budget.capacity_bytes()).min(transport::MAX_RANGE);
+            // Allow two neighbouring tiles to share the pool during a turn.
+            // A single indivisible tile may still use the entire allowance.
+            return prefer_small(&levels.0, target, limit, limit / 2)
+                .map(Some)
+                .ok_or_else(|| PreviewError::RangeLimit {
+                    region: self.map.verified().manifest().region_id.clone(),
+                    limit,
+                });
+        }
+        // Without a pinned source or a complete root directory, every level
+        // must fit the transport. Preserve the conservative archive check.
+        self.select_format(&NativeOptions {
+            tier,
+            preferred: BuildingFormat::Mvt,
+            budget: budget.clone(),
+        })?;
+        Ok(pinned)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Levels {
     vector: Sizes,

@@ -108,6 +108,7 @@ pub struct Region {
     layer: Value,
     source: Value,
     otw_street_limit: Option<u64>,
+    otw_levels: Option<cities::FootprintLevels>,
 }
 
 impl Region {
@@ -115,7 +116,15 @@ impl Region {
     /// publisher keys. Both formats refer to the same verified release.
     pub fn open_blocking(root: &Path, trust: &Path, region: &str) -> Result<Self, PreviewError> {
         let map = Library::new(root, trust).open_blocking(crate::resources::APP, region)?;
-        Self::from_map(map, region)
+        let mut snapshot = Self::from_map(map, region)?;
+        if snapshot
+            .map
+            .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
+            .is_some()
+        {
+            snapshot.otw_levels = cities::FootprintLevels::inspect_blocking(&snapshot)?;
+        }
+        Ok(snapshot)
     }
 
     fn from_map(map: OpenMap, region: &str) -> Result<Self, PreviewError> {
@@ -175,6 +184,7 @@ impl Region {
             layer,
             source,
             otw_street_limit: None,
+            otw_levels: None,
         })
     }
 
@@ -295,12 +305,8 @@ impl Region {
         aircraft: Arc<UsdAircraftAsset>,
         budget: ReadBudget,
     ) -> Result<Preview, PreviewError> {
-        self.select_format(&NativeOptions {
-            tier,
-            preferred: BuildingFormat::Mvt,
-            budget: budget.clone(),
-        })?;
         let endpoints = catalog_endpoints(&scenery);
+        let zoom = self.otw_zoom(endpoints.dem_maxzoom, tier, &budget)?;
         let loader = transport::Offline {
             gate: None,
             street_archive: None,
@@ -310,7 +316,7 @@ impl Region {
             archive: self.archive.clone(),
         };
         let lights = lamps::Plan {
-            zoom: self.pinned_zoom(endpoints.dem_maxzoom),
+            zoom,
             size,
             tier,
             limit: self.otw_street_limit,
@@ -326,8 +332,7 @@ impl Region {
             &endpoints,
             self.layer.clone(),
             lamps.as_ref().map(|_| lamps::TEMPLATE.to_owned()),
-            // The truth map samples terrain dynamically. Keep its boundaries aligned.
-            self.pinned_zoom(endpoints.dem_maxzoom),
+            zoom,
         )?;
         Exterior {
             loader,

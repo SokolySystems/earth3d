@@ -33,3 +33,32 @@ fn soft_expansion_target_never_relaxes_the_read_cap_or_loses_detail() {
     assert_eq!(prefer_small(&sizes, 13, 300, 600), Some(15));
     assert_eq!(prefer_small(&sizes, 18, 600, 150), Some(16));
 }
+
+#[test]
+#[ignore = "requires the dense signed Midtown tree pack with a z13 DEM"]
+fn single_region_selects_finer_tiles_without_relaxing_the_range_limit() {
+    let path = |k| std::path::PathBuf::from(std::env::var_os(k).unwrap());
+    let region = Region::open_blocking(
+        &path("SIMULATE_TREE_ROOT"),
+        &path("SIMULATE_TREE_TRUST"),
+        "nyc-midtown",
+    )
+    .unwrap();
+    let select = |dem, cap| {
+        region.otw_zoom(
+            dem,
+            CockpitDeviceTier::Desktop,
+            &ReadBudget::new(2, cap).unwrap(),
+        )
+    };
+    assert_eq!(select(13, 2 << 20).unwrap(), Some(13));
+    assert_eq!(select(13, 512 << 10).unwrap(), Some(15));
+    // If no level leaves room for two reads, a single tile can still fit.
+    assert_eq!(select(13, 200_000).unwrap(), Some(15));
+    for dem in [0, 13] {
+        assert!(matches!(
+            select(dem, 1),
+            Err(PreviewError::RangeLimit { .. })
+        ));
+    }
+}
