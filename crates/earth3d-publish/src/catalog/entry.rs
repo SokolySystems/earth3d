@@ -62,6 +62,7 @@ fn served_artifacts(pack: &BuiltPack, prefix: &str, derived: DerivedUrls) -> Ser
             ArtifactKind::TerrainPmtiles => served.urls.terrain_pmtiles = Some(url),
             ArtifactKind::ImageryPmtiles => served.urls.imagery_pmtiles = Some(url),
             ArtifactKind::CoverPmtiles
+            | ArtifactKind::IgbpPmtiles
             | ArtifactKind::TilesetJson
             | ArtifactKind::MlGroundTruth
             | ArtifactKind::Landmark => {}

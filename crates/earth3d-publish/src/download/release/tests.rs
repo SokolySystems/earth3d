@@ -11,7 +11,7 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     use std::io::Write;
     let (tile_type, format, compression) = match kind {
         ArtifactKind::Pmtiles => (TileType::Mvt, "pbf", Compression::Gzip),
-        ArtifactKind::CoverPmtiles | ArtifactKind::TerrainPmtiles => {
+        ArtifactKind::IgbpPmtiles | ArtifactKind::CoverPmtiles | ArtifactKind::TerrainPmtiles => {
             (TileType::Png, "png", Compression::None)
         }
         ArtifactKind::ImageryPmtiles => (TileType::Jpeg, "jpg", Compression::None),
@@ -24,6 +24,9 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     if kind == ArtifactKind::CoverPmtiles {
         metadata["earth3d"] = json!({"encoding":earth3d_core::ground::COVER_ENCODING});
     }
+    if kind == ArtifactKind::IgbpPmtiles {
+        metadata["earth3d"] = json!({"encoding":earth3d_core::ground::igbp::ENCODING});
+    }
     if kind == ArtifactKind::MeshPmtiles {
         metadata["vector_layers"] = json!([
             {"id":"street_lights","minzoom":0,"maxzoom":1},
@@ -34,6 +37,8 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     let path = dir.join(name);
     let z = if kind == ArtifactKind::CoverPmtiles {
         earth3d_core::ground::COVER_ZOOM
+    } else if kind == ArtifactKind::IgbpPmtiles {
+        earth3d_core::ground::igbp::ZOOM
     } else {
         0
     };
@@ -405,7 +410,20 @@ fn bundled_surface_requires_a_separate_grant_and_an_authentic_mask() {
     let grant = json!({"origin":"generated","uses":["offline"],"share_alike":false});
     site.policy["layers"] = json!({"terrain.pmtiles":grant,"imagery.pmtiles":grant});
     assert!(site.sign().is_err());
-    site.policy["layers"]["cover.pmtiles"] = grant;
+    site.policy["layers"]["cover.pmtiles"] = grant.clone();
+    site.sign().unwrap();
+    manifest.artifacts.push(archive(
+        &site.dist,
+        ArtifactKind::IgbpPmtiles,
+        "igbp.pmtiles",
+    ));
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    fs::write(site.dist.join("manifest.json"), &raw).unwrap();
+    site.policy["manifest_sha256"] = json!(digest(&raw));
+    assert!(site.sign().is_err());
+    site.policy["layers"]["igbp.pmtiles"] = grant;
+    assert!(site.sign().is_err());
+    site.policy["layers"]["igbp.pmtiles"]["share_alike"] = json!(true);
     let (_, key) = site.sign().unwrap();
     fs::write(
         &site.trust,
@@ -421,7 +439,9 @@ fn bundled_surface_requires_a_separate_grant_and_an_authentic_mask() {
         None,
     )
     .unwrap();
-    assert_eq!(installed.manifest().artifacts.len(), 3);
+    assert_eq!(installed.manifest().artifacts.len(), 4);
+    assert_eq!(installed.share_alike(ArtifactKind::IgbpPmtiles), Some(true));
+    assert!(!installed.allows(ArtifactKind::IgbpPmtiles, Usage::PeerShare));
     assert!(!installed.allows(ArtifactKind::CoverPmtiles, Usage::PeerShare));
     let open = || library::OpenMap::bundled_blocking(&site.dir, &site.trust, "base-earth");
     assert!(

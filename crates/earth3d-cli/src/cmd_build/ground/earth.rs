@@ -25,6 +25,12 @@ pub(crate) fn command() -> Command {
                 .help("Directory with Natural Earth ne_10m_{land,lakes,glaciated_areas}.zip for a z9 surface mask"),
         )
         .arg(
+            Arg::new("modis")
+                .long("modis")
+                .requires("natural-earth")
+                .help("Rolf Simoes 2021 MODIS MCD12Q1 T1 GeoTIFF, CC BY-SA 4.0"),
+        )
+        .arg(
             Arg::new("max-zoom")
                 .long("max-zoom")
                 .default_value("6")
@@ -90,6 +96,26 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
             };
             store_blocking(dir, manifest, bounds, &source, tiles, source.credit, 0)?;
             manifest.license = "See per-source terrain, imagery and cover terms".into();
+        }
+        if m.contains_id("modis") {
+            let input = req_path(m, "modis")?;
+            let scratch = tempfile::tempdir_in(dir).map_err(|source| CliError::Io {
+                path: dir.into(),
+                source,
+            })?;
+            let tiles =
+                earth3d_ingest::raster::earth::igbp::tiles_blocking(&input, scratch.path())?;
+            let zoom = earth3d_core::ground::igbp::ZOOM;
+            let source = Source {
+                name: "igbp.pmtiles",
+                kind: ArtifactKind::IgbpPmtiles,
+                layer: GroundLayer::Igbp,
+                levels: zoom..=zoom,
+                url: "https://doi.org/10.5281/zenodo.8367523".into(),
+                credit: "MODIS MCD12Q1 Global Mosaics, Rolf Simoes (doi.org/10.5281/zenodo.8367523), 2021 T1 resampled to Web Mercator, CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0/)",
+                terms: "CC-BY-SA-4.0",
+            };
+            store_blocking(dir, manifest, bounds, &source, tiles, source.credit, 0)?;
         }
         Ok(())
     })

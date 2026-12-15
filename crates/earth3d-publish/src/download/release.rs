@@ -131,15 +131,12 @@ fn read_blocking(path: &Path) -> Result<Vec<u8>, PublishError> {
 }
 
 fn ground_only(manifest: &RegionManifest) -> bool {
-    let mask = manifest.region_id == "base-earth"
-        && manifest
-            .artifacts
-            .iter()
-            .any(|a| a.kind == ArtifactKind::CoverPmtiles);
-    manifest.artifacts.len() == 2 + usize::from(mask)
-        && [ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]
-            .iter()
-            .all(|kind| manifest.artifacts.iter().any(|a| a.kind == *kind))
+    let has = |kind| manifest.artifacts.iter().any(|a| a.kind == kind);
+    let mask = manifest.region_id == "base-earth" && has(ArtifactKind::CoverPmtiles);
+    let igbp = mask && has(ArtifactKind::IgbpPmtiles);
+    has(ArtifactKind::TerrainPmtiles)
+        && has(ArtifactKind::ImageryPmtiles)
+        && manifest.artifacts.len() == 2 + usize::from(mask) + usize::from(igbp)
 }
 
 impl Payload {
@@ -171,13 +168,12 @@ impl Payload {
         ) {
             kinds.extend([ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]);
         }
-        if scope == MapScope::Ground
-            && manifest
-                .artifacts
-                .iter()
-                .any(|a| a.kind == ArtifactKind::CoverPmtiles)
-        {
-            kinds.push(ArtifactKind::CoverPmtiles);
+        if scope == MapScope::Ground {
+            kinds.extend(
+                [ArtifactKind::CoverPmtiles, ArtifactKind::IgbpPmtiles]
+                    .into_iter()
+                    .filter(|kind| manifest.artifacts.iter().any(|a| a.kind == *kind)),
+            );
         }
         let mut local = Vec::new();
         let mut original = Vec::new();

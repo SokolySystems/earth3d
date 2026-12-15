@@ -147,6 +147,8 @@ pub enum ArtifactKind {
     ImageryPmtiles,
     /// Categorical surface mask PNGs for the bundled world.
     CoverPmtiles,
+    /// IGBP land cover classifications for the bundled world.
+    IgbpPmtiles,
     /// A local tileset index or instanced GLB of an authored visual landmark.
     Landmark,
 }

@@ -17,6 +17,8 @@ pub enum GroundLayer {
     Imagery,
     /// Single-channel visual surface classifications.
     Cover,
+    /// Annual IGBP classes, no-data encoded as zero.
+    Igbp,
 }
 
 /// Write the exact, ordered coverage of a regional image pyramid.
@@ -52,6 +54,7 @@ pub fn build_ground_blocking(
     let (title, format, tile_type) = match layer {
         GroundLayer::Terrain => ("Terrarium", "png", TileType::Png),
         GroundLayer::Cover => ("Surface cover", "png", TileType::Png),
+        GroundLayer::Igbp => ("IGBP land cover", "png", TileType::Png),
         GroundLayer::Imagery => ("Orthophotos", "jpg", TileType::Jpeg),
     };
     let cfg = ArchiveDocument {
@@ -60,6 +63,7 @@ pub fn build_ground_blocking(
         encoding: match layer {
             GroundLayer::Terrain => Some("terrarium"),
             GroundLayer::Cover => Some(earth3d_core::ground::COVER_ENCODING),
+            GroundLayer::Igbp => Some(earth3d_core::ground::igbp::ENCODING),
             GroundLayer::Imagery => None,
         },
         format,

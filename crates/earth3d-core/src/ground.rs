@@ -2,6 +2,9 @@
 
 use crate::{GeoBbox, lon_lat_to_tile_xy};
 
+/// Annual MODIS land cover, distinct from shoreline coverage.
+pub mod igbp;
+
 /// PMTiles metadata encoding for four 2-bit surface classes per PNG texel.
 pub const COVER_ENCODING: &str = "earth3d-cover-2x2-v1";
 /// One fixed detail level keeps the mask separate from imagery pyramids.

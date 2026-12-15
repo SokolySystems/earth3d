@@ -72,7 +72,9 @@ fn check_pmtiles_blocking(
         ArtifactKind::Pmtiles => ([2, 2, 1], "pbf"),
         // PMTiles v3 lacks a dedicated MLT tile type. Check the metadata as well.
         ArtifactKind::MeshPmtiles => ([2, 2, 0], "mlt"),
-        ArtifactKind::TerrainPmtiles | ArtifactKind::CoverPmtiles => ([2, 1, 2], "png"),
+        ArtifactKind::TerrainPmtiles | ArtifactKind::CoverPmtiles | ArtifactKind::IgbpPmtiles => {
+            ([2, 1, 2], "png")
+        }
         ArtifactKind::ImageryPmtiles => ([2, 1, 3], "jpg"),
         _ => return Err(invalid()),
     };
@@ -143,6 +145,11 @@ fn matches_raster(
         ArtifactKind::CoverPmtiles => {
             encoding == Some(earth3d_core::ground::COVER_ENCODING)
                 && profile.min_zoom == earth3d_core::ground::COVER_ZOOM
+                && profile.max_zoom == profile.min_zoom
+        }
+        ArtifactKind::IgbpPmtiles => {
+            encoding == Some(earth3d_core::ground::igbp::ENCODING)
+                && profile.min_zoom == earth3d_core::ground::igbp::ZOOM
                 && profile.max_zoom == profile.min_zoom
         }
         _ => true,

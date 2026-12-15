@@ -97,6 +97,11 @@ impl Policy {
                 super::landmarks::validate_record(art)?;
                 continue;
             }
+            if art.kind == ArtifactKind::IgbpPmtiles
+                && (self.region_id != "base-earth" || !self.share_alike(art))
+            {
+                return Err(reject("bundled IGBP requires a share-alike grant"));
+            }
             if !matches!(
                 art.kind,
                 ArtifactKind::Pmtiles
@@ -104,6 +109,7 @@ impl Policy {
                     | ArtifactKind::TerrainPmtiles
                     | ArtifactKind::ImageryPmtiles
                     | ArtifactKind::CoverPmtiles
+                    | ArtifactKind::IgbpPmtiles
             ) || !name.ends_with(".pmtiles")
                 || !name
                     .bytes()
