@@ -13,21 +13,37 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-const [site, engine] = process.argv.slice(2);
-assert(site && engine, "usage: node scripts/benchmark-midtown.mjs <site> <engine>");
+const [site, engine, option] = process.argv.slice(2);
+const offline = option === "--offline";
+assert(site && engine && (!option || offline), "usage: node scripts/benchmark-midtown.mjs <site> <engine> [--offline]");
 const { chromium } = createRequire(resolve(site, "package.json"))("playwright-core");
 const region = "nyc-midtown";
 const catalog = JSON.parse(readFileSync(join(site, "data/catalog.json")));
 const entry = catalog.entries.find((e) => e.id === region);
-assert(entry?.urls?.mesh_pmtiles && entry.urls.pmtiles, "build nyc-midtown with --building-meshes");
+assert(entry?.urls?.pmtiles && (offline || entry.urls.mesh_pmtiles), "build nyc-midtown with --building-meshes");
 const stylePath = "/styles/nyc-midtown.json";
 const style = JSON.parse(readFileSync(join(site, stylePath)));
-// Terrain and remote imagery could make a frame look populated even with a broken mesh decoder.
-delete style.terrain;
-style.sources = { earth3d: style.sources.earth3d };
-style.layers = style.layers.filter((l) => ["background", "buildings"].includes(l.id));
-const archives = new Map(["buildings.pmtiles", "landmarks.pmtiles"].map((name) => {
-  const path = "/data/" + region + "/" + name;
+if (offline) {
+  // Exercise exactly what export-catalog wrote, including any accidental network sources.
+  assert.deepEqual(Object.keys(style.sources), ["earth3d"]);
+  assert(!style.terrain);
+} else {
+  // Remote imagery could make a frame look populated even with a broken mesh decoder.
+  delete style.terrain;
+  style.sources = { earth3d: style.sources.earth3d };
+  style.layers = style.layers.filter((l) => ["background", "buildings"].includes(l.id));
+}
+
+function localArchive(url) {
+  const parsed = new URL(url, "http://localhost/");
+  assert.equal(parsed.origin, "http://localhost");
+  assert.match(parsed.pathname, /^\/data\/nyc-midtown\/[\w.-]+\.pmtiles$/);
+  return parsed.pathname;
+}
+const vectorPath = localArchive(entry.urls.pmtiles);
+const meshPath = entry.urls.mesh_pmtiles && localArchive(entry.urls.mesh_pmtiles);
+assert.notEqual(vectorPath, meshPath);
+const archives = new Map([vectorPath, meshPath].filter(Boolean).map((path) => {
   const file = join(site, path);
   return [path, { file, size: statSync(file).size }];
 }));
@@ -43,6 +59,18 @@ async function serve(req, res, reads, fallback) {
     if (fallback) delete selected.urls.mesh_pmtiles;
     const value = path === stylePath ? style : { ...catalog, entries: [selected] };
     return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+  }
+  if (path === "/benchmark.js") {
+    res.setHeader("Content-Type", "text/javascript");
+    return res.end(`
+      import style, { run } from "./region-map.js";
+      export default style;
+      export async function runBenchmark(map) {
+        await run(map);
+        globalThis.benchmarkMap = map;
+      }
+      export { runBenchmark as run };
+    `);
   }
   if (path === "/region-map.js") {
     res.setHeader("Content-Type", "text/javascript");
@@ -90,6 +118,43 @@ async function coverage(page) {
   }, new Uint8Array(png));
 }
 
+function report(mode, zoom, phase, samples, fraction) {
+  const bytesFor = (path) => samples.filter((r) => r.path === path).reduce((sum, r) => sum + r.bytes, 0);
+  const vectorBytes = bytesFor(vectorPath);
+  const meshBytes = bytesFor(meshPath);
+  assert(fraction > 0.1, mode + " has no visible Midtown geometry at z" + zoom + " " + phase);
+  if (phase === "cold") {
+    assert(samples.length > 0);
+    assert.equal(meshBytes > 0, mode === "mlt", mode + " selected the wrong archive");
+  }
+  console.log(JSON.stringify({
+    mode, zoom, phase, requests: samples.length,
+    distinctRanges: new Set(samples.map((r) => [r.path, r.start, r.end].join("/"))).size,
+    bodyBytes: vectorBytes + meshBytes, vectorBytes, meshBytes,
+    nonDominantPixelFraction: Number(fraction.toFixed(3)),
+  }));
+}
+
+// Revisit the original camera in the same map. HTTP caching is disabled, so any
+// avoided Range traffic comes from the live renderer rather than Chrome's disk cache.
+async function turnAndReturn(page, mode, zoom, reads) {
+  const start = await page.evaluate(() => globalThis.benchmarkMap.getCamera());
+  assert(Math.abs(start.zoom - zoom) < 0.01, "engine did not apply the requested zoom");
+  const turn = { ...start, center: [-73.978, 40.761], bearing: 164 };
+  for (const [phase, camera] of [["turn", turn], ["return", start]]) {
+    const offset = reads.length;
+    await page.evaluate((pose) => globalThis.benchmarkMap.jumpTo(pose), camera);
+    await page.waitForFunction(async (pose) => {
+      const view = await globalThis.benchmarkMap.getCamera();
+      return Math.abs(view.bearing - pose.bearing) < 0.1
+        && view.center.every((c, i) => Math.abs(c - pose.center[i]) < 0.0001);
+    }, camera, { timeout: 5000 });
+    await page.waitForLoadState("networkidle");
+    const fraction = await coverage(page);
+    report(mode, zoom, phase, reads.slice(offset), fraction);
+  }
+}
+
 async function measure(browser, mode, zoom) {
   const reads = [];
   const failures = [];
@@ -112,23 +177,15 @@ async function measure(browser, mode, zoom) {
       return route.abort();
     });
     const params = new URLSearchParams({
-      example: "../region-map.js", region, buildings: mode === "mvt" ? "vector" : "mesh",
+      example: "../benchmark.js", region, buildings: mode === "mvt" ? "vector" : "mesh",
       lon: "-73.9875", lat: "40.755", pitch: "60", bearing: "29.8", zoom,
     });
     await page.goto(origin + "/engine/index.html?" + params);
     await page.locator("#region-panel .facts").waitFor({ timeout: 15000 });
     await page.waitForLoadState("networkidle");
-    const fraction = await coverage(page);
+    report(mode, zoom, "cold", reads, await coverage(page));
+    if (zoom === 15.2 && mode !== "fallback") await turnAndReturn(page, mode, zoom, reads);
     assert.deepEqual(failures, []);
-    const mesh = reads.some((r) => r.path.endsWith("landmarks.pmtiles"));
-    assert.equal(mesh, mode === "mlt", mode + " selected the wrong archive");
-    assert(reads.length > 0 && fraction > 0.1, mode + " has no visible Midtown geometry at z" + zoom);
-    console.log(JSON.stringify({
-      mode, zoom, requests: reads.length,
-      distinctRanges: new Set(reads.map((r) => [r.path, r.start, r.end].join("/"))).size,
-      bodyBytes: reads.reduce((sum, r) => sum + r.bytes, 0),
-      nonDominantPixelFraction: Number(fraction.toFixed(3)),
-    }));
     await page.close();
   } finally {
     server.close();
@@ -138,7 +195,7 @@ async function measure(browser, mode, zoom) {
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const zoom of [15.2, 13.5]) {
-    for (const mode of ["mvt", "mlt"]) await measure(browser, mode, zoom);
+    for (const mode of meshPath ? ["mvt", "mlt"] : ["mvt"]) await measure(browser, mode, zoom);
   }
   await measure(browser, "fallback", 15.2);
 } finally {
