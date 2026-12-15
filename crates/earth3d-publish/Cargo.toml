@@ -14,7 +14,8 @@ hmac.workspace = true
 md-5.workspace = true
 ring = { version = "0.17", features = ["std"] }
 serde.workspace = true
-serde_json.workspace = true
+# Reproducing the signed selection must not depend on features enabled by a host game.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2.workspace = true
 # Its errors print paths, which the error derive formats only with `std`.
 thiserror = { workspace = true, features = ["std"] }

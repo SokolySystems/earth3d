@@ -114,6 +114,39 @@ impl Site {
 }
 
 #[test]
+fn signed_midtown_camera_height_survives_cross_application_installation() {
+    use earth3d_core::viewer::{CameraPreset, ViewerHints};
+
+    let mut site = Site::new();
+    let path = site.dist.join("manifest.json");
+    let mut manifest: RegionManifest = json(&fs::read(&path).unwrap()).unwrap();
+    // The active manifest must be reproducible by consumers with correctly
+    // rounded JSON parsing, even for heights between adjacent decimal values.
+    let height = 31.255_799_293_518_066_f64;
+    manifest.viewer = Some(ViewerHints {
+        origin: [-73.9875, 40.755],
+        terrain_bounds: manifest.bounds,
+        imagery: vec![],
+        presets: vec![CameraPreset {
+            id: "overview".into(),
+            label: "Overview".into(),
+            target: [-73.9875, 40.755, height],
+            camera: [-73.99, 40.75, 300.0],
+        }],
+        city_model: vec![],
+    });
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    fs::write(&path, &raw).unwrap();
+    site.policy["manifest_sha256"] = json!(digest(&raw));
+    let (_, key) = site.sign().unwrap();
+    site.trust(&[&key], 1);
+    site.install(MapScope::Compact, None).unwrap();
+    let verified = site.verify().unwrap();
+    let viewer = verified.manifest().viewer.as_ref().unwrap();
+    assert_eq!(viewer.presets[0].target[2].to_bits(), height.to_bits());
+}
+
+#[test]
 fn signed_map_is_self_contained_and_retains_grants_after_offline_export() {
     let f = Site::new();
     let (id, key) = f.sign().unwrap();
