@@ -1,6 +1,12 @@
 //! Standalone host for the native Simulate world resources panel.
 
-use earth3d_publish::{PublishError, library::Library};
+use earth3d_publish::{
+    PublishError,
+    library::{
+        Library,
+        route::{Options, Waypoint, read_geojson_blocking},
+    },
+};
 use earth3d_simulate::{
     ResourceAccess,
     panel::{PanelJob, PanelSnapshot, ResourcePanel},
@@ -26,10 +32,11 @@ struct Config {
     index: Option<PathBuf>,
     publisher: Option<String>,
     limit: u64,
+    route: Option<Vec<Waypoint>>,
 }
 
 impl Config {
-    fn load() -> Result<Self, Failure> {
+    fn load_blocking() -> Result<Self, Failure> {
         let root = env::var_os("SIMULATE_EARTH3D_ROOT")
             .map(PathBuf::from)
             .ok_or("set SIMULATE_EARTH3D_ROOT to the shared library directory")?;
@@ -53,6 +60,11 @@ impl Config {
             trust,
             publisher,
             limit,
+            route: env::var_os("SIMULATE_EARTH3D_ROUTE")
+                .map(PathBuf::from)
+                .as_deref()
+                .map(read_geojson_blocking)
+                .transpose()?,
             index: env::var_os("SIMULATE_EARTH3D_INDEX").map(PathBuf::from),
         })
     }
@@ -101,7 +113,17 @@ impl App {
         let renderer = pollster::block_on(Renderer::new(window.clone(), w, h))?;
         window.request_redraw();
         self.surface = Some((window, renderer));
-        if let Some(job) = self.ui.reload() {
+        let job = match &self.config.route {
+            Some(points) => self.ui.load_route(
+                points.clone(),
+                Options {
+                    fit_quota: true,
+                    ..Options::default()
+                },
+            ),
+            None => self.ui.reload(),
+        };
+        if let Some(job) = job {
             self.dispatch(job);
         }
         Ok(())
@@ -207,7 +229,7 @@ impl ApplicationHandler<Reply> for App {
 }
 
 fn main() -> Result<(), Failure> {
-    let config = Arc::new(Config::load()?);
+    let config = Arc::new(Config::load_blocking()?);
     let events = EventLoop::<Reply>::with_user_event().build()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .thread_name("world-resources")

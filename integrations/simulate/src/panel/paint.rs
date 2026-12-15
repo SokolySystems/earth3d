@@ -1,5 +1,7 @@
 //! Flight Hub logical coordinates. Drawing and hit testing share one transform.
 
+mod chart;
+
 use super::{Control, Entry, Hit, MapScope, PAGE, ResourcePanel};
 use indicate_instrument_scene::{
     Anchor, HAlign, LayerId, PaintMode, Rgba8, SceneError, SceneWriter, VAlign,
@@ -113,6 +115,7 @@ impl Canvas<'_> {
         let [dx, dy] = self.offset;
         let hit = Hit {
             control: action,
+            polygon: Vec::new(),
             bounds: [x + dx, y + dy, w, h].map(|v| v * self.scale),
         };
         self.rect(rect, if self.busy { KEY } else { fill })?;
@@ -142,6 +145,14 @@ impl Canvas<'_> {
 
     fn summary(&mut self, panel: &ResourcePanel) -> Draw {
         self.text(26., 39., 22., WHITE, "WORLD RESOURCES")?;
+        for (x, on, label) in [(623., false, "LAYERS"), (789., true, "COVERAGE")] {
+            self.button(
+                [x, 20., 154., 36.],
+                Control::Map(on),
+                if panel.map == on { ACTIVE } else { KEY },
+                label,
+            )?;
+        }
         self.button([956., 20., 138., 36.], Control::Reload, KEY, "RELOAD")?;
         self.rect([26., 76., 1068., 78.], CARD)?;
         let Some(view) = &panel.status else {
@@ -359,7 +370,8 @@ impl ResourcePanel {
         let [width, height] = pixels.map(|v| v.max(1) as f32);
         let scale = (width / W).min(height / H);
         let (dw, dh) = (width / scale, height / scale);
-        let mut data = vec![0; 48 * 1024];
+        let capacity_kib = if self.map { 128 } else { 48 };
+        let mut data = vec![0; capacity_kib * 1024];
         let mut canvas = Canvas {
             w: SceneWriter::new(&mut data)?,
             scale,
@@ -373,7 +385,11 @@ impl ResourcePanel {
         canvas.w.rect(PaintMode::Fill, 0., 0., dw, dh)?;
         canvas.summary(self)?;
         canvas.regions(self)?;
-        canvas.details(self, online)?;
+        if self.map {
+            canvas.chart(self, online)?;
+        } else {
+            canvas.details(self, online)?;
+        }
         let mode = if online {
             "DOWNLOADS ENABLED"
         } else {

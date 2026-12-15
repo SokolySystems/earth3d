@@ -51,7 +51,7 @@ fn page_select_cancel_and_remove_are_bound_to_the_drawn_region() {
 fn a_host_withdrawing_permission_does_not_queue_a_download() {
     let temp = tempfile::tempdir().unwrap();
     let lib = Library::new(temp.path(), temp.path());
-    let job = PanelJob(Request::Apply("city".into(), MapScope::Vector, true));
+    let job = PanelJob(Request::Apply("city".into(), MapScope::Vector, true), None);
     let result = job
         .run_blocking(&lib, None, ResourceAccess::Offline)
         .unwrap();
@@ -78,7 +78,7 @@ fn signed_panel_switches_layers_and_renders_the_simulate_overlay() {
     view.draw([1120, 680], None, false).unwrap();
     view.click([77., 236. + row as f32 * 57.]);
     let vertices = view.draw([1280, 800], None, false).unwrap();
-    capture_blocking(vertices);
+    capture_blocking(vertices, "resources.png");
     // Exercise writes only against an isolated copy of the verified Midtown selection.
     let temp = tempfile::tempdir().unwrap();
     let src = root.join("earth3d-v1");
@@ -137,7 +137,7 @@ fn signed_panel_switches_layers_and_renders_the_simulate_overlay() {
     }
 }
 
-fn capture_blocking(vertices: &[sim_render::VectorVertex]) {
+fn capture_blocking(vertices: &[sim_render::VectorVertex], name: &str) {
     let gpu = pollster::block_on(sim_render::HeadlessGpu::new()).unwrap();
     let d = &gpu.device;
     let pass = pollster::block_on(sim_render::VectorScenePass::new(d)).unwrap();
@@ -181,7 +181,7 @@ fn capture_blocking(vertices: &[sim_render::VectorVertex]) {
     );
     if let Some(out) = std::env::var_os("SIMULATE_VISUAL_OUT_DIR") {
         image::save_buffer(
-            PathBuf::from(out).join("resources.png"),
+            PathBuf::from(out).join(name),
             &pixels,
             1280,
             800,
@@ -269,4 +269,147 @@ fn signed_index_download_pauses_and_resumes_without_replacing_the_existing_tier(
         assert_eq!(lib.interests_blocking(APP).unwrap()[0].pending, limit == 1);
         assert_eq!(ui.notice.starts_with("PAUSED"), limit == 1);
     }
+}
+
+fn publish_corridor_blocking(
+    root: &std::path::Path,
+    trust: &std::path::Path,
+    index: &std::path::Path,
+) {
+    use earth3d_core::ArtifactKind;
+    use std::fs;
+    let source = Library::new(root, trust);
+    let store = root.join("earth3d-v1");
+    for sub in source.subscriptions_blocking(APP).unwrap() {
+        let region = &sub.region;
+        let map = source.open_blocking(APP, region).unwrap();
+        let active = fs::read(
+            store
+                .join("apps")
+                .join(APP)
+                .join(region)
+                .join("manifest.json"),
+        )
+        .unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&active).unwrap();
+        let dir = index.join(region);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("release.json"),
+            serde_json::to_vec(&doc["earth3d_release"]["envelope"]).unwrap(),
+        )
+        .unwrap();
+        for art in &map.verified().manifest().artifacts {
+            let file = match art.kind {
+                ArtifactKind::Pmtiles => "buildings.pmtiles",
+                ArtifactKind::MeshPmtiles => "landmarks.pmtiles",
+                ArtifactKind::ImageryPmtiles => "imagery.pmtiles",
+                ArtifactKind::TerrainPmtiles => "terrain.pmtiles",
+                _ => continue,
+            };
+            fs::copy(store.join("objects").join(&art.path), dir.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the signed NYC-Boston corridor, its GeoJSON route and a GPU"]
+fn signed_corridor_panel_plans_pauses_installs_and_replays_without_publisher() {
+    use earth3d_publish::library::route::{Options, read_geojson_blocking};
+    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
+    let keys = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
+    let fixes = read_geojson_blocking(&root.with_file_name("route.geojson")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index");
+    publish_corridor_blocking(&root, &keys, &index);
+    let lib = Library::new(&temp.path().join("client"), &keys);
+    let mut ui = ResourcePanel::default();
+    let job = ui
+        .load_route(
+            fixes,
+            Options {
+                fit_quota: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+    let first = job
+        .run_blocking(&lib, Some(&index), ResourceAccess::Offline)
+        .unwrap();
+    let coverage = first.coverage.as_ref().unwrap();
+    assert_eq!(coverage.installed.as_ref().unwrap().ground_gaps.len(), 1);
+    let plan = coverage.forecast.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(plan.regions.len(), 7);
+    assert!(plan.ground_gaps.is_empty() && !plan.vector_gaps.is_empty());
+    let needed = plan.transfer_bytes;
+    assert_eq!(needed, plan.selected_bytes);
+    assert!(ui.finish(Ok(first)).is_none());
+    for limit in [15_000_000, u64::MAX] {
+        assert!(!ui.forecast);
+        ui.draw([1120, 680], None, true).unwrap();
+        assert!(ui.click([792., 566.]).is_none());
+        ui.draw([1120, 680], None, true).unwrap();
+        assert!(ui.forecast);
+        let job = ui.click([965., 566.]).unwrap();
+        let reply = job.run_blocking(
+            &lib,
+            Some(&index),
+            ResourceAccess::Publisher {
+                base: index.to_str().unwrap(),
+                transfer_bytes: limit,
+            },
+        );
+        assert!(ui.finish(reply).is_none());
+        if limit != u64::MAX {
+            assert!(ui.notice.starts_with("PAUSED"));
+            let status = lib.storage_blocking().unwrap();
+            assert!(status.stored_bytes > 0 && status.stored_bytes <= limit);
+            assert_eq!(status.subscriptions, 0);
+        }
+    }
+    std::fs::remove_dir_all(&index).unwrap();
+    assert_eq!(lib.storage_blocking().unwrap().stored_bytes, needed);
+    let job = ui.reload().unwrap();
+    complete(&mut ui, &lib, job);
+    let local = ui.coverage.as_ref().unwrap().installed.as_ref().unwrap();
+    assert!(local.ground_gaps.is_empty() && !local.vector_gaps.is_empty());
+    assert_eq!(local.reused_bytes, needed);
+    assert_eq!(local.transfer_bytes, 0);
+    capture_blocking(
+        ui.draw([1280, 800], None, false).unwrap(),
+        "ground-route.png",
+    );
+    ui.draw([1120, 680], None, false).unwrap();
+    assert!(ui.click([662., 570.]).is_none());
+    assert!(ui.vector);
+    capture_blocking(ui.draw([1280, 800], None, false).unwrap(), "city-route.png");
+    check_zoom(&mut ui);
+}
+
+fn check_zoom(ui: &mut ResourcePanel) {
+    let region = "nyc-midtown";
+    let row = ui
+        .entries
+        .iter()
+        .position(|(name, _)| name == region)
+        .unwrap();
+    let shape = ui
+        .hits
+        .iter()
+        .find(|h| h.control == Control::Row(row) && !h.polygon.is_empty())
+        .unwrap();
+    let [x, y] = shape.polygon[0];
+    let [r, t] = shape.polygon[2];
+    let center = [(x + r) * 0.5, (y + t) * 0.5];
+    assert!(ui.hover_changed(None, Some(center)));
+    ui.click(center);
+    assert_eq!(ui.entries[ui.selected].0, region);
+    ui.draw([1120, 680], None, false).unwrap();
+    ui.click([898., 194.]);
+    assert!(ui.focus);
+    capture_blocking(ui.draw([1280, 800], None, false).unwrap(), "zoom-route.png");
+    ui.draw([1120, 680], None, false).unwrap();
+    ui.click([1000., 194.]);
+    assert!(!ui.map);
+    assert_eq!(ui.entries[ui.selected].0, region);
 }

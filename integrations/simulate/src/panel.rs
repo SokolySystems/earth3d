@@ -1,6 +1,7 @@
 //! Offline scenery controls for a Simulate vector overlay. The host draws the
 //! panel and dispatches one returned job at a time to a blocking worker.
 
+mod flight;
 mod paint;
 pub use paint::DrawError;
 #[cfg(test)]
@@ -20,6 +21,7 @@ const PAGE: usize = 7;
 struct Entry {
     saved: Option<RegionStorage>,
     tiers: Vec<TierOffer>,
+    footprint: Vec<[f64; 2]>,
 }
 
 impl Entry {
@@ -33,28 +35,30 @@ impl Entry {
 
 enum Request {
     Inspect,
+    InstallRoute,
     Apply(String, MapScope, bool),
     Remove(String),
 }
 
 /// A single user operation. Does not retain publisher addresses or credentials.
-pub struct PanelJob(Request);
+pub struct PanelJob(Request, Option<std::sync::Arc<flight::Flight>>);
 
 /// Updated panel contents, ready to move from the I/O worker to the UI.
 pub struct PanelSnapshot {
     status: AppStorage,
     offers: Vec<RegionOffer>,
+    coverage: Option<flight::Coverage>,
     notice: Result<String, PublishError>,
 }
 
 impl PanelJob {
     /// Read local metadata and apply at most one explicit change. The optional
-    /// local index contains signed releases. Only the Download control can use
-    /// publisher access, even if the host supplies it on every invocation.
+    /// local index contains signed releases. Only Download and Install Route
+    /// can use publisher access, even if the host supplies it on every invocation.
     ///
     /// # Errors
     ///
-    /// Fails if the updated inventory cannot be read. Individual transfer errors
+    /// Fails for invalid flight geometry or an unreadable inventory. Transfer errors
     /// accompany a fresh snapshot so a queued tier remains visible.
     pub fn run_blocking(
         self,
@@ -63,9 +67,15 @@ impl PanelJob {
         access: ResourceAccess<'_>,
     ) -> Result<PanelSnapshot, PublishError> {
         let mut resources = WorldResources::load_blocking(library)?;
-        let notice = self.change_blocking(&mut resources, access);
+        let flight = self.1.clone();
+        let notice = self.change_blocking(&mut resources, library, index, access);
+        let coverage = flight
+            .as_ref()
+            .map(|f| f.audit_blocking(library, index))
+            .transpose()?;
         Ok(PanelSnapshot {
             status: resources.status_blocking()?,
+            coverage,
             offers: library.catalog_blocking(index)?,
             notice,
         })
@@ -74,10 +84,25 @@ impl PanelJob {
     fn change_blocking(
         self,
         resources: &mut WorldResources<'_>,
+        library: &Library,
+        index: Option<&Path>,
         access: ResourceAccess<'_>,
     ) -> Result<String, PublishError> {
         let (region, tier, download) = match self.0 {
-            Request::Inspect => return Ok("SELECT A REGION AND A LAYER SET".into()),
+            Request::Inspect => {
+                return Ok(if self.1.is_some() {
+                    "LINES SHOW COVERAGE BY SIGNED PACK EXTENT"
+                } else {
+                    "SELECT A REGION AND A LAYER SET"
+                }
+                .into());
+            }
+            Request::InstallRoute => {
+                return match self.1 {
+                    Some(flight) => flight.install_blocking(library, index, access),
+                    None => Ok("NO ROUTE SELECTED".into()),
+                };
+            }
             Request::Remove(region) => {
                 resources.remove_blocking(&region)?;
                 return Ok("REMOVED FROM SIMULATE. ARCHIVES KEPT IN LIBRARY".into());
@@ -123,17 +148,32 @@ enum Control {
     Remove,
     Cancel,
     Reload,
+    Map(bool),
+    Focus,
+    Layer(bool),
+    Forecast,
+    InstallRoute,
 }
 
 struct Hit {
     bounds: [f32; 4],
+    polygon: Vec<[f32; 2]>,
     control: Control,
 }
 
 impl Hit {
     fn contains(&self, [x, y]: [f32; 2]) -> bool {
         let [left, top, w, h] = self.bounds;
-        (left..left + w).contains(&x) && (top..top + h).contains(&y)
+        if !(left..left + w).contains(&x) || !(top..top + h).contains(&y) {
+            return false;
+        }
+        self.polygon.is_empty()
+            || self
+                .polygon
+                .array_windows()
+                .fold(false, |inside, &[[ax, ay], [bx, by]]| {
+                    inside ^ ((ay > y) != (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay))
+                })
     }
 }
 
@@ -144,6 +184,12 @@ pub struct ResourcePanel {
     entries: Vec<(String, Entry)>,
     status: Option<AppStorage>,
     selected: usize,
+    map: bool,
+    focus: bool,
+    vector: bool,
+    forecast: bool,
+    flight: Option<std::sync::Arc<flight::Flight>>,
+    coverage: Option<flight::Coverage>,
     tier: Option<MapScope>,
     confirm: bool,
     busy: bool,
@@ -160,7 +206,7 @@ impl ResourcePanel {
         self.busy = true;
         self.confirm = false;
         self.hits.clear();
-        Some(PanelJob(request))
+        Some(PanelJob(request, self.flight.clone()))
     }
 
     /// Load the panel on first display or after external library changes.
@@ -179,10 +225,15 @@ impl ResourcePanel {
             Err(e) => {
                 self.notice = "LIBRARY UNAVAILABLE. CHECK STORAGE AND RELOAD".into();
                 self.entries.clear();
+                self.coverage = None;
                 self.status = None;
                 return Some(e);
             }
         };
+        self.coverage = snapshot.coverage;
+        if self.coverage.as_ref().is_none_or(|c| c.forecast.is_none()) {
+            self.forecast = false;
+        }
         let selected = self.entries.get(self.selected).map(|(id, _)| id);
         let mut rows = BTreeMap::<String, Entry>::new();
         let mut status = snapshot.status;
@@ -191,7 +242,9 @@ impl ResourcePanel {
             rows.entry(region).or_default().saved = Some(row);
         }
         for offer in snapshot.offers {
-            rows.entry(offer.region).or_default().tiers = offer.tiers;
+            let row = rows.entry(offer.region).or_default();
+            row.tiers = offer.tiers;
+            row.footprint = offer.footprint;
         }
         self.selected = rows
             .keys()
@@ -241,6 +294,17 @@ impl ResourcePanel {
         self.notice.clear();
         match control {
             Control::Reload => return self.reload(),
+            Control::Map(enabled) => {
+                self.map = enabled;
+                self.confirm = false;
+            }
+            Control::Focus => self.focus = !self.focus,
+            Control::Layer(vector) => self.vector = vector,
+            Control::Forecast => self.forecast = !self.forecast,
+            Control::InstallRoute => {
+                self.forecast = false;
+                return self.start(Request::InstallRoute);
+            }
             Control::Row(row) => self.choose(row),
             Control::Next => self.choose((self.selected / PAGE + 1) * PAGE),
             Control::Previous => self.choose((self.selected / PAGE).saturating_sub(1) * PAGE),
