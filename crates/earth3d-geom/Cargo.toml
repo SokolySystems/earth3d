@@ -11,6 +11,7 @@ description = "Tiered 3D building fusion, airport runway clearance, DEM/imagery 
 earcutr.workspace = true
 earth3d-core.workspace = true
 earth3d-ingest.workspace = true
+geo.workspace = true
 glam.workspace = true
 i_overlay.workspace = true
 rayon.workspace = true

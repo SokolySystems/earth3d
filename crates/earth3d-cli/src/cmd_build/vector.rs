@@ -142,7 +142,15 @@ pub(super) fn build_region_archives(
         attribution.to_string(),
     );
     let path = out_dir.join(MESH_ARCHIVE);
-    let meshes = if matches!(meshes, super::MeshOutput::Refined) {
+    let meshes = if matches!(meshes, super::MeshOutput::Skyline) {
+        earth3d_pack::mesh_tiles::build_skyline_archive_blocking(
+            fused,
+            &overlays.lights,
+            bbox,
+            &cfg,
+            &path,
+        )?
+    } else if matches!(meshes, super::MeshOutput::Refined) {
         build_mesh_archive_with_budget_blocking(
             fused,
             &overlays.lights,

@@ -276,3 +276,21 @@ fn mesh_refinement_is_an_explicit_archive_request() {
         MeshOutput::Refined
     ));
 }
+
+#[test]
+fn skyline_selects_one_unambiguous_mesh_layout() {
+    let flags = ["build-region", "--out-dir", "region", "--mesh-skyline"];
+    let m = parse(&flags).unwrap().remove_subcommand().unwrap().1;
+    for requested in [true, false] {
+        assert!(matches!(
+            cmd_build::MeshOutput::from_flags(&m, requested),
+            cmd_build::MeshOutput::Skyline
+        ));
+    }
+    let mut conflict = flags.to_vec();
+    conflict.push("--refine-mesh-tiles");
+    assert_eq!(
+        parse(&conflict).unwrap_err().kind(),
+        clap::error::ErrorKind::ArgumentConflict
+    );
+}

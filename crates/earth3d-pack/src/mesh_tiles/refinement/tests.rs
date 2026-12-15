@@ -53,10 +53,12 @@ fn dense_pair_splits_without_losing_remote_buildings_or_lamps() {
     let mut pyramid = Pyramid::default();
     let mut budget = MeshTileBudget::default();
     let mut single = Pyramid::default();
-    single.append(&records[..1], &[], &cfg, None).unwrap();
+    single
+        .append(&records[..1], &[], &cfg, MeshDetail::Full, None)
+        .unwrap();
     budget.triangles = contents(&single.tiles[0].1).1;
     let (_, refine) = pyramid
-        .append(&records, &lamps, &cfg, Some(budget))
+        .append(&records, &lamps, &cfg, MeshDetail::Full, Some(budget))
         .unwrap();
     assert!(refine);
     let base = pyramid.tiles.len();
@@ -66,7 +68,7 @@ fn dense_pair_splits_without_losing_remote_buildings_or_lamps() {
         ..cfg.clone()
     };
     let (_, more) = pyramid
-        .append(&records, &lamps, &finer, Some(budget))
+        .append(&records, &lamps, &finer, MeshDetail::Full, Some(budget))
         .unwrap();
     assert!(!more);
     for (i, level) in [&pyramid.tiles[..base], &pyramid.tiles[base..]]
@@ -107,7 +109,9 @@ fn street_only_tile_obeys_both_exact_byte_limits() {
         RoadClass::Local,
     )];
     let mut original = Pyramid::default();
-    original.append(&[], &lights, &cfg, None).unwrap();
+    original
+        .append(&[], &lights, &cfg, MeshDetail::Full, None)
+        .unwrap();
     let data = &original.tiles[0].1;
     let mut raw = Vec::new();
     flate2::read::GzDecoder::new(data.as_slice())
@@ -120,7 +124,9 @@ fn street_only_tile_obeys_both_exact_byte_limits() {
         max_zoom: 15,
     };
     let mut bounded = Pyramid::default();
-    let (_, more) = bounded.append(&[], &lights, &cfg, Some(exact)).unwrap();
+    let (_, more) = bounded
+        .append(&[], &lights, &cfg, MeshDetail::Full, Some(exact))
+        .unwrap();
     assert!(!more);
     assert_eq!(bounded.tiles, original.tiles);
     for budget in [
@@ -133,7 +139,7 @@ fn street_only_tile_obeys_both_exact_byte_limits() {
             ..exact
         },
     ] {
-        let result = Pyramid::default().append(&[], &lights, &cfg, Some(budget));
+        let result = Pyramid::default().append(&[], &lights, &cfg, MeshDetail::Full, Some(budget));
         assert!(matches!(
             result,
             Err(PackError::MeshBudget {
@@ -175,4 +181,130 @@ fn unsplittable_building_never_replaces_an_installed_archive() {
     }
     assert_eq!(std::fs::read(&out).unwrap(), original);
     std::fs::remove_file(out).unwrap();
+}
+
+#[test]
+fn skyline_preserves_ownership_and_full_children_across_a_tile_edge() {
+    let buildings = [building(), shifted(-0.003), shifted(0.05)];
+    let lamps = [(
+        LonLat {
+            lon: -73.96,
+            lat: 40.748,
+        },
+        RoadClass::Local,
+    )];
+    let mut pyramid = Pyramid::default();
+    let mut owners = BTreeMap::new();
+    let mut counts = Vec::new();
+    for (zoom, detail) in [(15, MeshDetail::Skyline), (16, MeshDetail::Full)] {
+        let cfg = MeshTilesConfig {
+            min_zoom: zoom,
+            zoom,
+            ..config()
+        };
+        let start = pyramid.tiles.len();
+        pyramid
+            .append(
+                &buildings,
+                &lamps,
+                &cfg,
+                detail,
+                Some(MeshTileBudget::default()),
+            )
+            .unwrap();
+        let mut ids = Vec::new();
+        let (mut triangles, mut lights) = (0, 0);
+        for (key, bytes) in &pyramid.tiles[start..] {
+            let tile = TileCoord::from(*key);
+            let (features, n, points) = contents(bytes);
+            assert_eq!(tile.z(), zoom);
+            for &id in &features {
+                if zoom == 15 {
+                    owners.insert(id, (tile.x(), tile.y()));
+                } else {
+                    assert_eq!(owners[&id], (tile.x() / 2, tile.y() / 2));
+                }
+            }
+            ids.extend(features);
+            triangles += n;
+            lights += points;
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(lights, 1);
+        counts.push(triangles);
+    }
+    assert!(counts[0] < counts[1]);
+}
+
+#[test]
+fn the_signed_profile_requires_every_building_at_both_levels() {
+    let bounds = GeoBbox::new(-73.99, 40.74, -73.93, 40.75).unwrap();
+    let out = std::env::temp_dir().join(format!("earth3d_skyline_{}.pmtiles", std::process::id()));
+    let build = |r| build_skyline_archive_blocking(&[r], &[], bounds, &config(), &out);
+    build(building()).unwrap();
+    let archive = std::fs::read(&out).unwrap();
+    assert_eq!(&archive[100..102], &[15, 16]);
+    let offset = |i| u64::from_le_bytes(archive[i..i + 8].try_into().unwrap()) as usize;
+    let metadata = &archive[offset(24)..offset(24) + offset(32)];
+    let json: serde_json::Value =
+        serde_json::from_reader(flate2::read::GzDecoder::new(metadata)).unwrap();
+    assert_eq!(json["earth3d"]["encoding"], SKYLINE_ENCODING);
+    let mut invalid = building();
+    invalid.footprint.exterior.clear();
+    assert!(matches!(
+        build(invalid),
+        Err(PackError::MeshCoverage { zoom: 15, id: 1 })
+    ));
+    assert_eq!(std::fs::read(&out).unwrap(), archive);
+    std::fs::remove_file(&out).unwrap();
+}
+
+#[test]
+fn simplification_keeps_height_skirt_and_sensitive_footprints() {
+    use earth3d_core::{BuildingClass, RoofShape};
+    let mut rec = building();
+    rec.height_m = 18.0;
+    rec.footprint.exterior.insert(
+        1,
+        LonLat {
+            lon: -73.9855,
+            lat: 40.7480005,
+        },
+    );
+    let mesh = |r: &BuildingRecord| building_mesh(r, MeshDetail::Skyline).unwrap();
+    let shell = mesh(&rec);
+    assert!(shell.positions.iter().any(|p| p[1] == -3.0));
+    assert!(shell.positions.iter().any(|p| p[1] == 18.0));
+    assert!(!shell.surface_kinds.contains(&MeshSurfaceKind::Skirt));
+    let walls = |m: &BuildingMesh| {
+        m.surface_kinds
+            .iter()
+            .filter(|&&kind| kind == MeshSurfaceKind::Wall)
+            .count()
+    };
+    assert_eq!(walls(&shell), 8);
+    for protected in [
+        BuildingRecord {
+            class: BuildingClass::Airport,
+            ..rec.clone()
+        },
+        BuildingRecord {
+            class: BuildingClass::Landmark,
+            ..rec.clone()
+        },
+        BuildingRecord {
+            is_part: true,
+            ..rec.clone()
+        },
+        BuildingRecord {
+            roof_shape: RoofShape::Gabled,
+            roof_height_m: 3.0,
+            ..rec.clone()
+        },
+    ] {
+        assert!(walls(&mesh(&protected)) >= 10);
+    }
+    rec.footprint.exterior[1].lat += 0.0002;
+    assert_eq!(walls(&mesh(&rec)), 10);
 }

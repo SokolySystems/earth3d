@@ -123,6 +123,17 @@ impl OpenMap {
             .and_then(|f| Some(f.description.as_ref()?.profile))
     }
 
+    /// Whether the verified mesh archive declares a skyline parent and complete
+    /// children. Clients still enforce their own limits on every range read.
+    #[must_use]
+    pub fn has_mesh_skyline(&self) -> bool {
+        self.files
+            .iter()
+            .find(|f| f.kind == ArtifactKind::MeshPmtiles)
+            .and_then(|f| f.description.as_ref())
+            .is_some_and(|d| d.skyline)
+    }
+
     /// Byte extent of compressed tiles in the verified file. Lets a reader
     /// pace geometry without queuing directory lookups behind geometry.
     #[must_use]

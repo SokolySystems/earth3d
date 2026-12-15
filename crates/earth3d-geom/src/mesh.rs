@@ -6,6 +6,8 @@ use earth3d_core::{
 };
 use glam::Vec3;
 
+mod skyline;
+
 use crate::roof::{Skillion, append_roof_geometry};
 use crate::roof_details::append_rooftop_superstructures;
 
@@ -36,16 +38,35 @@ pub struct BuildingMesh {
 /// Generates a [`BuildingMesh`] in local Y-up ENU meters around `origin = (lon, lat, alt_m)`.
 #[must_use]
 pub fn generate_tile_mesh(buildings: &[&BuildingRecord], origin: (f64, f64, f64)) -> BuildingMesh {
+    generate_mesh(buildings, origin, MeshDetail::Full)
+}
+
+/// Which geometry to include in a building tile.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MeshDetail {
+    /// Preserve separate terrain skirts and procedural roof equipment.
+    Full,
+    /// Preserve the footprint, eaves and roof, with one continuous outer wall.
+    Skyline,
+}
+
+/// Generates a tile at a specified detail, retaining the input feature order.
+#[must_use]
+pub fn generate_mesh(
+    buildings: &[&BuildingRecord],
+    origin: (f64, f64, f64),
+    detail: MeshDetail,
+) -> BuildingMesh {
     let mut mesh = BuildingMesh::default();
     for (feat_idx, rec) in buildings.iter().enumerate() {
         let Ok(fid) = u32::try_from(feat_idx) else {
             break;
         };
         if let Some(lod2) = &rec.explicit_lod2 {
-            append_explicit_lod2(rec, lod2, origin, fid, &mut mesh);
+            append_explicit_lod2(rec, lod2, origin, fid, detail, &mut mesh);
             continue;
         }
-        append_procedural_building(rec, origin, fid, &mut mesh);
+        append_procedural_building(rec, origin, fid, detail, &mut mesh);
     }
     mesh
 }
@@ -55,6 +76,7 @@ fn append_explicit_lod2(
     lod2: &earth3d_core::Lod2Mesh,
     origin: (f64, f64, f64),
     feature_id: u32,
+    detail: MeshDetail,
     mesh: &mut BuildingMesh,
 ) {
     let base_facade = rec
@@ -109,7 +131,7 @@ fn append_explicit_lod2(
             kind,
         );
     }
-    if flat_top_y > base_y_local + 20.0 {
+    if detail == MeshDetail::Full && flat_top_y > base_y_local + 20.0 {
         append_rooftop_superstructures(rec, origin, flat_top_y, None, feature_id, mesh);
     }
 }
@@ -234,9 +256,13 @@ fn append_procedural_building(
     rec: &BuildingRecord,
     origin: (f64, f64, f64),
     feature_id: u32,
+    detail: MeshDetail,
     mesh: &mut BuildingMesh,
 ) {
-    let ext_en = project_open_ring(&rec.footprint.exterior, origin);
+    let mut ext_en = project_open_ring(&rec.footprint.exterior, origin);
+    if detail == MeshDetail::Skyline {
+        skyline::simplify(rec, &mut ext_en);
+    }
     if ext_en.len() < 3 {
         return;
     }
@@ -271,7 +297,7 @@ fn append_procedural_building(
     ];
 
     append_skirt_and_walls(
-        rec, &ext_en, &holes_en, ground_y, base_y, eave_y, wall_rgba, feature_id, mesh,
+        rec, &ext_en, &holes_en, ground_y, base_y, eave_y, wall_rgba, feature_id, detail, mesh,
     );
     let start = mesh.indices.len();
     append_roof_geometry(
@@ -285,7 +311,7 @@ fn append_procedural_building(
         feature_id,
         mesh,
     );
-    if mesh.indices.len() > start {
+    if detail == MeshDetail::Full && mesh.indices.len() > start {
         append_rooftop_superstructures(rec, origin, eave_y, None, feature_id, mesh);
     }
 }
@@ -300,9 +326,11 @@ fn append_skirt_and_walls(
     eave_y: f32,
     wall_rgba: [u8; 4],
     feature_id: u32,
+    detail: MeshDetail,
     mesh: &mut BuildingMesh,
 ) {
-    if rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1 {
+    let skirt = rec.min_height_m <= 0.1 && rec.skirt_depth_m > 0.1;
+    if skirt && detail == MeshDetail::Full {
         append_wall_ring(
             ext_en,
             ground_y - rec.skirt_depth_m,
@@ -319,7 +347,11 @@ fn append_skirt_and_walls(
     let top = |p| slope.as_ref().map_or(eave_y, |plane| plane.height(p));
     append_wall_ring(
         ext_en,
-        base_y,
+        if skirt && detail == MeshDetail::Skyline {
+            ground_y - rec.skirt_depth_m
+        } else {
+            base_y
+        },
         top,
         wall_rgba,
         MeshSurfaceKind::Wall,

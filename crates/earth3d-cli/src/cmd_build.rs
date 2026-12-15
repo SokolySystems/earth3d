@@ -38,11 +38,14 @@ pub(crate) enum MeshOutput {
     Off,
     Fixed,
     Refined,
+    Skyline,
 }
 
 impl MeshOutput {
     pub(crate) fn from_flags(m: &clap::ArgMatches, enabled: bool) -> Self {
-        if m.get_flag("refine-mesh-tiles") {
+        if m.get_flag("mesh-skyline") {
+            Self::Skyline
+        } else if m.get_flag("refine-mesh-tiles") {
             Self::Refined
         } else if enabled || m.get_flag("building-meshes") {
             Self::Fixed

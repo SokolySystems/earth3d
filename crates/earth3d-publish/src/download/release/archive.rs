@@ -27,6 +27,7 @@ pub struct ArchiveProfile {
 
 pub(super) struct Description {
     pub profile: ArchiveProfile,
+    pub skyline: bool,
     pub payload: std::ops::Range<u64>,
     pub layers: Vec<Layer>,
 }
@@ -125,18 +126,59 @@ fn check_pmtiles_blocking(
     if !matches_raster(art.kind, hints, profile) {
         return Err(invalid());
     }
-    let layers = metadata
-        .get("vector_layers")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|v| Layer::deserialize(v).ok())
-        .collect();
+    let skyline = is_skyline(hints);
+    let layers = vector_layers(&metadata, skyline).ok_or_else(invalid)?;
+    if skyline && !valid_skyline(art.kind, profile, &layers) {
+        return Err(invalid());
+    }
     Ok(Description {
+        skyline,
         profile,
         layers,
         payload,
     })
+}
+
+fn vector_layers(metadata: &serde_json::Value, strict: bool) -> Option<Vec<Layer>> {
+    let Some(raw) = metadata.get("vector_layers") else {
+        return Some(Vec::new());
+    };
+    if strict {
+        raw.as_array()?
+            .iter()
+            .map(|v| Layer::deserialize(v).ok())
+            .collect()
+    } else {
+        Some(
+            raw.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| Layer::deserialize(v).ok())
+                .collect(),
+        )
+    }
+}
+
+fn is_skyline(hints: Option<&serde_json::Value>) -> bool {
+    hints
+        .and_then(|v| v.get("encoding"))
+        .and_then(serde_json::Value::as_str)
+        == Some(earth3d_core::vector_layer::SKYLINE_ENCODING)
+}
+
+fn valid_skyline(kind: ArtifactKind, profile: ArchiveProfile, layers: &[Layer]) -> bool {
+    use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ZOOM};
+    kind == ArtifactKind::MeshPmtiles
+        && profile.min_zoom == SKYLINE_ZOOM
+        && profile.max_zoom == DETAIL_ZOOM
+        && profile.mlt_layer_tag == Some(2)
+        && profile.max_tile_bytes.is_some_and(|n| {
+            (1..=earth3d_core::vector_layer::SKYLINE_MAX_BYTES as u64).contains(&n)
+        })
+        && layers
+            .iter()
+            .filter(|l| l.id == "street_lights")
+            .all(|l| l.minzoom == SKYLINE_ZOOM && l.maxzoom == DETAIL_ZOOM)
 }
 
 // Terrain and surface masks share the PMTiles PNG type but have incompatible samples.
@@ -163,3 +205,6 @@ fn matches_raster(
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests;

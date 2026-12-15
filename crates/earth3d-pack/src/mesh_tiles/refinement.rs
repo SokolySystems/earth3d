@@ -2,6 +2,7 @@
 //! when a dense block would monopolize its frame upload budget.
 
 use super::*;
+use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ENCODING, SKYLINE_ZOOM};
 use std::collections::BTreeSet;
 
 /// Hard per-tile limits at the finest zoom. Coarser levels retain full coverage.
@@ -65,11 +66,12 @@ impl Pyramid {
         buildings: &[BuildingRecord],
         lights: &[(LonLat, RoadClass)],
         cfg: &MeshTilesConfig,
+        detail: MeshDetail,
         budget: Option<MeshTileBudget>,
     ) -> Result<(Vec<earth3d_core::VectorLayerInfo>, bool), PackError> {
         let mut counts = BTreeMap::new();
         let mut ids = BTreeSet::new();
-        let mut encoded = encode_counted(buildings, cfg, |key, meshes| {
+        let mut encoded = encode_counted(buildings, cfg, detail, |key, meshes| {
             if budget.is_some() {
                 ids.extend(meshes.iter().map(|m| m.0));
                 counts.insert(
@@ -125,28 +127,90 @@ pub(super) fn write_archive_blocking(
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
     let mut pyramid = Pyramid::default();
-    let (mut layers, mut refine) = pyramid.append(buildings, lights, cfg, budget)?;
+    let (layers, mut refine) = pyramid.append(buildings, lights, cfg, MeshDetail::Full, budget)?;
     let mut level = cfg.clone();
     while refine {
         // A sparse child level would hide every unrefined block on clients
         // which select a single zoom for the whole region.
         level.zoom = level.zoom.wrapping_add(1);
         level.min_zoom = level.zoom;
-        (_, refine) = pyramid.append(buildings, lights, &level, budget)?;
+        (_, refine) = pyramid.append(buildings, lights, &level, MeshDetail::Full, budget)?;
     }
+    level.min_zoom = cfg.min_zoom.min(cfg.zoom);
+    finish_blocking(pyramid, layers, bounds, &level, None, out_path)
+}
+
+/// Write an MLT archive with a z15 skyline and full z16 buildings. The two
+/// resolutions share feature ownership so a renderer can replace a whole cell.
+///
+/// # Errors
+///
+/// Fails before publication if a level loses a building or exceeds its
+/// per-tile limits. Also reports encoding, hashing and file errors.
+pub fn build_skyline_archive_blocking(
+    buildings: &[BuildingRecord],
+    lights: &[(LonLat, RoadClass)],
+    bounds: GeoBbox,
+    cfg: &MeshTilesConfig,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
+    let mut pyramid = Pyramid::default();
+    let mut level = cfg.clone();
+    level.zoom = SKYLINE_ZOOM;
+    level.min_zoom = SKYLINE_ZOOM;
+    let parent = MeshTileBudget {
+        max_zoom: SKYLINE_ZOOM,
+        triangles: 72_000,
+        gzip_bytes: earth3d_core::vector_layer::SKYLINE_MAX_BYTES,
+        ..MeshTileBudget::default()
+    };
+    let (layers, _) =
+        pyramid.append(buildings, lights, &level, MeshDetail::Skyline, Some(parent))?;
+    if let Some(id) = (1..=buildings.len() as u64).find(|id| !pyramid.ids.contains(id)) {
+        return Err(PackError::MeshCoverage {
+            zoom: SKYLINE_ZOOM,
+            id,
+        });
+    }
+    level.zoom = DETAIL_ZOOM;
+    level.min_zoom = DETAIL_ZOOM;
+    let child = MeshTileBudget {
+        max_zoom: DETAIL_ZOOM,
+        ..MeshTileBudget::default()
+    };
+    pyramid.append(buildings, lights, &level, MeshDetail::Full, Some(child))?;
+    level.min_zoom = SKYLINE_ZOOM;
+    finish_blocking(
+        pyramid,
+        layers,
+        bounds,
+        &level,
+        Some(SKYLINE_ENCODING),
+        out_path,
+    )
+}
+
+fn finish_blocking(
+    mut pyramid: Pyramid,
+    mut layers: Vec<earth3d_core::VectorLayerInfo>,
+    bounds: GeoBbox,
+    cfg: &MeshTilesConfig,
+    encoding: Option<&'static str>,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
     for layer in &mut layers {
-        layer.maxzoom = level.zoom;
+        layer.maxzoom = cfg.zoom;
     }
     pyramid.tiles.sort_by_key(|(id, _)| id.value());
     let document = ArchiveDocument {
         title: &cfg.title,
         attribution: &cfg.attribution,
         format: "mlt",
-        encoding: None,
+        encoding,
         // The archive format predates MLT and has no code for it.
         tile_type: pmtiles::TileType::Unknown,
-        min_zoom: cfg.min_zoom.min(cfg.zoom),
-        max_zoom: level.zoom,
+        min_zoom: cfg.min_zoom,
+        max_zoom: cfg.zoom,
     };
     write_archive(&pyramid.tiles, layers, bounds, &document, out_path)
 }

@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::Path;
 
 use earth3d_core::{BuildingRecord, GeoBbox, LonLat, MeshSurfaceKind, RoadClass};
-use earth3d_geom::{BuildingMesh, generate_tile_mesh};
+use earth3d_geom::mesh::{BuildingMesh, MeshDetail, generate_mesh};
 use flate2::Compression as GzCompression;
 use flate2::write::GzEncoder;
 use geo_types::{Geometry, MultiPoint, Point};
@@ -35,7 +35,9 @@ const EARTH_RADIUS_M: f64 = 6_378_137.0;
 mod refinement;
 mod streets;
 
-pub use refinement::{MeshTileBudget, build_mesh_archive_with_budget_blocking};
+pub use refinement::{
+    MeshTileBudget, build_mesh_archive_with_budget_blocking, build_skyline_archive_blocking,
+};
 
 /// How a region's building meshes are tiled.
 #[derive(Clone, Debug)]
@@ -97,10 +99,10 @@ fn part_name(kind: MeshSurfaceKind) -> &'static str {
 
 /// A building's triangles in metres around its footprint's first corner, or `None` for a
 /// building without a footprint.
-fn building_mesh(rec: &BuildingRecord) -> Option<BuildingMesh> {
+fn building_mesh(rec: &BuildingRecord, detail: MeshDetail) -> Option<BuildingMesh> {
     let anchor = rec.footprint.exterior.first()?;
     let origin = (anchor.lon, anchor.lat, f64::from(rec.ground_elev_m));
-    Some(generate_tile_mesh(&[rec], origin))
+    Some(generate_mesh(&[rec], origin, detail))
 }
 
 /// The tile of `rec` at `zoom` and its `mesh` in that tile's units, or `None` for a building
@@ -269,17 +271,18 @@ pub fn encode_mesh_tiles(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
 ) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
-    encode_counted(buildings, cfg, |_, _| {})
+    encode_counted(buildings, cfg, MeshDetail::Full, |_, _| {})
 }
 
 fn encode_counted(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
+    detail: MeshDetail,
     mut measure: impl FnMut(MeshTileKey, &TileBuildings<'_>),
 ) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
     let mut by_tile: BTreeMap<MeshTileKey, TileBuildings<'_>> = BTreeMap::new();
     for (index, rec) in buildings.iter().enumerate() {
-        let Some(mesh) = building_mesh(rec) else {
+        let Some(mesh) = building_mesh(rec, detail) else {
             continue;
         };
         // Feature ids match the `buildings` vector layer of the same region.
