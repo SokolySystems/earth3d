@@ -1,5 +1,5 @@
 //! Dense blocks often fit a narrow read pool at a finer zoom. Inspect the
-//! existing root directory once, keeping large leaf hierarchies lazy.
+//! signed level summaries or a flat root directory. Keep leaf lookups lazy.
 use super::*;
 use earth3d_core::ArtifactKind;
 use pmtiles::{PmtError, PmtResult, TileCoord, TileId};
@@ -16,14 +16,13 @@ impl Region {
         }
     }
 
-    // A large leaf hierarchy cannot establish tighter per-level bounds. Keep
-    // the normal transport checks and avoid fetching leaves during startup.
+    // A legacy vector archive can lack level information even when its
+    // companion mesh has signed edge owners. Inspect them independently.
     pub(in crate::preview) fn inspect_levels_blocking(&mut self) -> Result<(), PreviewError> {
         let budget = ReadBudget::for_tier(CockpitDeviceTier::Handheld);
         let mut levels = Box::<Levels>::default();
-        if !include_archive_blocking(&mut levels.vector, self, &budget, ArtifactKind::Pmtiles)? {
-            return Ok(());
-        }
+        let vector =
+            include_archive_blocking(&mut levels.vector, self, &budget, ArtifactKind::Pmtiles)?;
         // Optional mesh directory failures must not block a valid footprint view.
         if self.mesh.is_some()
             && include_archive_blocking(&mut levels.mesh, self, &budget, ArtifactKind::MeshPmtiles)
@@ -31,7 +30,7 @@ impl Region {
         {
             self.mesh = None;
         }
-        self.levels = Some(levels);
+        self.levels = vector.then_some(levels);
         Ok(())
     }
 
@@ -232,11 +231,6 @@ fn inspect_blocking(
     kind: ArtifactKind,
     mesh_bounds: &mut [f64; 4],
 ) -> PmtResult<Option<Sizes>> {
-    let directory = transport::reader_blocking(map, budget, kind)?;
-    let header = directory.get_header();
-    if header.leaf_length() != 0 {
-        return Ok(None);
-    }
     let [w, s, e, n] = map.verified().manifest().bounds;
     let edge = if kind == ArtifactKind::MeshPmtiles && map.has_mesh_skyline() {
         GeoBbox::new(w, s, e, n)
@@ -245,6 +239,22 @@ fn inspect_blocking(
         None
     };
     let mut sizes = Sizes::default();
+    if let Some(levels) = map.tile_levels(kind) {
+        for level in levels {
+            let slot = sizes
+                .get_mut(usize::from(level.zoom))
+                .ok_or(PmtError::InvalidEntry)?;
+            *slot = level.max_tile_bytes;
+            if edge.is_some() {
+                include_extent(mesh_bounds, [w, s, e, n], level);
+            }
+        }
+        return Ok(Some(sizes));
+    }
+    let directory = transport::reader_blocking(map, budget, kind)?;
+    if directory.get_header().leaf_length() != 0 {
+        return Ok(None);
+    }
     for entry in directory.entries() {
         let entry = entry?;
         if let Some(window) = edge
@@ -263,6 +273,34 @@ fn inspect_blocking(
     Ok(Some(sizes))
 }
 
+// An envelope can include distant outliers on either axis. Intersect it
+// with the original selection plus one parent cell, independently of any
+// expansion applied at another zoom. Never enumerate the enclosed cells.
+fn include_extent(
+    bounds: &mut [f64; 4],
+    [w, s, e, n]: [f64; 4],
+    level: &earth3d_core::vector_layer::TileLevelStats,
+) {
+    use earth3d_core::{
+        lon_lat_to_tile_xy,
+        vector_layer::{DETAIL_ZOOM, SKYLINE_ZOOM},
+    };
+    if !(SKYLINE_ZOOM..=DETAIL_ZOOM).contains(&level.zoom) {
+        return;
+    }
+    let shift = level.zoom - SKYLINE_ZOOM;
+    let (west, north) = lon_lat_to_tile_xy(w, n, SKYLINE_ZOOM);
+    let (east, south) = lon_lat_to_tile_xy(e, s, SKYLINE_ZOOM);
+    let x0 = level.min_x.max(west.saturating_sub(1) << shift);
+    let y0 = level.min_y.max(north.saturating_sub(1) << shift);
+    let x1 = level.max_x.min(((east + 2) << shift) - 1);
+    let y1 = level.max_y.min(((south + 2) << shift) - 1);
+    if x0 <= x1 && y0 <= y1 {
+        include_center(bounds, level.zoom, x0, y0);
+        include_center(bounds, level.zoom, x1, y1);
+    }
+}
+
 // A whole building intersecting a region can have its midpoint just
 // beyond the selected rectangle. Only extend the renderer lookup window
 // to signed neighbouring owners. Never expand a run into arbitrary work.
@@ -277,7 +315,11 @@ fn include_owner(bounds: &mut [f64; 4], window: Window, owner: TileCoord) {
     if window.around(x, y, 1).is_none() {
         return;
     }
-    let b = earth3d_core::tile_bounds(owner.z(), owner.x(), owner.y());
+    include_center(bounds, owner.z(), owner.x(), owner.y());
+}
+
+fn include_center(bounds: &mut [f64; 4], zoom: u8, x: u32, y: u32) {
+    let b = earth3d_core::tile_bounds(zoom, x, y);
     let lon = (b.min_lon + b.max_lon) * 0.5;
     let lat = (b.min_lat + b.max_lat) * 0.5;
     *bounds = union(*bounds, [lon, lat, lon, lat]);

@@ -58,3 +58,40 @@ fn skyline_requires_explicit_compatible_metadata_before_mounting() {
         assert!(description(&invalid, 16).is_err(), "{pointer}");
     }
 }
+
+#[test]
+fn level_hints_are_ordered_bounded_and_consistent_with_the_archive_peak() {
+    let row = |zoom, peak| json!({"zoom":zoom,"min_x":0,"min_y":0,"max_x":3,"max_y":4,"max_tile_bytes":peak});
+    let mut metadata = json!({"format":"mlt","earth3d":{
+        "encoding":SKYLINE_ENCODING,"mlt_layer_tag":2,"max_tile_bytes":256}});
+    assert!(description(&metadata, 16).unwrap().tile_levels.is_none());
+    let valid = json!([row(15, 256), row(16, 123)]);
+    metadata["earth3d"]["tile_levels"] = valid.clone();
+    let levels = description(&metadata, 16).unwrap().tile_levels.unwrap();
+    assert_eq!(levels[1].max_tile_bytes, 123);
+    for rows in [
+        Value::Null,
+        json!([]),
+        json!([row(15, 256)]),
+        json!([row(16, 256), row(15, 123)]),
+        json!([row(15, 256), row(15, 123)]),
+        json!([row(14, 256), row(16, 123)]),
+        json!([row(15, 255), row(16, 123)]),
+        json!([row(15, 256), row(16, 257)]),
+        json!([row(15, 256), row(16, 0)]),
+    ] {
+        metadata["earth3d"]["tile_levels"] = rows;
+        assert!(description(&metadata, 16).is_err());
+    }
+    for (key, value) in [
+        ("max_x", 32768),
+        ("max_y", 32768),
+        ("min_x", 4),
+        ("min_y", 5),
+        ("min_y", -1),
+    ] {
+        metadata["earth3d"]["tile_levels"] = valid.clone();
+        metadata["earth3d"]["tile_levels"][0][key] = json!(value);
+        assert!(description(&metadata, 16).is_err());
+    }
+}

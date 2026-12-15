@@ -276,19 +276,47 @@ pub(crate) struct ArchiveDocument<'a> {
     pub max_zoom: u8,
 }
 
+fn tile_levels(tiles: &[(TileId, Vec<u8>)]) -> Vec<earth3d_core::vector_layer::TileLevelStats> {
+    use earth3d_core::vector_layer::TileLevelStats;
+    // The coordinates are still exact here, including edge owners of
+    // complete buildings whose centres lie outside the selection.
+    let mut levels = BTreeMap::new();
+    for (id, bytes) in tiles {
+        let t = TileCoord::from(*id);
+        let level = levels.entry(t.z()).or_insert(TileLevelStats {
+            zoom: t.z(),
+            min_x: t.x(),
+            min_y: t.y(),
+            max_x: t.x(),
+            max_y: t.y(),
+            max_tile_bytes: 0,
+        });
+        level.min_x = level.min_x.min(t.x());
+        level.max_x = level.max_x.max(t.x());
+        level.min_y = level.min_y.min(t.y());
+        level.max_y = level.max_y.max(t.y());
+        level.max_tile_bytes = level.max_tile_bytes.max(bytes.len() as u64);
+    }
+    levels.into_values().collect()
+}
+
 fn archive_profile(
     tiles: &[(TileId, Vec<u8>)],
     cfg: &ArchiveDocument<'_>,
 ) -> serde_json::Map<String, serde_json::Value> {
     // The signed archive digest covers these hints. Readers can rule out
     // oversized tiles without walking all the leaf directories on startup.
-    let max_bytes = tiles
+    let levels = tile_levels(tiles);
+    let max_bytes = levels
         .iter()
-        .map(|(_, bytes)| bytes.len())
+        .map(|level| level.max_tile_bytes)
         .max()
         .unwrap_or(0);
     let mut profile = serde_json::Map::new();
     profile.insert("max_tile_bytes".into(), max_bytes.into());
+    if !levels.is_empty() {
+        profile.insert("tile_levels".into(), serde_json::json!(levels));
+    }
     if cfg.format == "mlt" {
         profile.insert("mlt_layer_tag".into(), 2.into());
     }

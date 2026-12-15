@@ -123,6 +123,23 @@ impl OpenMap {
             .and_then(|f| Some(f.description.as_ref()?.profile))
     }
 
+    /// Populated levels from the verified archive, in ascending zoom order.
+    /// Older archives without these hints require directory inspection.
+    /// Enforce the transport budget independently on every actual read.
+    #[must_use]
+    pub fn tile_levels(
+        &self,
+        kind: ArtifactKind,
+    ) -> Option<&[earth3d_core::vector_layer::TileLevelStats]> {
+        self.files
+            .iter()
+            .find(|f| f.kind == kind)?
+            .description
+            .as_ref()?
+            .tile_levels
+            .as_deref()
+    }
+
     /// Whether a signed skyline supports mixed zooms with midpoint-owned
     /// children. Clients still enforce their own limits on every range read.
     #[must_use]

@@ -225,6 +225,29 @@ fn fly(
     )
 }
 
+fn mount_route_blocking(
+    pack: earth3d_publish::library::OpenMap,
+    attribution: &str,
+    budget: &ReadBudget,
+) -> (RouteCities, Value) {
+    use earth3d_core::ArtifactKind::{MeshPmtiles, Pmtiles};
+    let indexed = [Pmtiles, MeshPmtiles]
+        .iter()
+        .all(|&kind| pack.tile_levels(kind).is_some());
+    let cities = RouteCities::from_maps_blocking(vec![pack], attribution.into(), budget)
+        .unwrap()
+        .unwrap();
+    let stats = budget.stats();
+    if indexed {
+        assert_eq!(
+            stats,
+            Default::default(),
+            "level selection touched the archive"
+        );
+    }
+    (cities, summary(stats))
+}
+
 #[test]
 #[ignore = "requires GPU and a signed two-level skyline pack"]
 fn mesh_flight() {
@@ -254,19 +277,15 @@ fn mesh_flight() {
     let route = std::env::var("SIMULATE_MESH_ROUTE").is_ok_and(|v| v == "1");
     let driver = workers.handle().clone();
     let limit = Some(cities::pacing::LIMIT);
+    let mut probes = None;
     let mut map = if route {
         let library = Library::new(
             &path("SIMULATE_EARTH3D_ROOT"),
             &path("SIMULATE_EARTH3D_TRUST"),
         );
         let pack = library.open_blocking(crate::resources::APP, &name).unwrap();
-        let cities = RouteCities::from_maps_blocking(
-            vec![pack],
-            region.attribution().into(),
-            &options.budget,
-        )
-        .unwrap()
-        .unwrap();
+        let (cities, reads) = mount_route_blocking(pack, region.attribution(), &options.budget);
+        probes = Some(reads);
         cities.native_scenery_with_budget(gpu.clone(), driver, SIZE, scene, options, limit)
     } else {
         region.native_scenery_with_budget(gpu.clone(), driver, SIZE, scene, options, limit)
@@ -284,7 +303,7 @@ fn mesh_flight() {
         .unwrap();
     let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo);
     let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
-        "buildings":db.points.len(),"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
+        "buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
     std::fs::write(
         out.join("flight.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

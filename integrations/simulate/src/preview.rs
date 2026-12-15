@@ -122,10 +122,11 @@ impl Region {
     pub fn open_blocking(root: &Path, trust: &Path, region: &str) -> Result<Self, PreviewError> {
         let map = Library::new(root, trust).open_blocking(crate::resources::APP, region)?;
         let mut snapshot = Self::from_map(map, region)?;
-        if snapshot
-            .map
-            .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
-            .is_some()
+        if snapshot.map.has_mesh_skyline()
+            || snapshot
+                .map
+                .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
+                .is_some()
         {
             snapshot.inspect_levels_blocking()?;
         }

@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use earth3d_core::vector_layer::TileLevelStats;
 use flate2::read::GzDecoder;
 use serde::Deserialize;
 
@@ -28,6 +29,7 @@ pub struct ArchiveProfile {
 pub(super) struct Description {
     pub profile: ArchiveProfile,
     pub skyline: bool,
+    pub tile_levels: Option<Vec<TileLevelStats>>,
     pub payload: std::ops::Range<u64>,
     pub layers: Vec<Layer>,
 }
@@ -115,24 +117,73 @@ fn check_pmtiles_blocking(
     if metadata.get("format").and_then(serde_json::Value::as_str) != Some(format) {
         return Err(invalid());
     }
+    validated_description(art.kind, &header, &metadata, payload).ok_or_else(invalid)
+}
+
+fn validated_description(
+    kind: ArtifactKind,
+    header: &[u8],
+    metadata: &serde_json::Value,
+    payload: std::ops::Range<u64>,
+) -> Option<Description> {
     let hints = metadata.get("earth3d");
     let declared = |name: &str| hints?.get(name)?.as_u64();
     let profile = ArchiveProfile {
-        min_zoom: *header.get(100).ok_or_else(invalid)?,
-        max_zoom: *header.get(101).ok_or_else(invalid)?,
+        min_zoom: *header.get(100)?,
+        max_zoom: *header.get(101)?,
         max_tile_bytes: declared("max_tile_bytes"),
         mlt_layer_tag: declared("mlt_layer_tag"),
     };
-    if !matches_raster(art.kind, hints, profile) {
-        return Err(invalid());
+    if !matches_raster(kind, hints, profile) {
+        return None;
     }
-    let (skyline, layers) = validated_layers(&metadata, art.kind, profile).ok_or_else(invalid)?;
-    Ok(Description {
+    let (skyline, layers) = validated_layers(metadata, kind, profile)?;
+    let tile_levels = match hints.and_then(|h| h.get("tile_levels")) {
+        Some(raw) if matches!(kind, ArtifactKind::Pmtiles | ArtifactKind::MeshPmtiles) => {
+            Some(validated_levels(raw, profile, skyline)?)
+        }
+        _ => None,
+    };
+    Some(Description {
+        tile_levels,
         skyline,
         profile,
         layers,
         payload,
     })
+}
+
+fn validated_levels(
+    raw: &serde_json::Value,
+    profile: ArchiveProfile,
+    skyline: bool,
+) -> Option<Vec<TileLevelStats>> {
+    let rows = raw.as_array()?;
+    if rows.is_empty() || rows.len() > 32 || (skyline && rows.len() != 2) {
+        return None;
+    }
+    let mut levels = Vec::with_capacity(rows.len());
+    let mut previous = None;
+    let mut peak = 0;
+    for row in rows {
+        let level = TileLevelStats::deserialize(row).ok()?;
+        let side = 1_u32.checked_shl(level.zoom.into())?;
+        if !(profile.min_zoom..=profile.max_zoom).contains(&level.zoom)
+            || previous.is_some_and(|z| z >= level.zoom)
+            || level.min_x > level.max_x
+            || level.min_y > level.max_y
+            || level.max_x >= side
+            || level.max_y >= side
+            || level.max_tile_bytes == 0
+            || level.max_tile_bytes > u64::from(u32::MAX)
+        {
+            return None;
+        }
+        previous = Some(level.zoom);
+        peak = peak.max(level.max_tile_bytes);
+        levels.push(level);
+    }
+    (profile.max_tile_bytes == Some(peak)).then_some(levels)
 }
 
 fn validated_layers(

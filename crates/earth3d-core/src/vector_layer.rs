@@ -72,6 +72,25 @@ pub struct VectorLayerInfo {
     pub fields: Vec<VectorField>,
 }
 
+/// Summary of one populated XYZ level, computed before PMTiles compacts
+/// repeated tiles into runs or splits the directory into leaves. Bounds are
+/// inclusive and describe tile owners, not the region a user subscribed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TileLevelStats {
+    /// XYZ zoom.
+    pub zoom: u8,
+    /// Westernmost tile column.
+    pub min_x: u32,
+    /// Northernmost tile row.
+    pub min_y: u32,
+    /// Easternmost tile column.
+    pub max_x: u32,
+    /// Southernmost tile row.
+    pub max_y: u32,
+    /// Largest compressed tile at this level, excluding directory bytes.
+    pub max_tile_bytes: u64,
+}
+
 /// Signed two-level mesh profile. Each complete building belongs to the
 /// child containing the encoded parent feature's bounding-box midpoint.
 pub const SKYLINE_ENCODING: &str = "mlt-skyline-v2";

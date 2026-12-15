@@ -10,6 +10,7 @@ use super::*;
 use decode::{Value, decode_tiles};
 
 mod decode;
+mod levels;
 
 fn p(lon: f64, lat: f64) -> LonLat {
     LonLat { lon, lat }

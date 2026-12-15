@@ -108,3 +108,84 @@ fn avoid_trading_skyline_for_a_soft_target_without_opt_in() {
     assert_eq!(levels.select(mesh, 14, &reads, limit), Some(16));
     assert_eq!(levels.select(mesh, 14, &reads, None), Some(14));
 }
+
+#[test]
+fn signed_envelopes_never_expand_beyond_the_original_parent_neighbourhood() {
+    use earth3d_core::vector_layer::TileLevelStats;
+    let selection = [-122.423, 37.781, -122.39, 37.805];
+    let mut expanded = selection;
+    for zoom in [15, 16] {
+        let max = (1_u32 << zoom) - 1;
+        include_extent(
+            &mut expanded,
+            selection,
+            &TileLevelStats {
+                zoom,
+                min_x: 0,
+                min_y: 0,
+                max_x: max,
+                max_y: max,
+                max_tile_bytes: 1024,
+            },
+        );
+    }
+    let [w, s, e, n] = expanded;
+    let window = Window::new(GeoBbox::new(w, s, e, n).unwrap(), 16).unwrap();
+    let [w, s, e, n] = selection;
+    let original = Window::new(GeoBbox::new(w, s, e, n).unwrap(), 15).unwrap();
+    assert!(window.around(10484, 25322, 0).is_some());
+    assert!(window.around(10484, 25321, 0).is_none());
+    assert!(
+        window
+            .tiles()
+            .all(|(_, x, y)| original.around(x / 2, y / 2, 1).is_some())
+    );
+}
+
+#[test]
+#[ignore = "requires signed NYC Midtown and SF Downtown skyline archives with level summaries"]
+fn route_uses_the_largest_actual_child_across_cities_without_directory_probes() {
+    let path = |k| std::path::PathBuf::from(std::env::var_os(k).unwrap());
+    let library = Library::new(
+        &path("SIMULATE_EARTH3D_ROOT"),
+        &path("SIMULATE_EARTH3D_TRUST"),
+    );
+    let maps = ["nyc-midtown", "sf-downtown"]
+        .map(|name| library.open_blocking(crate::resources::APP, name).unwrap());
+    let budget = ReadBudget::new(1, 128 << 10).unwrap();
+    let route = RouteCities::from_maps_blocking(Vec::from(maps), "Test".into(), &budget)
+        .unwrap()
+        .unwrap();
+    let level = |budget: &ReadBudget| route.level(BuildingFormat::Mlt, 14, budget);
+    assert_eq!(level(&budget), Some(16));
+    assert_eq!(budget.stats(), ReadStats::default());
+
+    // Independently read the selected payloads, including through any
+    // leaf pointers. A peak from only the first region would underbudget.
+    let mut peaks = Vec::new();
+    for region in route.regions() {
+        let reader =
+            transport::reader_blocking(&region.map, &budget, ArtifactKind::MeshPmtiles).unwrap();
+        let mut peak = 0;
+        for entry in reader.entries() {
+            for cell in entry
+                .unwrap()
+                .iter_coords()
+                .map(TileCoord::from)
+                .filter(|t| t.z() == 16)
+            {
+                let bytes = reader.get_tile(cell).unwrap().unwrap();
+                peak = peak.max(u32::try_from(bytes.len()).unwrap());
+            }
+        }
+        assert!(peak > 0);
+        peaks.push(peak);
+    }
+    assert_eq!(budget.stats().failed, 0);
+    assert!(budget.stats().peak_bytes <= 128 << 10);
+    assert_eq!(peaks.len(), 2);
+    assert_ne!(peaks[0], peaks[1]);
+    let worst = *peaks.iter().max().unwrap();
+    assert_eq!(level(&ReadBudget::new(1, worst).unwrap()), Some(16));
+    assert_eq!(level(&ReadBudget::new(1, worst - 1).unwrap()), None);
+}
