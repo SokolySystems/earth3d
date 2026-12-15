@@ -20,7 +20,10 @@ fn facade_vertex(
 ) -> Lamp {
     let center = vec2<f32>(xy) * 0.25 + vec2<f32>(2048.0);
     let elevation = unpack2x16float(extra.y & 0xffffu).x;
-    let ground = select(0.0, elevation, elevation > -30000.0);
+    let fallback = select(0.0, elevation, elevation > -30000.0);
+    // Only catalog-backed lamps replace the blur and radius pair.
+    let pinned = unpack2x16float(extra.x);
+    let ground = select(fallback, pinned.x, pinned.y == -1.0);
     let transform = mat4x4<f32>(a,b,c,d);
     let p = project_tile_position_3d(vec3<f32>(center, ground + 7.0), transform, mercator);
     let clip = p.clip_position;

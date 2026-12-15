@@ -33,8 +33,8 @@ impl Plugin<HeadlessEnvironment> for PinnedGround {
         let catalog = self.0.clone();
         let format = self.1;
         schedule.add_system_to_stage(RenderStageLabel::Prepare, move |ctx: &mut MapContext| {
+            footprints::prepare(ctx, &catalog);
             if format == BuildingFormat::Mvt {
-                footprints::prepare(ctx, &catalog);
                 return Ok(());
             }
             let tiles = &mut ctx.world.tiles;

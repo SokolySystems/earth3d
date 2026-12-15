@@ -33,16 +33,48 @@ pub(super) fn prepare(ctx: &mut MapContext, catalog: &CatalogScenery) {
         };
         for layer in &mut component.layers {
             if let VectorLayerBucket::AvailableLayer(bucket) = layer {
-                anchor(bucket, catalog, &source);
+                if bucket.style_layer_id == "earth3d-curbs" {
+                    lamps(bucket, catalog, &source);
+                } else {
+                    anchor(bucket, catalog, &source);
+                }
             }
         }
     }
 }
 
 fn needs_ground(component: &VectorLayerBucketComponent) -> bool {
-    component.uploaded_stamp.is_none() && component.layers.iter().any(|layer| {
-        matches!(layer, VectorLayerBucket::AvailableLayer(bucket) if bucket.style_layer_id == "buildings")
-    })
+    component.uploaded_stamp.is_none()
+        && component.layers.iter().any(|layer| match layer {
+            VectorLayerBucket::AvailableLayer(b) => {
+                matches!(b.style_layer_id.as_str(), "buildings" | "earth3d-curbs")
+            }
+            VectorLayerBucket::Missing(_) => false,
+        })
+}
+
+// MapLibre refreshes the elevation slot against whichever DEM is drawn.
+// Our lamp shader owns the unused circle blur and next-radius fields.
+// A negative radius marks the pinned height in the blur field.
+fn lamps(bucket: &mut AvailableVectorLayerBucket, catalog: &CatalogScenery, source: &DemSource) {
+    if bucket.buffer.prepacked_gpu().is_some() || bucket.buffer.shared_geometry_key().is_some() {
+        return;
+    }
+    for group in bucket
+        .buffer
+        .vertices
+        .chunk_by_mut(|a, b| a.position == b.position)
+    {
+        if let Some(v) = group.first()
+            && let Some(height) = sample(catalog, source, bucket.coords, v.position)
+            && height.abs() < 30_000.
+        {
+            for vertex in group {
+                vertex.distance = height;
+                vertex.edge_distance = -1.;
+            }
+        }
+    }
 }
 
 fn anchor(bucket: &mut AvailableVectorLayerBucket, catalog: &CatalogScenery, source: &DemSource) {

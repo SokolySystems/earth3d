@@ -79,3 +79,20 @@ fn dense_block_is_grounded_even_when_too_large_for_per_frame_elevation() {
             .all(|v| v.distance == 12. && v.elevation == 29.)
     );
 }
+
+#[test]
+fn lamp_ground_survives_marker_refresh_and_uncovered_points_keep_their_radius() {
+    let mut b = bucket();
+    b.style_layer_id = "earth3d-curbs".into();
+    for (i, v) in b.buffer.vertices.iter_mut().enumerate() {
+        v.position = if i < 4 { [1024., 0.] } else { [4352., 0.] };
+        v.distance = -1.;
+        v.edge_distance = 2.;
+    }
+    lamps(&mut b, &catalog(false), &source());
+    for (i, v) in b.buffer.vertices.iter().enumerate() {
+        let expected = if i < 4 { (11., -1.) } else { (-1., 2.) };
+        assert_eq!((v.distance, v.edge_distance), expected);
+        assert_eq!(v.elevation, 19.);
+    }
+}
