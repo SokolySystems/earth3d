@@ -1,19 +1,22 @@
-use super::{HostGpu, INSTANCE_BYTES, Key, Tiles, UNIFORM_BYTES};
+use super::{HostGpu, INSTANCE_BYTES, Key, Kind, Tiles, UNIFORM_BYTES};
 use std::collections::BTreeMap;
 
 pub(super) struct Pass {
+    kind: Kind,
     pipeline: wgpu::RenderPipeline,
     positions: wgpu::Buffer,
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
+    shade: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     uploaded: BTreeMap<Key, usize>,
     count: u32,
     last: Option<[[f32; 4]; 6]>,
 }
 
 impl Pass {
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, capacity: usize) -> Self {
-        let pipeline = compile(device, format);
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, tiles: &Tiles) -> Self {
+        let capacity = tiles.capacity;
+        let pipeline = compile(device, format, tiles.kind, false);
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -23,24 +26,34 @@ impl Pass {
             })
         };
         let positions = buffer(
-            "OTW lamp positions",
+            "OTW instance positions",
             capacity as u64 * INSTANCE_BYTES,
             wgpu::BufferUsages::VERTEX,
         );
         let uniform = buffer(
-            "OTW lamp camera",
+            "OTW instance camera",
             UNIFORM_BYTES,
             wgpu::BufferUsages::UNIFORM,
         );
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("OTW lamp camera"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+        let bind = |pipeline: &wgpu::RenderPipeline| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("OTW instance camera"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                }],
+            })
+        };
+        let group = bind(&pipeline);
+        let shade = (tiles.kind == Kind::Trees).then(|| {
+            let shade = compile(device, format, tiles.kind, true);
+            let bindings = bind(&shade);
+            (shade, bindings)
         });
         Self {
+            shade,
+            kind: tiles.kind,
             pipeline,
             positions,
             uniform,
@@ -51,16 +64,15 @@ impl Pass {
         }
     }
 
-    pub(super) fn upload(&mut self, queue: &wgpu::Queue, tiles: &Tiles) {
-        if self.count as usize == tiles.capacity {
-            return;
+    pub(super) fn upload(&mut self, queue: &wgpu::Queue, tiles: &Tiles, room: &mut usize) -> u32 {
+        if self.count as usize == tiles.capacity || *room == 0 {
+            return 0;
         }
-        // Drain at most 64 KiB of new points per frame, including at sunset.
-        let mut room = 4096;
+        let before = self.count;
         for (key, slot) in &tiles.cells {
             let Some(rows) = slot.get() else { continue };
             let start = self.uploaded.entry(*key).or_default();
-            let Some(batch) = rows.get(*start..rows.len().min(*start + room)) else {
+            let Some(batch) = rows.get(*start..rows.len().min(*start + *room)) else {
                 continue;
             };
             if batch.is_empty() {
@@ -73,11 +85,12 @@ impl Pass {
             );
             self.count = self.count.saturating_add(batch.len() as u32);
             *start = start.saturating_add(batch.len());
-            room -= batch.len();
-            if room == 0 {
+            *room -= batch.len();
+            if *room == 0 {
                 break;
             }
         }
+        self.count - before
     }
 
     pub(super) fn render(
@@ -103,7 +116,7 @@ impl Pass {
         let mut encoder = host.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("OTW street lights"),
+                label: Some(self.kind.name()),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -115,25 +128,47 @@ impl Pass {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
-                    depth_ops: None,
+                    depth_ops: (self.kind == Kind::Trees).then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
+            pass.set_vertex_buffer(0, self.positions.slice(..));
+            if let Some((shade, group)) = &self.shade
+                && params[2] > 0.
+            {
+                pass.set_pipeline(shade);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..6, 0..self.count);
+            }
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            pass.set_vertex_buffer(0, self.positions.slice(..));
-            pass.draw(0..6, 0..self.count);
+            let vertices = if self.kind == Kind::Trees { 96 } else { 6 };
+            pass.draw(0..vertices, 0..self.count);
         }
         host.queue.submit([encoder.finish()]);
         self.count
     }
 }
 
-fn compile(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+fn compile(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    kind: Kind,
+    shade: bool,
+) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("OTW lamps"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("lights.wgsl").into()),
+        label: Some(kind.name()),
+        source: wgpu::ShaderSource::Wgsl(
+            match kind {
+                Kind::Lamps => include_str!("lights.wgsl"),
+                Kind::Trees => include_str!("trees.wgsl"),
+            }
+            .into(),
+        ),
     });
     let blend = wgpu::BlendState {
         color: wgpu::BlendComponent {
@@ -144,11 +179,11 @@ fn compile(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPi
         alpha: wgpu::BlendComponent::REPLACE,
     };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("OTW street lights"),
+        label: Some(kind.name()),
         layout: None,
         vertex: wgpu::VertexState {
             module: &shader,
-            entry_point: Some("vertex"),
+            entry_point: Some(if shade { "shadow_vertex" } else { "vertex" }),
             compilation_options: Default::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: 16,
@@ -158,17 +193,21 @@ fn compile(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPi
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some("fragment"),
+            entry_point: Some(if shade { "shadow_fragment" } else { "fragment" }),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(blend),
+                blend: if shade {
+                    Some(wgpu::BlendState::ALPHA_BLENDING)
+                } else {
+                    (kind == Kind::Lamps).then_some(blend)
+                },
                 write_mask: wgpu::ColorWrites::COLOR,
             })],
         }),
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(false),
+            depth_write_enabled: Some(kind == Kind::Trees && !shade),
             depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: Default::default(),
             bias: Default::default(),

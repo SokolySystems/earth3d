@@ -1,5 +1,4 @@
-//! Inspect just the curb layer as the OTW building loader hands the same
-//! decompressed bytes to MapLibre. Never fetch additional tiles for lighting.
+//! Inspect optional instance layers without fetching extra building tiles.
 use super::*;
 use fast_mvt::{MvtGeometry, MvtLazyReader, MvtValueRef};
 use maplibre::io::source_client::{HttpClient, SourceFetchError};
@@ -13,7 +12,7 @@ pub(super) type Instance = [u8; 16];
 pub(super) struct Loader {
     pub(super) inner: SharedLoader,
     pub(super) prefix: String,
-    pub(super) tiles: Arc<Tiles>,
+    pub(super) tiles: Vec<Arc<Tiles>>,
     pub(super) ground: Arc<CatalogScenery>,
 }
 
@@ -27,18 +26,21 @@ impl HttpClient for Loader {
         let bytes = self.inner.fetch(&format!("{}{path}", self.prefix)).await?;
         if self
             .tiles
-            .cells
-            .get(&key)
-            .is_none_or(|slot| slot.get().is_some())
+            .iter()
+            .all(|t| t.cells.get(&key).is_none_or(|slot| slot.get().is_some()))
         {
             return Ok(bytes);
         }
-        let tiles = Arc::clone(&self.tiles);
+        let tiles = self.tiles.clone();
         let ground = Arc::clone(&self.ground);
         let worker = tokio::runtime::Handle::try_current().map_err(SourceFetchError::temporary)?;
         worker
             .spawn_blocking(move || {
-                tiles.collect(key, &ground, &bytes);
+                if let Ok(reader) = MvtLazyReader::new(&bytes) {
+                    for layer in tiles {
+                        layer.collect(key, &ground, &reader);
+                    }
+                }
                 bytes
             })
             .await
@@ -46,25 +48,43 @@ impl HttpClient for Loader {
     }
 }
 
+fn radius(k: &str, v: MvtValueRef<'_>) -> Option<f32> {
+    if k != "radius_m" {
+        return None;
+    }
+    let r = match v {
+        MvtValueRef::Float(n) => n,
+        MvtValueRef::Double(n) => n as f32,
+        MvtValueRef::UInt(n) => n as f32,
+        MvtValueRef::Int(n) | MvtValueRef::SInt(n) => n as f32,
+        _ => return None,
+    };
+    (0.25..=20.).contains(&r).then_some(r)
+}
+
 impl Tiles {
-    pub(super) fn collect(&self, key: Key, ground: &CatalogScenery, bytes: &[u8]) {
+    pub(super) fn collect(&self, key: Key, ground: &CatalogScenery, mvt: &MvtLazyReader<'_>) {
         if let Some(slot) = self.cells.get(&key) {
-            slot.get_or_init(|| self.decode(key, ground, bytes).unwrap_or_default());
+            slot.get_or_init(|| self.decode(key, ground, mvt).unwrap_or_default());
         }
     }
 
-    fn decode(&self, key: Key, ground: &CatalogScenery, bytes: &[u8]) -> Option<Vec<Instance>> {
-        let mvt = MvtLazyReader::new(bytes).ok()?;
-        let lights = mvt
+    fn decode(
+        &self,
+        key: Key,
+        ground: &CatalogScenery,
+        mvt: &MvtLazyReader<'_>,
+    ) -> Option<Vec<Instance>> {
+        let layer = mvt
             .layers()
-            .find(|l| l.name() == "street_lights")?
+            .find(|l| l.name() == self.kind.name())?
             .decode()
             .ok()?;
-        let extent = f64::from(lights.extent());
+        let extent = f64::from(layer.extent());
         if extent == 0. {
             return None;
         }
-        let count = lights.feature_count();
+        let count = layer.feature_count();
         // A bad optional layer must not exhaust the renderer or reject buildings.
         self.remaining
             .try_update(
@@ -74,17 +94,31 @@ impl Tiles {
             )
             .ok()?;
         let mut instances = Vec::with_capacity(count);
-        for feature in lights.features().flatten() {
+        for feature in layer.features().flatten() {
             if feature.geom_type_value() != Some(1) || feature.geometry_commands().len() != 3 {
                 continue;
             }
             let Ok(MvtGeometry::Point(point)) = feature.geometry() else {
                 continue;
             };
-            let major = feature
-                .properties()
-                .any(|p| matches!(p, Ok(("class", MvtValueRef::String("arterial")))));
-            if let Some(instance) = self.place(key, [point.x(), point.y()], extent, ground, major) {
+            let value = match self.kind {
+                Kind::Lamps => f32::from(
+                    feature
+                        .properties()
+                        .any(|p| matches!(p, Ok(("class", MvtValueRef::String("arterial"))))),
+                ),
+                Kind::Trees => {
+                    let Some(radius) = feature
+                        .properties()
+                        .flatten()
+                        .find_map(|(k, v)| radius(k, v))
+                    else {
+                        continue;
+                    };
+                    radius
+                }
+            };
+            if let Some(instance) = self.place(key, [point.x(), point.y()], extent, ground, value) {
                 instances.push(instance);
             }
         }
@@ -97,7 +131,7 @@ impl Tiles {
         [i, j]: [i32; 2],
         extent: f64,
         ground: &CatalogScenery,
-        major: bool,
+        value: f32,
     ) -> Option<Instance> {
         let px = f64::from(i) / extent;
         let py = f64::from(j) / extent;
@@ -112,12 +146,16 @@ impl Tiles {
             .to_degrees();
         let mut point = Geodetic::from_degrees(lat, lon, 0.);
         // Both heights are MSL on the render sphere. A missing DEM is not sea level.
-        point.height_m = ground.orthometric_ground_height_m(&point).ok()??.0 + 7.;
+        point.height_m = ground.orthometric_ground_height_m(&point).ok()??.0
+            + match self.kind {
+                Kind::Trees => 0.,
+                Kind::Lamps => 7.,
+            };
         let ned = globe_ned_between_geodetic(RenderBody::EARTH, &self.origin, 0., &point, 0.)?;
         if !ned.is_finite() {
             return None;
         }
-        let data = [ned.y as f32, ned.x as f32, -ned.z as f32, f32::from(major)];
+        let data = [ned.y as f32, ned.x as f32, -ned.z as f32, value];
         data.map(f32::to_le_bytes).as_flattened().try_into().ok()
     }
 }

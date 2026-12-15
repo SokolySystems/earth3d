@@ -4,6 +4,7 @@
 mod base;
 mod corridor;
 mod native;
+mod trees;
 mod weather;
 
 use super::*;

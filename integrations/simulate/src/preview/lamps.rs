@@ -1,5 +1,5 @@
-//! One depth-tested draw on the host's OTW texture. Each signed point has
-//! a single owner at the pinned building zoom and one immutable GPU slot.
+//! Terrain-seated instances from the same vector tiles as the host's buildings.
+//! Trees write reversed depth before additive street lights test against it.
 mod gpu;
 mod tiles;
 
@@ -18,7 +18,23 @@ use std::{
 use tiles::{Instance, Key};
 
 pub(super) const TEMPLATE: &str = "https://sim.earth3d/otw/{z}/{x}/{y}";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Lamps,
+    Trees,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Lamps => "street_lights",
+            Self::Trees => "trees",
+        }
+    }
+}
+
 struct Tiles {
+    kind: Kind,
     origin: Geodetic,
     capacity: usize,
     payload: u64,
@@ -38,7 +54,7 @@ fn payload([width, height]: [u32; 2], count: usize) -> Option<u64> {
 }
 
 impl Region {
-    /// Limit additional OTW payload per new preview. Zero skips light
+    /// Limit shared lamp, tree and depth bytes per OTW preview. Zero skips point
     /// extraction and depth resolve. Native scenery uses its own MapLibre pools.
     pub fn set_otw_street_budget(&mut self, bytes: u64) {
         self.otw_street_limit = Some(bytes);
@@ -53,7 +69,13 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    fn lamp_tiles<'a>(&self, regions: impl Iterator<Item = &'a Region>) -> Option<Tiles> {
+    fn instances(
+        &self,
+        regions: &[&Region],
+        kind: Kind,
+        used: u64,
+        points: usize,
+    ) -> Option<Tiles> {
         let zoom = self.zoom?;
         let (cap, default_bytes) = match self.tier {
             CockpitDeviceTier::Desktop => (65_536, 40 << 20),
@@ -64,7 +86,7 @@ impl Plan {
         let mut origin = None;
         for region in regions {
             let m = region.map.verified().manifest();
-            let Some(info) = m.vector_layers.iter().find(|l| l.id == "street_lights") else {
+            let Some(info) = m.vector_layers.iter().find(|l| l.id == kind.name()) else {
                 continue;
             };
             if !(info.minzoom..=info.maxzoom).contains(&zoom)
@@ -79,7 +101,7 @@ impl Plan {
             count = count.checked_add(info.feature_count)?;
             let [w, s, e, n] = m.bounds;
             let window = Window::new(GeoBbox::new(w, s, e, n)?, zoom)?;
-            if window.count() > 256 || count > cap {
+            if window.count() > 256 || count.checked_add(points)? > cap {
                 return None;
             }
             origin.get_or_insert_with(|| Geodetic::from_degrees((s + n) * 0.5, (w + e) * 0.5, 0.));
@@ -90,11 +112,13 @@ impl Plan {
                 }
             }
         }
-        let payload = payload(self.size, count)?;
-        if count == 0 || payload > self.limit.unwrap_or(default_bytes) {
+        // Both pipelines draw into the same resolved depth attachment.
+        let payload = payload(if used == 0 { self.size } else { [0, 0] }, count)?;
+        if count == 0 || used.checked_add(payload)? > self.limit.unwrap_or(default_bytes) {
             return None;
         }
         Some(Tiles {
+            kind,
             origin: origin?,
             capacity: count,
             payload,
@@ -111,10 +135,14 @@ impl Plan {
         gpu: &HostGpu,
         prefix: String,
     ) -> (SharedLoader, Option<City>) {
-        let Some(data) = self.lamp_tiles(regions) else {
+        let regions: Vec<_> = regions.collect();
+        let lamps = self.instances(&regions, Kind::Lamps, 0, 0);
+        let (bytes, points) = lamps.as_ref().map_or((0, 0), |t| (t.payload, t.capacity));
+        let trees = self.instances(&regions, Kind::Trees, bytes, points);
+        let tiles: Vec<_> = trees.into_iter().chain(lamps).map(Arc::new).collect();
+        if tiles.is_empty() {
             return (loader, None);
-        };
-        let tiles = Arc::new(data);
+        }
         let source = SharedLoader::new(tiles::Loader {
             prefix,
             inner: loader,
@@ -123,12 +151,18 @@ impl Plan {
         });
         let city = City {
             host: gpu.clone(),
-            tiles,
-            pass: None,
+            layers: tiles
+                .into_iter()
+                .map(|tiles| Layer {
+                    tiles,
+                    pass: None,
+                    disabled: false,
+                    drawn: 0,
+                    uploaded: 0,
+                })
+                .collect(),
             sun: None,
-            disabled: false,
             extinction: 3. / WeatherRenderFrame::CLEAR.visibility_m,
-            drawn: 0,
         };
         (source, Some(city))
     }
@@ -136,34 +170,76 @@ impl Plan {
 
 pub(super) struct City {
     host: HostGpu,
+    layers: Vec<Layer>,
+    sun: Option<([f64; 3], CelestialTwilight)>,
+    extinction: f32,
+}
+
+struct Layer {
     tiles: Arc<Tiles>,
     pass: Option<gpu::Pass>,
-    sun: Option<([f64; 3], CelestialTwilight)>,
     disabled: bool,
-    extinction: f32,
     drawn: u32,
+    uploaded: u32,
 }
 
 impl Preview {
     /// Toggle inferred street lights independently of airport fixtures. Only bounded
     /// regions with signed curb points at the resident DEM zoom participate.
     pub fn set_street_lights(&mut self, enabled: bool) {
-        if let Some(city) = &mut self.lamps {
-            city.disabled = !enabled;
+        self.enable_layer(Kind::Lamps, enabled);
+    }
+
+    /// Toggle signed visual tree instances without changing the simulator terrain.
+    pub fn set_trees(&mut self, enabled: bool) {
+        self.enable_layer(Kind::Trees, enabled);
+    }
+
+    fn enable_layer(&mut self, kind: Kind, enabled: bool) {
+        if let Some(city) = &mut self.lamps
+            && let Some(layer) = city.layers.iter_mut().find(|l| l.tiles.kind == kind)
+        {
+            layer.disabled = !enabled;
         }
     }
 
-    /// Reserved light payload in bytes, including CPU and GPU points, uniform
+    fn instances(&self, kind: Kind) -> u32 {
+        self.lamps
+            .as_ref()
+            .and_then(|city| city.layers.iter().find(|l| l.tiles.kind == kind))
+            .map_or(0, |l| l.drawn)
+    }
+
+    /// Tree instances submitted before frustum and depth rejection.
+    #[must_use]
+    pub fn tree_instances(&self) -> u32 {
+        self.instances(Kind::Trees)
+    }
+
+    /// Combined tree and lamp instance uploads on the last frame, excluding uniforms.
+    #[must_use]
+    pub fn street_upload_bytes(&self) -> u64 {
+        self.lamps.as_ref().map_or(0, |city| {
+            city.layers
+                .iter()
+                .map(|l| u64::from(l.uploaded) * INSTANCE_BYTES)
+                .sum()
+        })
+    }
+
+    /// Reserved lamp and tree payload in bytes, including CPU and GPU points, uniform
     /// and 1x resolved depth, excluding driver, allocator and tile index overhead.
     #[must_use]
     pub fn street_payload_bytes(&self) -> u64 {
-        self.lamps.as_ref().map_or(0, |city| city.tiles.payload)
+        self.lamps
+            .as_ref()
+            .map_or(0, |city| city.layers.iter().map(|l| l.tiles.payload).sum())
     }
 
     /// Number of street light instances submitted on the last OTW frame, before depth testing.
     #[must_use]
     pub fn street_instances(&self) -> u32 {
-        self.lamps.as_ref().map_or(0, |city| city.drawn)
+        self.instances(Kind::Lamps)
     }
 }
 
@@ -187,7 +263,10 @@ impl City {
     }
 
     pub(super) fn draw(&mut self, scene: &TruthSceneMap) {
-        self.drawn = 0;
+        for layer in &mut self.layers {
+            layer.drawn = 0;
+            layer.uploaded = 0;
+        }
         let (Some((sun, band)), Some(eye), Some(target), Some(depth)) = (
             self.sun,
             scene.last_otw_stamp(),
@@ -196,34 +275,56 @@ impl City {
         ) else {
             return;
         };
-        if self.disabled || eye.render_body.radius_meters != RenderBody::EARTH.radius_meters {
+        if !glam::DVec3::from_array(sun).is_finite()
+            || eye.render_body.radius_meters != RenderBody::EARTH.radius_meters
+        {
             return;
         }
-        let origin = &self.tiles.origin;
         let gain = native::lighting::street_gain(eye.anchor.lat_deg, eye.anchor.lon_deg, sun, band);
-        if !gain.is_finite() || gain <= 0. {
-            return;
+        let mut room = 4096;
+        for layer in &mut self.layers {
+            if layer.disabled
+                || (layer.tiles.kind == Kind::Lamps && (!gain.is_finite() || gain <= 0.))
+            {
+                continue;
+            }
+            let origin = &layer.tiles.origin;
+            let Some(delta) = local_enu_from_geodetic(&eye, origin, 0.) else {
+                continue;
+            };
+            let basis = anchor_enu_from_local_enu(&eye, origin.lat_deg(), origin.lon_deg());
+            let transform = glam::DMat4::from_translation(delta) * glam::DMat4::from_mat3(basis);
+            let clip = (clip_from_anchor_enu(&eye) * transform)
+                .as_mat4()
+                .to_cols_array_2d();
+            let camera = (basis.transpose() * -delta)
+                .as_vec3()
+                .extend(target.height() as f32 * 0.5)
+                .to_array();
+            let params = match layer.tiles.kind {
+                Kind::Lamps => [
+                    2. / target.width() as f32,
+                    2. / target.height() as f32,
+                    gain,
+                    self.extinction,
+                ],
+                Kind::Trees => {
+                    let frame = sim_geo::LocalFrame::at(origin);
+                    let sun = glam::DVec3::from_array(sun);
+                    [
+                        sun.dot(frame.east()) as f32,
+                        sun.dot(frame.north()) as f32,
+                        sun.dot(frame.up()) as f32,
+                        self.extinction,
+                    ]
+                }
+            };
+            let pass = layer.pass.get_or_insert_with(|| {
+                gpu::Pass::new(&self.host.device, target.format(), &layer.tiles)
+            });
+            layer.uploaded = pass.upload(&self.host.queue, &layer.tiles, &mut room);
+            layer.drawn = pass.render(&self.host, target, depth, clip, params, camera);
         }
-        let Some(delta) = local_enu_from_geodetic(&eye, origin, 0.) else {
-            return;
-        };
-        let basis = anchor_enu_from_local_enu(&eye, origin.lat_deg(), origin.lon_deg());
-        let transform = glam::DMat4::from_translation(delta) * glam::DMat4::from_mat3(basis);
-        let clip = (clip_from_anchor_enu(&eye) * transform)
-            .as_mat4()
-            .to_cols_array_2d();
-        let camera = (basis.transpose() * -delta).as_vec3().extend(0.).to_array();
-        let params = [
-            2. / target.width() as f32,
-            2. / target.height() as f32,
-            gain,
-            self.extinction,
-        ];
-        let pass = self.pass.get_or_insert_with(|| {
-            gpu::Pass::new(&self.host.device, target.format(), self.tiles.capacity)
-        });
-        pass.upload(&self.host.queue, &self.tiles);
-        self.drawn = pass.render(&self.host, target, depth, clip, params, camera);
     }
 }
 
