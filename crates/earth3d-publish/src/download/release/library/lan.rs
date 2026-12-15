@@ -4,6 +4,9 @@
 
 mod channel;
 mod range;
+mod session;
+
+pub use session::{Conditions, Control, Session};
 
 use std::{
     io::{self, Read, Write},
@@ -127,37 +130,6 @@ impl Pair {
             addr,
             timeout,
         })
-    }
-
-    /// Process exactly one request on a host-accepted local socket. Only call
-    /// while sharing is enabled. Close the host listener and outstanding
-    /// sockets on revocation. The allowance is debited before any payload I/O.
-    ///
-    /// # Errors
-    ///
-    /// Drops unpaired, malformed, late or unauthorized requests without sending
-    /// archive bytes. A disconnected client does not refund the allowance.
-    pub fn serve_one_blocking(
-        &self,
-        share: &mut LocalShare<'_>,
-        stream: TcpStream,
-        timeout: Duration,
-    ) -> Result<u64, LanError> {
-        let mut channel = Channel::new(stream, timeout)?;
-        let mut tls = ServerConnection::new(self.server.clone())?;
-        tls.complete_io(&mut channel)?;
-        if tls.peer_certificates().and_then(|certs| certs.first()) != Some(&self.peer) {
-            return Err(LanError::Denied);
-        }
-        let mut stream = StreamOwned::new(tls, channel);
-        let request = range::header_blocking(&mut stream)?;
-        let (id, block) = Block::parse(&request, share.size)?;
-        let bytes = share.read_chunk_blocking(id, block.index)?;
-        stream.write_all(block.response(share.size).as_bytes())?;
-        stream.write_all(&bytes)?;
-        stream.conn.send_close_notify();
-        stream.flush()?;
-        Ok(bytes.len() as u64)
     }
 }
 

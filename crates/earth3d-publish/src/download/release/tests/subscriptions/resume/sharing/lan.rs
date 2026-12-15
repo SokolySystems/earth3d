@@ -1,12 +1,17 @@
 use super::*;
 use crate::library::{
     LocalMirror,
-    lan::{Identity, Pair},
+    lan::{Conditions, Identity, Pair, Session},
 };
 use std::{net::TcpListener, time::Duration};
 
 mod tests;
 
+const IDLE: Conditions = Conditions {
+    external_power: true,
+    unmetered: true,
+    idle: true,
+};
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn paired(a: &Identity, b: &Identity) -> Pair {
@@ -33,9 +38,8 @@ impl Drop for WakeAccept<'_> {
 }
 
 fn exchange_blocking<T>(
-    server: &Pair,
+    server: &mut Session<'_, '_>,
     client: &Pair,
-    share: &mut crate::library::LocalShare<'_>,
     request: impl FnOnce(&mut dyn LocalMirror) -> T,
 ) -> (T, Result<u64, crate::library::lan::LanError>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -46,7 +50,7 @@ fn exchange_blocking<T>(
         let worker = s.spawn(|| {
             let (stream, _) = listener.accept().unwrap();
             accepted.store(true, std::sync::atomic::Ordering::Release);
-            server.serve_one_blocking(share, stream, TIMEOUT)
+            server.serve_one_blocking(stream, TIMEOUT)
         });
         let wake = WakeAccept {
             addr,

@@ -8,7 +8,7 @@ pub(super) struct Block {
     pub index: u64,
     start: u64,
     end: u64,
-    len: u64,
+    pub(super) len: u64,
 }
 
 pub(super) fn header_blocking(input: &mut impl Read) -> Result<String, LanError> {
