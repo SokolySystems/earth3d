@@ -126,17 +126,33 @@ fn check_pmtiles_blocking(
     if !matches_raster(art.kind, hints, profile) {
         return Err(invalid());
     }
-    let skyline = is_skyline(hints);
-    let layers = vector_layers(&metadata, skyline).ok_or_else(invalid)?;
-    if skyline && !valid_skyline(art.kind, profile, &layers) {
-        return Err(invalid());
-    }
+    let (skyline, layers) = validated_layers(&metadata, art.kind, profile).ok_or_else(invalid)?;
     Ok(Description {
         skyline,
         profile,
         layers,
         payload,
     })
+}
+
+fn validated_layers(
+    metadata: &serde_json::Value,
+    kind: ArtifactKind,
+    profile: ArchiveProfile,
+) -> Option<(bool, Vec<Layer>)> {
+    let encoding = metadata
+        .get("earth3d")
+        .and_then(|v| v.get("encoding"))
+        .and_then(serde_json::Value::as_str);
+    // Only the midpoint profile can mix zooms. First-corner packs still
+    // require strict validation and can render at one complete level.
+    let skyline = encoding == Some(earth3d_core::vector_layer::SKYLINE_ENCODING);
+    let paired = skyline || encoding == Some("mlt-skyline-v1");
+    let layers = vector_layers(metadata, paired)?;
+    if paired && !valid_skyline(kind, profile, &layers) {
+        return None;
+    }
+    Some((skyline, layers))
 }
 
 fn vector_layers(metadata: &serde_json::Value, strict: bool) -> Option<Vec<Layer>> {
@@ -157,13 +173,6 @@ fn vector_layers(metadata: &serde_json::Value, strict: bool) -> Option<Vec<Layer
                 .collect(),
         )
     }
-}
-
-fn is_skyline(hints: Option<&serde_json::Value>) -> bool {
-    hints
-        .and_then(|v| v.get("encoding"))
-        .and_then(serde_json::Value::as_str)
-        == Some(earth3d_core::vector_layer::SKYLINE_ENCODING)
 }
 
 fn valid_skyline(kind: ArtifactKind, profile: ArchiveProfile, layers: &[Layer]) -> bool {

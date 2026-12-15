@@ -123,7 +123,7 @@ impl OpenMap {
             .and_then(|f| Some(f.description.as_ref()?.profile))
     }
 
-    /// Whether the verified mesh archive declares a skyline parent and complete
+    /// Whether a signed skyline supports mixed zooms with midpoint-owned
     /// children. Clients still enforce their own limits on every range read.
     #[must_use]
     pub fn has_mesh_skyline(&self) -> bool {

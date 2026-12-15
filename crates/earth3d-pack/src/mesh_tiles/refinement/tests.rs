@@ -308,3 +308,128 @@ fn simplification_keeps_height_skirt_and_sensitive_footprints() {
     rec.footprint.exterior[1].lat += 0.0002;
     assert_eq!(walls(&mesh(&rec)), 10);
 }
+
+type Cells = BTreeMap<u64, (u32, u32)>;
+fn mixed_frame_owners(pyramid: &Pyramid) -> (Cells, Cells) {
+    let mut hidden_by = BTreeMap::new();
+    let mut rendered_by = BTreeMap::new();
+    for (key, bytes) in &pyramid.tiles {
+        let tile = TileCoord::from(*key);
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(bytes.as_slice())
+            .read_to_end(&mut raw)
+            .unwrap();
+        for layer in Parser::default().parse_layers(&raw).unwrap() {
+            let layer = layer.into_tile(&mut Decoder::default()).unwrap().unwrap();
+            if !layer.is_meshes() {
+                continue;
+            }
+            for mesh in layer.features() {
+                let id = mesh.id().unwrap();
+                if tile.z() == DETAIL_ZOOM {
+                    assert!(rendered_by.insert(id, (tile.x(), tile.y())).is_none());
+                    continue;
+                }
+                let Geometry::MultiPoint(points) = mesh.geometry() else {
+                    panic!("mesh corners")
+                };
+                // Match the pinned renderer's scaled f32 span centre and half-open quadrants.
+                let bit = |axis: fn(&Point<i32>) -> i32| {
+                    let min = points.iter().map(axis).min().unwrap();
+                    let max = points.iter().map(axis).max().unwrap();
+                    let center = (f64::from(min) + f64::from(max)) * 0.5 * 4096.0
+                        / f64::from(layer.extent().get());
+                    u32::from(center as f32 >= 2048.0)
+                };
+                let owner = (tile.x() * 2 + bit(|p| p.x()), tile.y() * 2 + bit(|p| p.y()));
+                assert!(hidden_by.insert(id, owner).is_none());
+            }
+        }
+    }
+    (hidden_by, rendered_by)
+}
+
+#[test]
+fn every_ready_child_mask_draws_each_crossing_building_once() {
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.986, 40.748, SKYLINE_ZOOM);
+    let quadrant = earth3d_core::tile_bounds(DETAIL_ZOOM, x * 2 + 1, y * 2 + 1);
+    let records: Vec<_> = (0..4)
+        .map(|q| {
+            let mut r = building();
+            for p in &mut r.footprint.exterior {
+                p.lon += quadrant.min_lon + 73.9855 + if q & 1 == 0 { -0.0002 } else { 0.0002 };
+                p.lat += quadrant.max_lat - 40.7485 + if q & 2 == 0 { 0.0002 } else { -0.0002 };
+            }
+            r
+        })
+        .collect();
+    let mut pyramid = Pyramid::default();
+    for (zoom, detail) in [
+        (SKYLINE_ZOOM, MeshDetail::Skyline),
+        (DETAIL_ZOOM, MeshDetail::Full),
+    ] {
+        let cfg = MeshTilesConfig {
+            min_zoom: zoom,
+            zoom,
+            ..config()
+        };
+        pyramid
+            .append(&records, &[], &cfg, detail, Some(MeshTileBudget::default()))
+            .unwrap();
+    }
+    let (hidden_by, rendered_by) = mixed_frame_owners(&pyramid);
+    assert_eq!(hidden_by.len(), 4);
+    assert_eq!(rendered_by.len(), 4);
+    for mask in 0_u32..16 {
+        let ready = |(tx, ty): (u32, u32)| {
+            assert_eq!((tx / 2, ty / 2), (x, y));
+            mask & (1 << (2 * (ty % 2) + tx % 2)) != 0
+        };
+        for (&id, &parent) in &hidden_by {
+            let draws = u8::from(!ready(parent)) + u8::from(ready(rendered_by[&id]));
+            assert_eq!(draws, 1, "mask {mask:04b}, building {id}");
+        }
+    }
+}
+
+#[test]
+fn recentering_across_an_ancestor_edge_preserves_quantized_world_positions() {
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.986, 40.748, SKYLINE_ZOOM);
+    let bounds = earth3d_core::tile_bounds(SKYLINE_ZOOM, x, y);
+    let mut record = building();
+    for point in &mut record.footprint.exterior {
+        point.lon += bounds.min_lon + 73.9858;
+        point.lat += bounds.max_lat - 40.7482;
+    }
+    let mut owners = ownership::Owners::default();
+    let cfg = config();
+    for (z, detail) in [
+        (SKYLINE_ZOOM, MeshDetail::Skyline),
+        (DETAIL_ZOOM, MeshDetail::Full),
+    ] {
+        let mesh = building_mesh(&record, detail).unwrap();
+        let (old, mut tiled) = tile_mesh(&record, &mesh, z, &cfg).unwrap();
+        let world = |(col, row): (u32, u32), points: &[Point<i32>]| {
+            let axis = |tile: u32, u: i32| i64::from(tile) * i64::from(cfg.extent) + i64::from(u);
+            points
+                .iter()
+                .map(|p| (axis(col, p.x()), axis(row, p.y())))
+                .collect::<Vec<_>>()
+        };
+        let before = world(old, &tiled.points);
+        let cell = owners.locate(1, z, old, &mut tiled, cfg.extent).unwrap();
+        assert_ne!(old, cell);
+        assert_eq!(
+            cell,
+            if z == SKYLINE_ZOOM {
+                (x, y - 1)
+            } else {
+                (2 * x, 2 * y - 1)
+            }
+        );
+        assert_eq!(world(cell, &tiled.points), before);
+        owners
+            .encode((z, cell.0, cell.1), vec![(1, &record, tiled)], &cfg)
+            .unwrap();
+    }
+}

@@ -72,8 +72,9 @@ pub struct VectorLayerInfo {
     pub fields: Vec<VectorField>,
 }
 
-/// Signed PMTiles metadata identifying a two-level building mesh pyramid.
-pub const SKYLINE_ENCODING: &str = "mlt-skyline-v1";
+/// Signed two-level mesh profile. Each complete building belongs to the
+/// child containing the encoded parent feature's bounding-box midpoint.
+pub const SKYLINE_ENCODING: &str = "mlt-skyline-v2";
 /// Parent level with continuous exterior walls and simplified roofs.
 pub const SKYLINE_ZOOM: u8 = 15;
 /// Complete children with independent skirts and rooftop equipment.

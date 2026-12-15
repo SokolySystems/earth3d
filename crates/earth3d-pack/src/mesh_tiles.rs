@@ -3,8 +3,8 @@
 //! A vector tile's `buildings` polygons can only be extruded; this archive carries the same
 //! buildings as the triangles the 3D Tiles are made of, roofs included, for a map engine that
 //! draws MLT v2 meshes. Each building is one feature in the tile holding its footprint's
-//! first corner, with heights above the ground under it so the engine can seat it on its
-//! own terrain. Every zoom of the archive holds every building whole: a pitched view asks for
+//! first corner or, for a skyline pair, the quantized parent midpoint. Heights are relative to the
+//! local ground. Every zoom of the archive holds every building whole: a pitched view asks for
 //! distant tiles a few zooms coarser than near ones, and draws nothing where a source has
 //! no tile at the zoom it asked for.
 
@@ -32,6 +32,7 @@ const Z_STEP_EXPONENT: i8 = -2;
 const Z_UNITS_PER_METRE: f32 = 100.0;
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
 
+mod ownership;
 mod refinement;
 mod streets;
 
@@ -271,13 +272,14 @@ pub fn encode_mesh_tiles(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
 ) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
-    encode_counted(buildings, cfg, MeshDetail::Full, |_, _| {})
+    encode_counted(buildings, cfg, MeshDetail::Full, None, |_, _| {})
 }
 
 fn encode_counted(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
     detail: MeshDetail,
+    mut owners: Option<&mut ownership::Owners>,
     mut measure: impl FnMut(MeshTileKey, &TileBuildings<'_>),
 ) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
     let mut by_tile: BTreeMap<MeshTileKey, TileBuildings<'_>> = BTreeMap::new();
@@ -288,7 +290,11 @@ fn encode_counted(
         // Feature ids match the `buildings` vector layer of the same region.
         let id = (index as u64).wrapping_add(1);
         for zoom in cfg.min_zoom.min(cfg.zoom)..=cfg.zoom {
-            if let Some(((x, y), tiled)) = tile_mesh(rec, &mesh, zoom, cfg) {
+            if let Some((anchor, mut tiled)) = tile_mesh(rec, &mesh, zoom, cfg) {
+                let (x, y) = match owners.as_deref() {
+                    Some(table) => table.locate(id, zoom, anchor, &mut tiled, cfg.extent)?,
+                    None => anchor,
+                };
                 by_tile
                     .entry((zoom, x, y))
                     .or_default()
@@ -302,7 +308,11 @@ fn encode_counted(
             if key.0 == cfg.zoom {
                 measure(key, &meshes);
             }
-            Ok((key, encode_tile((key.1, key.2), meshes, cfg)?))
+            let bytes = match owners.as_deref_mut() {
+                Some(table) => table.encode(key, meshes, cfg)?,
+                None => encode_tile((key.1, key.2), meshes, cfg)?,
+            };
+            Ok((key, bytes))
         })
         .collect()
 }

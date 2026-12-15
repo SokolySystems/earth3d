@@ -58,6 +58,7 @@ pub fn build_mesh_archive_with_budget_blocking(
 struct Pyramid {
     tiles: Vec<(TileId, Vec<u8>)>,
     ids: BTreeSet<u64>,
+    owners: Option<ownership::Owners>,
 }
 
 impl Pyramid {
@@ -71,15 +72,24 @@ impl Pyramid {
     ) -> Result<(Vec<earth3d_core::VectorLayerInfo>, bool), PackError> {
         let mut counts = BTreeMap::new();
         let mut ids = BTreeSet::new();
-        let mut encoded = encode_counted(buildings, cfg, detail, |key, meshes| {
-            if budget.is_some() {
-                ids.extend(meshes.iter().map(|m| m.0));
-                counts.insert(
-                    key,
-                    meshes.iter().map(|m| m.2.triangles.len()).sum::<usize>(),
-                );
-            }
-        })?;
+        if detail == MeshDetail::Skyline {
+            self.owners = Some(ownership::Owners::default());
+        }
+        let mut encoded = encode_counted(
+            buildings,
+            cfg,
+            detail,
+            self.owners.as_mut(),
+            |key, meshes| {
+                if budget.is_some() {
+                    ids.extend(meshes.iter().map(|m| m.0));
+                    counts.insert(
+                        key,
+                        meshes.iter().map(|m| m.2.triangles.len()).sum::<usize>(),
+                    );
+                }
+            },
+        )?;
         if let Some(&id) = self.ids.difference(&ids).next() {
             return Err(PackError::MeshCoverage { zoom: cfg.zoom, id });
         }

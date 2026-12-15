@@ -42,6 +42,9 @@ fn skyline_requires_explicit_compatible_metadata_before_mounting() {
     assert!(description(&metadata, 16).unwrap().skyline);
     assert!(description(&metadata, 15).is_err());
     let mut legacy = metadata.clone();
+    legacy["earth3d"]["encoding"] = json!("mlt-skyline-v1");
+    assert!(!description(&legacy, 16).unwrap().skyline);
+    assert!(description(&legacy, 15).is_err());
     legacy["earth3d"]["encoding"] = Value::Null;
     assert!(!description(&legacy, 16).unwrap().skyline);
     for (pointer, value) in [
