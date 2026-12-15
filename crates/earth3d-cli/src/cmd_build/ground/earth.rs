@@ -20,6 +20,11 @@ pub(crate) fn command() -> Command {
                 .help("June 2004 unshaded 21600 × 10800 NASA JPEG"),
         )
         .arg(
+            Arg::new("natural-earth")
+                .long("natural-earth")
+                .help("Directory with Natural Earth ne_10m_{land,lakes,glaciated_areas}.zip for a z9 surface mask"),
+        )
+        .arg(
             Arg::new("max-zoom")
                 .long("max-zoom")
                 .default_value("6")
@@ -69,6 +74,22 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
             })?;
             let tiles = pyramid_blocking(&file, scratch.path(), layer, max)?;
             store_blocking(dir, manifest, bounds, &source, tiles, source.credit, 0)?;
+        }
+        if m.contains_id("natural-earth") {
+            let input = req_path(m, "natural-earth")?;
+            let tiles = earth3d_ingest::raster::earth::cover::masks_blocking(&input)?;
+            let zoom = earth3d_core::ground::COVER_ZOOM;
+            let source = Source {
+                name: "cover.pmtiles",
+                kind: ArtifactKind::CoverPmtiles,
+                layer: GroundLayer::Cover,
+                levels: zoom..=zoom,
+                url: "https://www.naturalearthdata.com/downloads/10m-physical-vectors/".into(),
+                credit: "Made with Natural Earth (1:10m land, lakes and glaciated areas)",
+                terms: "https://www.naturalearthdata.com/about/terms-of-use/",
+            };
+            store_blocking(dir, manifest, bounds, &source, tiles, source.credit, 0)?;
+            manifest.license = "See per-source terrain, imagery and cover terms".into();
         }
         Ok(())
     })

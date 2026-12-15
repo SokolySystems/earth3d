@@ -11,13 +11,18 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     use std::io::Write;
     let (tile_type, format, compression) = match kind {
         ArtifactKind::Pmtiles => (TileType::Mvt, "pbf", Compression::Gzip),
-        ArtifactKind::TerrainPmtiles => (TileType::Png, "png", Compression::None),
+        ArtifactKind::CoverPmtiles | ArtifactKind::TerrainPmtiles => {
+            (TileType::Png, "png", Compression::None)
+        }
         ArtifactKind::ImageryPmtiles => (TileType::Jpeg, "jpg", Compression::None),
         _ => (TileType::Unknown, "mlt", Compression::Gzip),
     };
     let mut metadata = json!({"format":format});
     if kind == ArtifactKind::TerrainPmtiles {
         metadata["earth3d"] = json!({"encoding":"terrarium"});
+    }
+    if kind == ArtifactKind::CoverPmtiles {
+        metadata["earth3d"] = json!({"encoding":earth3d_core::ground::COVER_ENCODING});
     }
     if kind == ArtifactKind::MeshPmtiles {
         metadata["vector_layers"] = json!([
@@ -27,9 +32,14 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
         ]);
     }
     let path = dir.join(name);
+    let z = if kind == ArtifactKind::CoverPmtiles {
+        earth3d_core::ground::COVER_ZOOM
+    } else {
+        0
+    };
     let mut writer = PmTilesWriter::new(tile_type)
-        .min_zoom(0)
-        .max_zoom(0)
+        .min_zoom(z)
+        .max_zoom(z)
         .internal_compression(Compression::Gzip)
         .tile_compression(compression)
         .metadata(&metadata.to_string())
@@ -38,7 +48,7 @@ fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     let mut data = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     data.write_all(b"tile").unwrap();
     writer
-        .add_raw_tile(TileCoord::new(0, 0, 0).unwrap(), &data.finish().unwrap())
+        .add_raw_tile(TileCoord::new(z, 0, 0).unwrap(), &data.finish().unwrap())
         .unwrap();
     writer.finalize().unwrap();
     let (size_bytes, sha256_hex) = hash_file_sha256(&path).unwrap();
@@ -376,4 +386,68 @@ fn bundled_map_pins_the_verified_installation_and_rechecks_keys_on_reopen() {
     assert!(open().is_ok());
     f.trust(&[&key], 2);
     assert!(open().is_err());
+}
+
+#[test]
+fn bundled_surface_requires_a_separate_grant_and_an_authentic_mask() {
+    let mut site = Site::new();
+    let mut manifest = super::super::tests::sample_manifest();
+    manifest.region_id = "base-earth".into();
+    manifest.artifacts = vec![
+        archive(&site.dist, ArtifactKind::TerrainPmtiles, "terrain.pmtiles"),
+        archive(&site.dist, ArtifactKind::ImageryPmtiles, "imagery.pmtiles"),
+        archive(&site.dist, ArtifactKind::CoverPmtiles, "cover.pmtiles"),
+    ];
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    fs::write(site.dist.join("manifest.json"), &raw).unwrap();
+    site.policy["manifest_sha256"] = json!(digest(&raw));
+    site.policy["region_id"] = json!("base-earth");
+    let grant = json!({"origin":"generated","uses":["offline"],"share_alike":false});
+    site.policy["layers"] = json!({"terrain.pmtiles":grant,"imagery.pmtiles":grant});
+    assert!(site.sign().is_err());
+    site.policy["layers"]["cover.pmtiles"] = grant;
+    let (_, key) = site.sign().unwrap();
+    fs::write(
+        &site.trust,
+        json!({"region_id":"base-earth","keys":[key],"min_revision":1}).to_string(),
+    )
+    .unwrap();
+    let installed = install_release_blocking(
+        site.dist.join("release.json").to_str().unwrap(),
+        &site.trust,
+        "base-earth",
+        MapScope::Ground,
+        &site.dir,
+        None,
+    )
+    .unwrap();
+    assert_eq!(installed.manifest().artifacts.len(), 3);
+    assert!(!installed.allows(ArtifactKind::CoverPmtiles, Usage::PeerShare));
+    let open = || library::OpenMap::bundled_blocking(&site.dir, &site.trust, "base-earth");
+    assert!(
+        open()
+            .unwrap()
+            .profile(ArtifactKind::CoverPmtiles)
+            .is_some()
+    );
+    let mask = installed
+        .manifest()
+        .artifacts
+        .iter()
+        .find(|a| a.kind == ArtifactKind::CoverPmtiles)
+        .unwrap();
+    fs::write(site.dir.join(&mask.path), b"invalid").unwrap();
+    assert!(open().is_err());
+}
+
+#[test]
+fn png_archives_cannot_change_surface_roles() {
+    let site = Site::new();
+    let mut art = archive(&site.dist, ArtifactKind::CoverPmtiles, "mask.pmtiles");
+    archive::check_blocking(&site.dist, &art).unwrap();
+    art.kind = ArtifactKind::TerrainPmtiles;
+    assert!(archive::check_blocking(&site.dist, &art).is_err());
+    let mut dem = archive(&site.dist, ArtifactKind::TerrainPmtiles, "dem.pmtiles");
+    dem.kind = ArtifactKind::CoverPmtiles;
+    assert!(archive::check_blocking(&site.dist, &dem).is_err());
 }

@@ -145,6 +145,8 @@ pub enum ArtifactKind {
     TerrainPmtiles,
     /// Raw 256 px JPEG orthoimagery tiles.
     ImageryPmtiles,
+    /// Categorical surface mask PNGs for the bundled world.
+    CoverPmtiles,
     /// A local tileset index or instanced GLB of an authored visual landmark.
     Landmark,
 }

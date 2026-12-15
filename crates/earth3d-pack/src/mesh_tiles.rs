@@ -338,6 +338,7 @@ pub fn build_mesh_archive_with_lights(
         title: &cfg.title,
         attribution: &cfg.attribution,
         format: "mlt",
+        encoding: None,
         // The archive format predates MLT and has no code for it.
         tile_type: pmtiles::TileType::Unknown,
         min_zoom: cfg.min_zoom.min(cfg.zoom),

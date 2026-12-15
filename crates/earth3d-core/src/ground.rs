@@ -2,6 +2,38 @@
 
 use crate::{GeoBbox, lon_lat_to_tile_xy};
 
+/// PMTiles metadata encoding for four 2-bit surface classes per PNG texel.
+pub const COVER_ENCODING: &str = "earth3d-cover-2x2-v1";
+/// One fixed detail level keeps the mask separate from imagery pyramids.
+pub const COVER_ZOOM: u8 = 9;
+
+/// Stable PNG sample values. These are visual classes, never collision surfaces.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// Salt water outside mapped land.
+    Ocean = 0,
+    /// Land without a more specific class.
+    Land = 1,
+    /// Inland water, independent of sea level.
+    Lake = 2,
+    /// Mapped ice over land.
+    Glacier = 3,
+}
+
+impl Cover {
+    /// Unpack a mask texel in row-major order, starting at the north-west corner.
+    #[must_use]
+    pub fn samples(value: u8) -> [Self; 4] {
+        [0, 2, 4, 6].map(|shift| match (value >> shift) & 3u8 {
+            0 => Self::Ocean,
+            1 => Self::Land,
+            2 => Self::Lake,
+            _ => Self::Glacier,
+        })
+    }
+}
+
 /// Inclusive XYZ coverage of a geographic region at one level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {

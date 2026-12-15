@@ -103,6 +103,7 @@ impl Policy {
                     | ArtifactKind::MeshPmtiles
                     | ArtifactKind::TerrainPmtiles
                     | ArtifactKind::ImageryPmtiles
+                    | ArtifactKind::CoverPmtiles
             ) || !name.ends_with(".pmtiles")
                 || !name
                     .bytes()

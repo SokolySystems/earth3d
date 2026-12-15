@@ -72,7 +72,7 @@ fn check_pmtiles_blocking(
         ArtifactKind::Pmtiles => ([2, 2, 1], "pbf"),
         // PMTiles v3 lacks a dedicated MLT tile type. Check the metadata as well.
         ArtifactKind::MeshPmtiles => ([2, 2, 0], "mlt"),
-        ArtifactKind::TerrainPmtiles => ([2, 1, 2], "png"),
+        ArtifactKind::TerrainPmtiles | ArtifactKind::CoverPmtiles => ([2, 1, 2], "png"),
         ArtifactKind::ImageryPmtiles => ([2, 1, 3], "jpg"),
         _ => return Err(invalid()),
     };
@@ -109,14 +109,6 @@ fn check_pmtiles_blocking(
         return Err(invalid());
     }
     let hints = metadata.get("earth3d");
-    if art.kind == ArtifactKind::TerrainPmtiles
-        && hints
-            .and_then(|v| v.get("encoding"))
-            .and_then(serde_json::Value::as_str)
-            != Some("terrarium")
-    {
-        return Err(invalid());
-    }
     let declared = |name: &str| hints?.get(name)?.as_u64();
     let profile = ArchiveProfile {
         min_zoom: *header.get(100).ok_or_else(invalid)?,
@@ -124,6 +116,9 @@ fn check_pmtiles_blocking(
         max_tile_bytes: declared("max_tile_bytes"),
         mlt_layer_tag: declared("mlt_layer_tag"),
     };
+    if !matches_raster(art.kind, hints, profile) {
+        return Err(invalid());
+    }
     let layers = metadata
         .get("vector_layers")
         .and_then(|v| v.as_array())
@@ -132,4 +127,24 @@ fn check_pmtiles_blocking(
         .filter_map(|v| Layer::deserialize(v).ok())
         .collect();
     Ok(Description { profile, layers })
+}
+
+// Terrain and surface masks share the PMTiles PNG type but have incompatible samples.
+fn matches_raster(
+    kind: ArtifactKind,
+    hints: Option<&serde_json::Value>,
+    profile: ArchiveProfile,
+) -> bool {
+    let encoding = hints
+        .and_then(|v| v.get("encoding"))
+        .and_then(serde_json::Value::as_str);
+    match kind {
+        ArtifactKind::TerrainPmtiles => encoding == Some("terrarium"),
+        ArtifactKind::CoverPmtiles => {
+            encoding == Some(earth3d_core::ground::COVER_ENCODING)
+                && profile.min_zoom == earth3d_core::ground::COVER_ZOOM
+                && profile.max_zoom == profile.min_zoom
+        }
+        _ => true,
+    }
 }

@@ -130,6 +130,7 @@ pub fn build_pmtiles_archive_with_lights(
         title: &cfg.title,
         attribution: &cfg.attribution,
         format: "pbf",
+        encoding: None,
         tile_type: TileType::Mvt,
         min_zoom: cfg.min_zoom,
         max_zoom: cfg.max_zoom,
@@ -269,6 +270,7 @@ pub(crate) struct ArchiveDocument<'a> {
     pub attribution: &'a str,
     /// The tile format named in the metadata.
     pub format: &'static str,
+    pub encoding: Option<&'static str>,
     pub tile_type: TileType,
     pub min_zoom: u8,
     pub max_zoom: u8,
@@ -276,7 +278,7 @@ pub(crate) struct ArchiveDocument<'a> {
 
 fn archive_profile(
     tiles: &[(TileId, Vec<u8>)],
-    format: &str,
+    cfg: &ArchiveDocument<'_>,
 ) -> serde_json::Map<String, serde_json::Value> {
     // The signed archive digest covers these hints. Readers can rule out
     // oversized tiles without walking all the leaf directories on startup.
@@ -287,11 +289,11 @@ fn archive_profile(
         .unwrap_or(0);
     let mut profile = serde_json::Map::new();
     profile.insert("max_tile_bytes".into(), max_bytes.into());
-    if format == "mlt" {
+    if cfg.format == "mlt" {
         profile.insert("mlt_layer_tag".into(), 2.into());
     }
-    if format == "png" {
-        profile.insert("encoding".into(), "terrarium".into());
+    if let Some(encoding) = cfg.encoding {
+        profile.insert("encoding".into(), encoding.into());
     }
     profile
 }
@@ -318,7 +320,7 @@ pub(crate) fn write_archive(
     let center = bounds.center();
     let center_zoom = cfg.min_zoom.midpoint(cfg.max_zoom);
     let metadata = serde_json::json!({
-        "earth3d": archive_profile(tiles,cfg.format),
+        "earth3d": archive_profile(tiles,cfg),
         "name": cfg.title,
         "attribution": cfg.attribution,
         "format": cfg.format,

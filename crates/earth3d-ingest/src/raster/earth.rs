@@ -1,5 +1,6 @@
 //! Compile a fixed pair of world rasters into complete Web Mercator pyramids.
 //! GDAL is confined to the builder. Its largest raw level stays on disk.
+pub mod cover;
 use crate::error::IngestError;
 use image::{
     ExtendedColorType, ImageEncoder,

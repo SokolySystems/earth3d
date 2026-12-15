@@ -15,6 +15,8 @@ pub enum GroundLayer {
     Terrain,
     /// Orthophoto JPEGs.
     Imagery,
+    /// Single-channel visual surface classifications.
+    Cover,
 }
 
 /// Write the exact, ordered coverage of a regional image pyramid.
@@ -49,11 +51,17 @@ pub fn build_ground_blocking(
     tiles.sort_by_key(|(id, _)| id.value());
     let (title, format, tile_type) = match layer {
         GroundLayer::Terrain => ("Terrarium", "png", TileType::Png),
+        GroundLayer::Cover => ("Surface cover", "png", TileType::Png),
         GroundLayer::Imagery => ("Orthophotos", "jpg", TileType::Jpeg),
     };
     let cfg = ArchiveDocument {
         title,
         attribution,
+        encoding: match layer {
+            GroundLayer::Terrain => Some("terrarium"),
+            GroundLayer::Cover => Some(earth3d_core::ground::COVER_ENCODING),
+            GroundLayer::Imagery => None,
+        },
         format,
         tile_type,
         min_zoom: *levels.start(),

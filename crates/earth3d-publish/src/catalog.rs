@@ -231,6 +231,7 @@ pub fn write_offline_catalog_bundle_blocking(
                         | ArtifactKind::MeshPmtiles
                         | ArtifactKind::TerrainPmtiles
                         | ArtifactKind::ImageryPmtiles
+                        | ArtifactKind::CoverPmtiles
                         | ArtifactKind::Tileset3tz
                 )
             })

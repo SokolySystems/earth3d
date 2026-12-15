@@ -131,7 +131,12 @@ fn read_blocking(path: &Path) -> Result<Vec<u8>, PublishError> {
 }
 
 fn ground_only(manifest: &RegionManifest) -> bool {
-    manifest.artifacts.len() == 2
+    let mask = manifest.region_id == "base-earth"
+        && manifest
+            .artifacts
+            .iter()
+            .any(|a| a.kind == ArtifactKind::CoverPmtiles);
+    manifest.artifacts.len() == 2 + usize::from(mask)
         && [ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]
             .iter()
             .all(|kind| manifest.artifacts.iter().any(|a| a.kind == *kind))
@@ -147,7 +152,7 @@ impl Payload {
         let mut kinds = if scope == MapScope::Ground {
             if !ground_only(&manifest) {
                 return Err(reject(
-                    "standalone ground requires only terrain and imagery archives",
+                    "expected standalone terrain and imagery with optional base-earth cover",
                 ));
             }
             Vec::new()
@@ -165,6 +170,14 @@ impl Payload {
             MapScope::Ground | MapScope::Scenery | MapScope::Detailed
         ) {
             kinds.extend([ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]);
+        }
+        if scope == MapScope::Ground
+            && manifest
+                .artifacts
+                .iter()
+                .any(|a| a.kind == ArtifactKind::CoverPmtiles)
+        {
+            kinds.push(ArtifactKind::CoverPmtiles);
         }
         let mut local = Vec::new();
         let mut original = Vec::new();
