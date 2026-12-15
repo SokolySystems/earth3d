@@ -164,6 +164,13 @@ fn save_and_verify(out: &Path, preferred: BuildingFormat, result: &Value) {
     }
 }
 
+pub(in super::super) fn configured_rate() -> Option<NonZeroU64> {
+    std::env::var("SIMULATE_CITY_KBPS").ok().map(|v| {
+        let kbps = v.parse::<NonZeroU64>().unwrap();
+        kbps.checked_mul(NonZeroU64::new(125).unwrap()).unwrap()
+    })
+}
+
 // Mount independent loaders to measure cold metadata, tile reads and coverage.
 // Compare queue effects only at matching zooms. Report cross-zoom changes separately.
 pub(in super::super) fn region(
@@ -174,10 +181,7 @@ pub(in super::super) fn region(
     budget: &ReadBudget,
     create: impl Fn(Option<SceneryBudget>) -> NativeScenery,
 ) -> Value {
-    let rate = std::env::var("SIMULATE_CITY_KBPS").ok().map(|v| {
-        let kbps = v.parse::<NonZeroU64>().unwrap();
-        kbps.checked_mul(NonZeroU64::new(125).unwrap()).unwrap()
-    });
+    let rate = configured_rate();
     let mut result = json!({"upload_target_bytes": LIMIT.upload_bytes,"bytes_per_second":rate});
     let mut reference: Vec<Vec<u8>> = Vec::new();
     let mut smaller: Vec<Vec<u8>> = Vec::new();

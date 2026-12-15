@@ -1,10 +1,12 @@
 //! Audit mixed LOD submissions against independent signed building IDs
 //! throughout an approach, a turn and a climb back to skyline altitude.
 mod archive;
+mod delivery;
 use super::*;
 use crate::CityStreaming;
 use archive::Archive;
 use city::Pose;
+use delivery::Delivery;
 use earth3d_maplibre::audit;
 use sim_maplibre::{clip_from_anchor_enu, local_enu_from_geodetic};
 
@@ -114,13 +116,31 @@ impl History {
     }
 
     fn report(&self) -> Value {
-        json!({"up":self.upgrades,"down":self.downgrades,"mixed":self.mixed,"gaps":self.gaps,"frames":self.rows})
+        // Equal weight for each flight frame with eligible anchors. A dense
+        // skyline or a long stationary catch-up must not hide a cold turn.
+        let mut coverage = 0.;
+        let mut samples = 0u64;
+        for row in self.rows.iter().take(FRAMES as usize) {
+            let count = |key: &str| row[key].as_u64().unwrap();
+            let drawn = count("parents") + count("children");
+            let total = drawn + count("waiting") + count("missing");
+            if total > 0 {
+                coverage += drawn as f64 / total as f64;
+                samples = samples.wrapping_add(1);
+            }
+        }
+        assert!(samples > 0, "flight never saw the signed city");
+        json!({"up":self.upgrades,"down":self.downgrades,"mixed":self.mixed,"gaps":self.gaps,
+            "flight_mean_anchor_coverage":coverage / samples as f64,"frames":self.rows})
     }
-    fn verify(&self) {
-        assert!(self.upgrades > 0 && self.downgrades > 0 && self.mixed > 0);
+    fn verify(&self, delivery: &Delivery) {
+        if !delivery.constrained() {
+            assert!(self.upgrades > 0 && self.downgrades > 0 && self.mixed > 0);
+        }
         assert_eq!(self.gaps, 0);
         for row in self.rows[60..90]
             .iter()
+            .filter(|_| !delivery.constrained())
             .chain(&self.rows[self.rows.len() - 30..])
         {
             assert_eq!(row["z14_missing"], 0, "settled skyline {row}");
@@ -171,6 +191,7 @@ fn fly(
     base: Pose,
     out: &Path,
     stereo: bool,
+    delivery: &mut Delivery,
 ) -> (Vec<History>, Value) {
     let mut times = Vec::new();
     let mut max_upload = 0;
@@ -178,7 +199,7 @@ fn fly(
     if stereo {
         histories.push(History::default());
     }
-    for i in 0..FRAMES {
+    for i in 0..delivery.end() {
         let ns = i * 1_000_000_000 / 60;
         let camera = pose(base, i);
         let left = camera.offset_eye(ns, if stereo { -0.032 } else { 0. });
@@ -198,8 +219,11 @@ fn fly(
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        times.push(start.elapsed().as_micros());
-        max_upload = max_upload.max(map.frame_stats().upload_bytes);
+        if i < FRAMES {
+            times.push(start.elapsed().as_micros());
+            max_upload = max_upload.max(map.frame_stats().upload_bytes);
+        }
+        delivery.observe(i, map);
         let world = map.draw_world();
         let frame = audit::finish(world).unwrap();
         assert_eq!(frame.targets.len(), histories.len());
@@ -213,7 +237,7 @@ fn fly(
                 "stereo disagrees at frame {i}"
             );
         }
-        if matches!(i, 89 | 165 | 240 | 315 | 479) {
+        if matches!(i, 89 | 165 | 240 | 315 | 479) || i + 1 == delivery.end() {
             capture_eyes(map, out, i, stereo);
         }
     }
@@ -293,17 +317,15 @@ fn mesh_flight() {
     .unwrap();
     assert_eq!(map.format(), BuildingFormat::Mlt);
     assert_eq!(map.building_zoom_range(), Some((15, 16)));
-    assert!(map.set_city_streaming(CityStreaming {
-        prioritize_view: true,
-        bytes_per_second: std::num::NonZeroU64::new(1536 << 10)
-    }));
+    let mut delivery = Delivery::new(&region);
+    delivery.configure(&mut map);
     let stereo = !std::env::var("SIMULATE_MESH_STEREO").is_ok_and(|v| v == "0");
     let phase = if stereo { Phase::Night } else { Phase::Cold };
     map.set_daylight(&phase.sky_at(base.0[0], base.0[1]))
         .unwrap();
-    let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo);
+    let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo, &mut delivery);
     let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
-        "buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
+        "delivery":delivery.report(),"buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
     std::fs::write(
         out.join("flight.json"),
         serde_json::to_vec_pretty(&report).unwrap(),
@@ -311,6 +333,6 @@ fn mesh_flight() {
     .unwrap();
     assert_eq!(map.read_stats().failed, 0);
     for history in histories {
-        history.verify();
+        history.verify(&delivery);
     }
 }

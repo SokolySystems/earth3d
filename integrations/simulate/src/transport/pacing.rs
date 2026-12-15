@@ -74,9 +74,9 @@ const MAX_PENDING: usize = 128;
 struct Request {
     tile: Option<(u8, u32, u32)>,
     length: u64,
-    arrived: Duration,
+    fifo_at: Duration,
     order: usize,
-    priority: (u8, u64),
+    priority: (u16, u64),
     bytes: u64,
     offset: u64,
     archive: String,
@@ -156,7 +156,7 @@ impl Gate<'_> {
                 limit,
                 tile: TILE.try_with(|t| *t).ok(),
                 length: range.length,
-                arrived: Duration::ZERO,
+                fifo_at: Duration::ZERO,
                 order: 0,
                 priority: (0, 0),
             })
@@ -206,17 +206,27 @@ impl Controller {
         let before = self.queue.len();
         self.queue.retain(|r| !r.ready.is_closed());
         stats.cancelled = before - self.queue.len();
+        let pending = self.queue.len();
         for _ in 0..self.rx.len().min(MAX_PENDING - self.queue.len()) {
-            let Ok(mut request) = self.rx.try_recv() else {
+            let Ok(request) = self.rx.try_recv() else {
                 break;
             };
             if request.ready.is_closed() {
                 stats.cancelled = stats.cancelled.wrapping_add(1);
                 continue;
             }
-            request.arrived = now;
-
             self.queue.push_back(request);
+        }
+        if self.queue.len() > pending {
+            let bytes = self
+                .queue
+                .iter()
+                .map(|r| r.length)
+                .fold(0, u64::saturating_add);
+            let deadline = now.saturating_add(self.stream.view_window(bytes));
+            for request in self.queue.iter_mut().skip(pending) {
+                request.fifo_at = deadline;
+            }
         }
         self.stream
             .refill(now, self.queue.iter().map(|r| r.length).max().unwrap_or(0));

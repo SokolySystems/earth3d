@@ -9,6 +9,9 @@
 # SIMULATE_CITY_KBPS optionally caps the paced run's local tile payload in decimal kbit/s.
 # SIMULATE_CHECK_MESH_FLIGHT=1 runs the signed z15/z16 handoff audit instead
 # of the static comparison. Use a city-center approach with room to turn.
+# SIMULATE_CITY_KBPS also limits this flight (default 12582.912 kbit/s).
+# The first 480 frames measure motion. Slow runs hold the last pose for
+# catch-up, up to 4800 frames total. See flight.json for per-frame delivery.
 # SF Downtown example pose '[37.786,-122.406,300,36,-13]'
 # NYC Midtown example pose '[40.746,-73.994,365,29.8,-12]'
 set -euo pipefail

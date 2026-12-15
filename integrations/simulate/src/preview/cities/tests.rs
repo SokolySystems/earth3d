@@ -137,6 +137,55 @@ fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
 }
 
 #[test]
+fn slow_backlog_keeps_the_new_view_responsive_without_starving_overscan() {
+    use crate::{
+        CityStreaming,
+        transport::pacing::{Controller, TILE},
+    };
+    use maplibre::io::source_client::ByteRange;
+    use std::task::{Context, Waker};
+    let (mut c, s) = Controller::new();
+    c.configure(CityStreaming {
+        prioritize_view: true,
+        bytes_per_second: std::num::NonZeroU64::new(4),
+    });
+    let eye = crate::preview::tests::midtown_eye();
+    let step =
+        |c: &mut Controller, ms| c.advance(None, 0, Duration::from_millis(ms), [Some(&eye), None]);
+    let mut cx = Context::from_waker(Waker::noop());
+    let gate = s.gate(BuildingFormat::Mvt, 100..200);
+    let fetch = |lon, lat, z, offset, length| {
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
+        Box::pin(TILE.scope((z, x, y), gate.wait(ByteRange { offset, length })))
+    };
+    step(&mut c, 0);
+    let mut old = fetch(-74.1, 40.6, 15, 100, 4);
+    let mut backlog = fetch(-74.2, 40.6, 15, 104, 40);
+    assert!(old.as_mut().poll(&mut cx).is_pending());
+    assert!(backlog.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 0);
+    assert!(c.last.rate_limited);
+    let mut detail = fetch(-73.988, 40.755, 16, 144, 4);
+    let mut visible = fetch(-73.988, 40.755, 15, 148, 5);
+    assert!(detail.as_mut().poll(&mut cx).is_pending());
+    assert!(visible.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 1000);
+    assert!(visible.as_mut().poll(&mut cx).is_ready());
+    assert!(old.as_mut().poll(&mut cx).is_pending());
+    assert_eq!((c.last.promoted, c.last.released_bytes), (1, 5));
+
+    drop(backlog);
+    assert!(detail.as_mut().poll(&mut cx).is_pending());
+    let mut next = fetch(-73.982, 40.761, 15, 153, 4);
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 8000);
+    assert!(old.as_mut().poll(&mut cx).is_ready());
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+    assert_eq!((c.last.cancelled, c.last.released_bytes), (1, 4));
+    assert_eq!((c.last.promoted, c.last.waiting), (0, 2));
+}
+
+#[test]
 fn adjacent_levels_only_serve_coordinates_inside_their_own_window() {
     let (mut city, calls) = pack(2415, 200, "compact");
     let bounds = earth3d_core::tile_bounds(14, 4831, 6154);

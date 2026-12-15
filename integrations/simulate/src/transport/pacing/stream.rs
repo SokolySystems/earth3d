@@ -13,8 +13,10 @@ pub struct CityStreaming {
     /// initial and idle burst is a quarter second. Larger pending tiles can
     /// accumulate enough credit for one whole read. None removes the limit.
     pub bytes_per_second: Option<NonZeroU64>,
-    /// Prefer the current view over the overscan margin. Requests waiting
-    /// at least one second regain priority in arrival order.
+    /// Prefer broad coverage in either eye before finer detail and
+    /// overscan. Both ground and screen samples contribute. Requests regain
+    /// arrival priority after one second, extended up to eight seconds for
+    /// the queued compressed payload at the configured rate.
     pub prioritize_view: bool,
 }
 
@@ -56,6 +58,16 @@ impl Stream {
         }
     }
 
+    // Freeze the grace period at admission so subsequent bursts cannot
+    // indefinitely push back the same overscan request.
+    pub fn view_window(&self, bytes: u64) -> Duration {
+        let Some(rate) = self.policy.bytes_per_second else {
+            return Duration::from_secs(1);
+        };
+        let nanos = u128::from(bytes) * UNIT / u128::from(rate.get());
+        Duration::from_nanos(nanos.clamp(UNIT, 8 * UNIT) as u64)
+    }
+
     pub fn fits(&self, bytes: u64) -> bool {
         self.policy.bytes_per_second.is_none() || self.credit >= u128::from(bytes) * UNIT
     }
@@ -75,7 +87,7 @@ struct Eye<'a> {
 impl Eye<'_> {
     // This is a sorting hint at mean sea level. Height and terrain uncertainty
     // must never cause us to reject a tile the renderer considers necessary.
-    fn score(&self, center: &Geodetic, width_rad: f64) -> Option<(u8, u64)> {
+    fn score(&self, center: &Geodetic, width_rad: f64, z: u8) -> Option<(u16, u64)> {
         let offset = local_enu_from_geodetic(self.frame, center, 0.)?;
         let half = width_rad * self.frame.render_body.radius_meters * 0.5;
         let clip = self.projection * offset.extend(1.);
@@ -85,6 +97,9 @@ impl Eye<'_> {
         if clip.w + radius < f.near || clip.w - radius > f.far {
             return None;
         }
+        // Each level has two ranks. Keep conservative frustum hits
+        // ahead of finer detail even if a ground-plane sample misses.
+        let rank = 1 + u16::from(z) * 2;
         let hits = self
             .samples
             .iter()
@@ -92,12 +107,27 @@ impl Eye<'_> {
             .filter(|p| (p.x - offset.x).abs() <= half && (p.y - offset.y).abs() <= half)
             .count();
         if hits > 0 {
-            return Some((1, u64::MAX - hits as u64));
+            // Screen samples favor the foreground. A second grid on the
+            // tile rewards blocks that contribute across the skyline.
+            let mut visible = 0u64;
+            let spacing = 2. * half / 5.;
+            for x in -2..=2 {
+                for y in -2..=2 {
+                    let mut point = offset;
+                    point.x += f64::from(x) * spacing;
+                    point.y += f64::from(y) * spacing;
+                    let p = self.projection * point.extend(1.);
+                    if p.x.abs() < p.w && p.y.abs() < p.w && (f.near..=f.far).contains(&p.w) {
+                        visible = visible.wrapping_add(1);
+                    }
+                }
+            }
+            return Some((rank, u64::MAX - visible - hits as u64));
         }
         let intersects = clip.x.abs() - clip.w
             <= radius * (self.projection.row(0).truncate().length() + 1.)
             && clip.y.abs() - clip.w <= radius * (self.projection.row(1).truncate().length() + 1.);
-        intersects.then_some((2, distance))
+        intersects.then_some((rank + 1, distance))
     }
 }
 
@@ -136,7 +166,7 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>) {
     });
     for (index, request) in queue.iter_mut().enumerate() {
         request.order = index;
-        request.priority = if now.saturating_sub(request.arrived) >= Duration::from_secs(1) {
+        request.priority = if now >= request.fifo_at {
             (0, 0)
         } else if let Some((z, x, y)) = request.tile {
             let b = earth3d_core::tile_bounds(z, x, y);
@@ -145,11 +175,11 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>) {
             let width_rad = (b.max_lon - b.min_lon).to_radians() * lat.to_radians().cos();
             eyes.iter()
                 .flatten()
-                .filter_map(|e| e.score(&center, width_rad))
+                .filter_map(|e| e.score(&center, width_rad, z))
                 .min()
-                .unwrap_or((3, 0))
+                .unwrap_or((u16::MAX, 0))
         } else {
-            (3, 0)
+            (u16::MAX, 0)
         };
     }
     queue.sort_unstable_by_key(|r| (r.priority, r.order));
