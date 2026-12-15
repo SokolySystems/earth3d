@@ -280,6 +280,35 @@ fn shape_contains(shape: &Shape, p: Xy) -> bool {
     }
 }
 
+impl crate::ExclusionPolygon {
+    /// Remove trees whose crowns reach a runway strip or custom exclusion.
+    /// The extra margin absorbs point and radius quantization at street zooms.
+    pub fn clear_tree_crowns(&self, trees: &mut Vec<[f64; 5]>) {
+        let origin = self.bbox.center();
+        let proj = Projector {
+            origin,
+            m_per_deg_lon: M_PER_DEG_LON_EQ * origin.lat.to_radians().cos().abs(),
+        };
+        let ring: Vec<_> = self.exterior.iter().map(|&p| proj.xy(p)).collect();
+        let half = proj.xy(LonLat {
+            lon: self.bbox.max_lon,
+            lat: self.bbox.max_lat,
+        });
+        trees.retain(|&[lon, lat, _, radius, _]| {
+            let p = proj.xy(LonLat { lon, lat });
+            let reach = radius.max(0.) + TREE_CROWN_MARGIN_M;
+            if p.0.abs() > half.0 + reach || p.1.abs() > half.1 + reach {
+                return true;
+            }
+            !ring_contains(&ring, p)
+                && !ring
+                    .iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .any(|(&a, &b)| seg_dist2(p, a, b) <= reach * reach)
+        });
+    }
+}
+
 /// Removes `[lon, lat, ..]` tree tuples standing on any obstacle; returns counts per reason.
 pub fn clear_trees_off_infrastructure(
     trees: &mut Vec<[f64; 5]>,

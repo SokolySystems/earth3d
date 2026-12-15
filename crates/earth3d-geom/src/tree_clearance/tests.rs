@@ -193,3 +193,21 @@ fn a_tree_on_both_a_road_and_an_approach_counts_once_as_road() {
     assert!(trees.is_empty());
     assert_eq!((report.on_road, report.on_approach), (1, 0));
 }
+
+#[test]
+fn diagonal_runway_excludes_overhanging_crowns_and_end_caps_without_clearing_the_bbox() {
+    let b = at(200., 200.);
+    let strip =
+        crate::ExclusionPolygon::from_runway_segment("diagonal", (LON0, LAT0), (b.lon, b.lat), 10.)
+            .unwrap();
+    let clear = [tree(100., 130.), tree(100., 20.), tree(-5., -5.)];
+    let mut trees = vec![
+        tree(50., 50.),
+        tree(100., 118.),
+        tree(-2., -2.),
+        tree(201., 201.),
+    ];
+    trees.extend(clear);
+    strip.clear_tree_crowns(&mut trees);
+    assert_eq!(trees, clear);
+}

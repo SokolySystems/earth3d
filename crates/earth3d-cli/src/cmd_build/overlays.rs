@@ -148,6 +148,9 @@ pub(super) fn fetch_region_overlays(
     let mut scattered = trees.scattered;
     let mut trees = trees.mapped;
     trees.append(&mut scattered);
+    for zone in exclusions {
+        zone.clear_tree_crowns(&mut trees);
+    }
     let imagery = verified_imagery_layers(cache_dir, bbox)?;
     let lights = super::lights::infer(
         &roads,
