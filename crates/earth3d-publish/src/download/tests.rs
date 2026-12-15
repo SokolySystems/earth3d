@@ -233,3 +233,36 @@ fn sample_manifest() -> RegionManifest {
         viewer: None,
     }
 }
+
+#[test]
+fn offline_catalog_tracks_the_active_scope_even_with_full_pack_files_on_disk() {
+    let f = Fixture::publish(true);
+    fs::create_dir_all(f.store.join("3dtiles")).unwrap();
+    fs::write(f.store.join("3dtiles/tileset.json"), b"{}").unwrap();
+    let mut manifest = f.manifest();
+    manifest.artifacts.push(artifact(
+        ArtifactKind::TilesetJson,
+        "3dtiles/tileset.json",
+        b"{}",
+    ));
+    f.replace_manifest(&manifest);
+
+    for scope in [
+        DownloadScope::Full,
+        DownloadScope::Compact,
+        DownloadScope::Vector,
+    ] {
+        f.install(scope).unwrap();
+        let catalog =
+            crate::write_offline_catalog_bundle_blocking(&f.dst, &f.store.join("catalog"), "")
+                .unwrap();
+        let (entry, facts) = catalog.built().next().unwrap();
+        let urls = entry.urls.as_ref().unwrap();
+        assert!(urls.pmtiles.is_some());
+        assert_eq!(urls.mesh_pmtiles.is_some(), scope != DownloadScope::Vector);
+        assert!(urls.tileset_3d.is_none() && urls.trees.is_none());
+        assert_eq!(facts.tileset_size_bytes, 0);
+        assert!(f.dst.join("trees.json").is_file());
+        assert!(f.dst.join("3dtiles/tileset.json").is_file());
+    }
+}

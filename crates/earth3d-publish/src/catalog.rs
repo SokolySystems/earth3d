@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use earth3d_core::pack_catalog::GlobalPackCatalog;
-use earth3d_core::{GLOBAL_COVERAGE_CATALOG, RegionManifest};
+use earth3d_core::{ArtifactKind, GLOBAL_COVERAGE_CATALOG, RegionManifest};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -210,12 +210,26 @@ pub fn write_offline_catalog_bundle_blocking(
         base_url: ".",
         pack_prefix,
     };
-    write_bundle(
-        &scan_built_packs(dist_root)?,
-        out_dir,
-        target,
-        StyleMode::Offline,
-    )
+    let mut packs = scan_built_packs(dist_root)?;
+    for pack in &mut packs {
+        // An installation may retain other revisions. A loose tileset.json also says
+        // nothing about whether the GLBs it references were installed with it.
+        let archives: HashSet<_> = pack
+            .manifest
+            .artifacts
+            .iter()
+            .filter(|art| {
+                matches!(
+                    art.kind,
+                    ArtifactKind::Pmtiles | ArtifactKind::MeshPmtiles | ArtifactKind::Tileset3tz
+                )
+            })
+            .map(|art| art.path.as_str())
+            .collect();
+        pack.files
+            .retain(|path, _| archives.contains(path.as_str()));
+    }
+    write_bundle(&packs, out_dir, target, StyleMode::Offline)
 }
 
 #[derive(Clone, Copy)]
