@@ -83,20 +83,27 @@ impl Policy {
         {
             return Err(reject("source licenses and attribution are required"));
         }
+        let mut granted = BTreeMap::new();
+        for art in &manifest.artifacts {
+            if self.layers.contains_key(&art.path) && granted.insert(&art.path, art).is_some() {
+                return Err(reject(format!("ambiguous map layer {}", art.path)));
+            }
+        }
         for name in self.layers.keys() {
-            let mut found = manifest.artifacts.iter().filter(|a| &a.path == name);
-            let Some(art) = found.next() else {
+            let Some(art) = granted.get(name) else {
                 return Err(reject(format!("no artifact for grant {name}")));
             };
-            if found.next().is_some()
-                || !matches!(
-                    art.kind,
-                    ArtifactKind::Pmtiles
-                        | ArtifactKind::MeshPmtiles
-                        | ArtifactKind::TerrainPmtiles
-                        | ArtifactKind::ImageryPmtiles
-                )
-                || !name.ends_with(".pmtiles")
+            if art.kind == ArtifactKind::Landmark {
+                super::landmarks::validate_record(art)?;
+                continue;
+            }
+            if !matches!(
+                art.kind,
+                ArtifactKind::Pmtiles
+                    | ArtifactKind::MeshPmtiles
+                    | ArtifactKind::TerrainPmtiles
+                    | ArtifactKind::ImageryPmtiles
+            ) || !name.ends_with(".pmtiles")
                 || !name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))

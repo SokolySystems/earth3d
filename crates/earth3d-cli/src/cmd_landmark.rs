@@ -166,3 +166,27 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
         ],
     )
 }
+
+pub(crate) fn register() -> Command {
+    let required = |name: &'static str| Arg::new(name).long(name).required(true);
+    Command::new("register-landmark")
+        .about(
+            "Record dist/landmarks/<id> from pack-landmark --instances for offline policy review",
+        )
+        .arg(required("dist"))
+        .arg(required("id"))
+        .arg(required("license"))
+        .arg(required("credit"))
+        .arg(required("reference"))
+}
+
+pub(crate) fn register_blocking(m: &ArgMatches) -> Result<(), CliError> {
+    let sha = earth3d_publish::download::release::register_landmark_blocking(
+        &req_path(m, "dist")?,
+        opt_str(m, "id").unwrap_or_default(),
+        opt_str(m, "license").unwrap_or_default(),
+        opt_str(m, "reference").unwrap_or_default(),
+        opt_str(m, "credit").unwrap_or_default(),
+    )?;
+    crate::cmd_release::output_blocking(&json!({"manifest_sha256":sha}))
+}

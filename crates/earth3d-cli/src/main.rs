@@ -62,6 +62,7 @@ fn build_cli() -> Command {
         .subcommand(cmd_download_pack_def())
         .subcommands(cmd_release::commands())
         .subcommand(cmd_landmark::command())
+        .subcommand(cmd_landmark::register())
         .subcommand(cmd_library::command())
 }
 
@@ -237,6 +238,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
         Some(("city-models-check", m)) => cmd_city_models::run_city_models_check(m),
         Some(("scene-layer-estimate", m)) => cmd_city_models::run_scene_layer_estimate(m),
         Some(("pack-landmark", m)) => cmd_landmark::run_blocking(m),
+        Some(("register-landmark", m)) => cmd_landmark::register_blocking(m),
         Some(("library", m)) => cmd_library::run_blocking(m),
         Some(("sign-release", m)) => cmd_release::sign_blocking(m),
         Some(("install-release", m)) => cmd_release::install_blocking(m),

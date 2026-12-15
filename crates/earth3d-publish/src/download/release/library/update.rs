@@ -29,7 +29,7 @@ pub struct Plan {
     pub revision: u64,
     /// Immutable release identity.
     pub release_id: String,
-    /// Total logical archive bytes in the requested scope.
+    /// Total unique object bytes in the requested scope.
     pub selected_bytes: u64,
     /// Bytes already present with a matching digest.
     pub reused_bytes: u64,
@@ -105,7 +105,11 @@ impl Library {
         };
         let objects = self.objects();
         let mut missing = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         for (i, art) in verified.manifest.artifacts.iter().enumerate() {
+            if !seen.insert(&art.path) {
+                continue;
+            }
             staging::validate_destination_blocking(&objects, &art.path)?;
             let path = objects.join(&art.path);
             plan.selected_bytes = add(plan.selected_bytes, art.size_bytes)?;

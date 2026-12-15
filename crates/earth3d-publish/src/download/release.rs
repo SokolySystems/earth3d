@@ -2,6 +2,7 @@
 
 mod archive;
 mod installation;
+mod landmarks;
 pub mod library;
 mod policy;
 mod signature;
@@ -19,6 +20,7 @@ use policy::Policy;
 use signature::Envelope;
 
 pub use installation::{install_release_blocking, verify_installation_blocking};
+pub use landmarks::register_landmark_blocking;
 pub use policy::Usage;
 
 pub(super) const LOCK: &str = ".earth3d-release.lock";
@@ -34,7 +36,11 @@ pub enum MapScope {
     Compact,
     /// Vector buildings, Terrarium elevation and orthophotos.
     Scenery,
-    /// Scenery with the MLT building archive.
+    /// Vector buildings and authorized coarse landmarks.
+    Silhouette,
+    /// Vector, MLT and both authorized landmark levels.
+    City,
+    /// Scenery with the MLT building archive and authorized landmarks.
     Detailed,
 }
 
@@ -72,21 +78,19 @@ impl VerifiedMap {
         &self.id
     }
 
-    /// Missing layers and undeclared uses are denied.
+    /// All selected objects of this kind must grant the use. Missing layers are denied.
     #[must_use]
     pub fn allows(&self, kind: ArtifactKind, usage: Usage) -> bool {
-        self.original
-            .iter()
-            .any(|a| a.kind == kind && self.policy.allows(a, usage))
+        let mut records = self.original.iter().filter(|a| a.kind == kind).peekable();
+        records.peek().is_some() && records.all(|a| self.policy.allows(a, usage))
     }
 
-    /// Returns the publisher's share-alike obligation for a selected layer.
+    /// Returns whether any selected object of this kind requires share-alike.
     #[must_use]
     pub fn share_alike(&self, kind: ArtifactKind) -> Option<bool> {
-        self.original
-            .iter()
-            .find(|a| a.kind == kind)
-            .map(|a| self.policy.share_alike(a))
+        let mut records = self.original.iter().filter(|a| a.kind == kind).peekable();
+        records.peek()?;
+        Some(records.any(|a| self.policy.share_alike(a)))
     }
 }
 
@@ -121,7 +125,10 @@ impl Payload {
         let mut manifest: RegionManifest = json(self.manifest.as_bytes())?;
         self.policy.check(&manifest, &self.manifest)?;
         let mut kinds = vec![ArtifactKind::Pmtiles];
-        if matches!(scope, MapScope::Compact | MapScope::Detailed) {
+        if matches!(
+            scope,
+            MapScope::Compact | MapScope::City | MapScope::Detailed
+        ) {
             kinds.push(ArtifactKind::MeshPmtiles);
         }
         if matches!(scope, MapScope::Scenery | MapScope::Detailed) {
@@ -141,6 +148,16 @@ impl Payload {
             }
             original.push(art.clone());
             local.push(record);
+        }
+        if matches!(
+            scope,
+            MapScope::Silhouette | MapScope::City | MapScope::Detailed
+        ) {
+            for art in landmarks::selected(&manifest, &self.policy, scope != MapScope::Silhouette)?
+            {
+                local.push(landmarks::local(&art));
+                original.push(art);
+            }
         }
         selection::project(&mut manifest, local);
         Ok((manifest, original))
@@ -188,7 +205,10 @@ pub fn sign_release_blocking(
         (false, true) => MapScope::Scenery,
         (false, false) => MapScope::Vector,
     };
-    let (_, objects) = payload.project(scope)?;
+    let (_, mut objects) = payload.project(scope)?;
+    if scope != MapScope::Detailed {
+        objects.extend(landmarks::selected(&manifest, &payload.policy, true)?);
+    }
     staging::validate_plan_blocking(dist, &objects)?;
     for art in objects {
         archive::check_blocking(dist, &art)?;

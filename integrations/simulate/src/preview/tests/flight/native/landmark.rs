@@ -11,7 +11,26 @@ fn file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(name).unwrap())
 }
 
-fn wheel(limit: u64) -> Landmark {
+fn wheel_blocking(region: &Region, limit: u64) -> Landmark {
+    let emission = |rgb: [u8; 3], [x, y, _]: [f32; 3]| match rgb {
+        [222, 232, 242] if y < 2. => [0; 3],
+        [222, 232, 242] if x.hypot(y - 21.) < 12. => [5, 20, 48],
+        [222, 232, 242] => [32, 104, 204],
+        [5, 74, 145] => [5, 62, 230],
+        [5, 23, 43] | [26, 66, 107] => [247, 146, 38],
+        _ => [0; 3],
+    };
+    if std::env::var_os("SIMULATE_LANDMARK_DIR").is_none() {
+        let encoded = if limit <= 16 << 10 {
+            20 << 10
+        } else {
+            64 << 10
+        };
+        return region
+            .landmark_blocking("harbour-wheel", encoded, limit, emission)
+            .unwrap()
+            .unwrap();
+    }
     let dir = file("SIMULATE_LANDMARK_DIR");
     let read = |name: &str| fs::read(dir.join(name)).unwrap();
     Landmark::decode(
@@ -19,14 +38,7 @@ fn wheel(limit: u64) -> Landmark {
         &read("coarse.glb"),
         Some(&read("fine.glb")),
         limit,
-        |rgb, [x, y, _]| match rgb {
-            [222, 232, 242] if y < 2. => [0; 3],
-            [222, 232, 242] if x.hypot(y - 21.) < 12. => [5, 20, 48],
-            [222, 232, 242] => [32, 104, 204],
-            [5, 74, 145] => [5, 62, 230],
-            [5, 23, 43] | [26, 66, 107] => [247, 146, 38],
-            _ => [0; 3],
-        },
+        emission,
     )
     .unwrap()
 }
@@ -56,10 +68,10 @@ fn harbour() -> Arc<CatalogScenery> {
     Arc::new(scenery)
 }
 
-fn replay(gpu: &HostGpu, out: &Path, create: impl Fn() -> NativeScenery) -> Value {
+fn replay(region: &Region, gpu: &HostGpu, out: &Path, create: impl Fn() -> NativeScenery) -> Value {
     let mut map = create();
     let label = format!("{:?}", map.format()).to_lowercase();
-    let site = wheel(64 << 10);
+    let site = wheel_blocking(region, 64 << 10);
     let mut report = json!({});
     let mut frames = std::collections::BTreeMap::new();
     for (index, id) in [
@@ -74,9 +86,9 @@ fn replay(gpu: &HostGpu, out: &Path, create: impl Fn() -> NativeScenery) -> Valu
             "reload" => {
                 drop(map);
                 map = create();
-                map.set_landmark(Some(wheel(64 << 10)));
+                map.set_landmark(Some(wheel_blocking(region, 64 << 10)));
             }
-            "limited" => map.set_landmark(Some(wheel(16 << 10))),
+            "limited" => map.set_landmark(Some(wheel_blocking(region, 16 << 10))),
             "removed" => map.set_landmark(None),
             _ => {}
         }
@@ -205,6 +217,9 @@ fn harbour_replay() {
     let out = file("SIMULATE_VISUAL_OUT_DIR");
     let scenery = harbour();
     let mut report = json!({"release":region.release_id(),"attribution":region.attribution(),"adapter":gpu.adapter.get_info().name,"near":NEAR.0,"far":FAR.0,"viewport":SIZE,"samples":60,"formats":{}});
+    if std::env::var_os("SIMULATE_LANDMARK_DIR").is_none() {
+        report["landmarks"] = json!(region.landmark_ids().collect::<Vec<_>>());
+    }
     let mut order = [BuildingFormat::Mvt, BuildingFormat::Mlt];
     if std::env::var_os("SIMULATE_MLT_FIRST").is_some() {
         order.reverse();
@@ -219,7 +234,7 @@ fn harbour_replay() {
         if region.select_format(&options).unwrap() != preferred {
             continue;
         }
-        let metrics = replay(&gpu, &out, || {
+        let metrics = replay(&region, &gpu, &out, || {
             region
                 .native_scenery(
                     gpu.clone(),

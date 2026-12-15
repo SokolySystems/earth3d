@@ -35,7 +35,14 @@ pub(crate) fn commands() -> [Command; 3] {
                 Arg::new("scope")
                     .long("scope")
                     .default_value("vector")
-                    .value_parser(["vector", "compact", "scenery", "detailed"]),
+                    .value_parser([
+                        "vector",
+                        "compact",
+                        "silhouette",
+                        "city",
+                        "scenery",
+                        "detailed",
+                    ]),
             )
             .arg(
                 Arg::new("pin")
@@ -77,6 +84,8 @@ pub(crate) fn scope(m: &ArgMatches) -> Result<MapScope, CliError> {
         Some("detailed") => MapScope::Detailed,
         Some("scenery") => MapScope::Scenery,
         Some("compact") => MapScope::Compact,
+        Some("silhouette") => MapScope::Silhouette,
+        Some("city") => MapScope::City,
         Some("vector") => MapScope::Vector,
         _ => return Err(CliError::Arg("unsupported map scope".into())),
     })

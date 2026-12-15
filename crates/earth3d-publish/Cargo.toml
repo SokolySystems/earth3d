@@ -24,6 +24,7 @@ time.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+earth3d-ingest.workspace = true
 pmtiles.workspace = true
 
 [lints]

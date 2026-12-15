@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Requires the signed helsinki-port compact subscription for simulate, the
-# harbour wheel's tiles/ directory and the photomesh replay's dem/ directory.
+# Use --installed for a signed city subscription or pass an authoring directory
+# alongside a compact subscription. Both modes need the harbour DEM.
 set -euo pipefail
 if [[ $# != 5 ]]; then
-    echo "Usage: $0 LIBRARY_ROOT TRUST_DIR WHEEL_TILES HARBOUR_DEM NEW_OUTPUT_DIR" >&2
+    echo "Usage: $0 LIBRARY_ROOT TRUST_DIR WHEEL_TILES|--installed HARBOUR_DEM NEW_OUTPUT_DIR" >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,7 +11,11 @@ export SIMULATE_EARTH3D_ROOT SIMULATE_EARTH3D_TRUST SIMULATE_VISUAL_OUT_DIR
 export SIMULATE_LANDMARK_DIR SIMULATE_HARBOUR_DEM
 SIMULATE_EARTH3D_ROOT=$(cd "$1" && pwd)
 SIMULATE_EARTH3D_TRUST=$(cd "$2" && pwd)
-SIMULATE_LANDMARK_DIR=$(cd "$3" && pwd)
+if [[ $3 == --installed ]]; then
+    unset SIMULATE_LANDMARK_DIR
+else
+    SIMULATE_LANDMARK_DIR=$(cd "$3" && pwd)
+fi
 SIMULATE_HARBOUR_DEM=$(cd "$4" && pwd)
 mkdir -- "$5"
 output=$(cd "$5" && pwd)

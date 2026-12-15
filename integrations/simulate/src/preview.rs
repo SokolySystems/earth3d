@@ -37,6 +37,15 @@ pub enum PreviewError {
     /// Publisher trust, subscription scope, or archive verification failed.
     #[error("earth3d subscription unavailable")]
     Subscription(#[from] PublishError),
+    /// Signed geometry is not usable by the application renderer.
+    #[error("cannot load landmark {id}")]
+    Landmark {
+        /// Published landmark slug.
+        id: String,
+        /// Decoder or GPU budget rejection.
+        #[source]
+        source: LandmarkError,
+    },
     /// The subscription cannot provide building extrusions.
     #[error("missing earth3d vector building layer for {0}")]
     Buildings(String),
@@ -137,6 +146,43 @@ impl Region {
             layer,
             source,
             otw_street_limit: None,
+        })
+    }
+
+    /// Visual landmarks available in this region, independent of the active building format.
+    pub fn landmark_ids(&self) -> impl Iterator<Item = &str> {
+        self.map.landmark_ids()
+    }
+
+    /// Prepare a signed visual landmark on a worker. The encoded read limit and the
+    /// per-view GPU allocation independently constrain refinement. Missing sites or
+    /// insufficient encoded bytes for the silhouette leave the base map visible.
+    ///
+    /// # Errors
+    ///
+    /// Reports invalid local bytes, unsupported geometry or a GPU allocation too small
+    /// for the silhouette. Never feed this scenery into simulation height queries.
+    pub fn landmark_blocking(
+        &self,
+        id: &str,
+        encoded_limit: u64,
+        buffer_limit: u64,
+        emission: impl Fn([u8; 3], [f32; 3]) -> [u8; 3],
+    ) -> Result<Option<Landmark>, PreviewError> {
+        let Some(asset) = self.map.landmark_blocking(id, encoded_limit)? else {
+            return Ok(None);
+        };
+        Landmark::decode(
+            &asset.tileset,
+            &asset.coarse,
+            asset.fine.as_deref(),
+            buffer_limit,
+            emission,
+        )
+        .map(Some)
+        .map_err(|source| PreviewError::Landmark {
+            id: id.to_owned(),
+            source,
         })
     }
 

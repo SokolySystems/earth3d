@@ -145,6 +145,8 @@ pub enum ArtifactKind {
     TerrainPmtiles,
     /// Raw 256 px JPEG orthoimagery tiles.
     ImageryPmtiles,
+    /// A local tileset index or instanced GLB of an authored visual landmark.
+    Landmark,
 }
 
 /// Provenance record for one upstream open dataset consumed during build.

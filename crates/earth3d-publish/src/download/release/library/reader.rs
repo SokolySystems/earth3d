@@ -1,10 +1,10 @@
 //! Keep the same open files from digest verification through the last tile read.
 
-use std::fs::File;
 use std::io::Seek;
 use std::path::PathBuf;
 #[cfg(not(unix))]
 use std::sync::Mutex;
+use std::{collections::BTreeMap, fs::File};
 
 use earth3d_core::ArtifactKind;
 
@@ -14,8 +14,9 @@ use crate::manifest::hash_reader_blocking;
 
 struct Object {
     kind: ArtifactKind,
-    description: archive::Description,
+    description: Option<archive::Description>,
     size: u64,
+    digest: String,
     path: PathBuf,
     #[cfg(unix)]
     file: File,
@@ -28,9 +29,69 @@ struct Object {
 pub struct OpenMap {
     map: VerifiedMap,
     files: Vec<Object>,
+    sites: BTreeMap<String, Site>,
+}
+
+#[derive(Default)]
+struct Site {
+    index: Option<usize>,
+    coarse: Option<usize>,
+    fine: Option<usize>,
+}
+
+/// Verified bytes from one local tileset. URIs are labels, never network requests.
+pub struct LandmarkData {
+    /// Signed placement and coarse error.
+    pub tileset: Vec<u8>,
+    /// Required silhouette.
+    pub coarse: Vec<u8>,
+    /// Optional close view, subject to selection and encoded byte budget.
+    pub fine: Option<Vec<u8>>,
 }
 
 impl OpenMap {
+    /// Installed landmark identifiers in stable order.
+    pub fn landmark_ids(&self) -> impl Iterator<Item = &str> {
+        self.sites.keys().map(String::as_str)
+    }
+
+    /// Read only the levels that fit the caller's encoded byte budget.
+    /// Absent sites and budgets below the silhouette return no landmark.
+    ///
+    /// # Errors
+    ///
+    /// Rejects short reads or changes to signed bytes.
+    pub fn landmark_blocking(
+        &self,
+        id: &str,
+        limit: u64,
+    ) -> Result<Option<LandmarkData>, PublishError> {
+        let Some(site) = self.sites.get(id) else {
+            return Ok(None);
+        };
+        let lookup = |index: Option<usize>| {
+            index
+                .and_then(|i| self.files.get(i))
+                .ok_or_else(|| reject(format!("missing landmark component for {id}")))
+        };
+        let index = lookup(site.index)?;
+        let coarse = lookup(site.coarse)?;
+        let required = index.size + coarse.size;
+        if required > limit {
+            return Ok(None);
+        }
+        let fine = site
+            .fine
+            .map(|i| lookup(Some(i)))
+            .transpose()?
+            .filter(|f| f.size <= limit - required);
+        Ok(Some(LandmarkData {
+            tileset: index.bytes_blocking()?,
+            coarse: coarse.bytes_blocking()?,
+            fine: fine.map(Object::bytes_blocking).transpose()?,
+        }))
+    }
+
     /// Signed metadata and grants for the open files.
     #[must_use]
     pub const fn verified(&self) -> &VerifiedMap {
@@ -49,7 +110,7 @@ impl OpenMap {
             .manifest
             .artifacts
             .iter()
-            .find(|art| art.path == name)
+            .find(|art| art.kind != ArtifactKind::Landmark && art.path == name)
             .map(|art| art.kind)
     }
 
@@ -59,7 +120,7 @@ impl OpenMap {
         self.files
             .iter()
             .find(|f| f.kind == kind)
-            .map(|f| f.description.profile)
+            .and_then(|f| Some(f.description.as_ref()?.profile))
     }
 
     /// Does this installed archive advertise a vector layer at the selected source zoom?
@@ -69,8 +130,8 @@ impl OpenMap {
         self.files
             .iter()
             .find(|f| f.kind == kind)
-            .is_some_and(|file| {
-                let desc = &file.description;
+            .and_then(|file| file.description.as_ref())
+            .is_some_and(|desc| {
                 (desc.profile.min_zoom..=desc.profile.max_zoom).contains(&zoom)
                     && desc
                         .layers
@@ -94,35 +155,53 @@ impl OpenMap {
         let object = self
             .files
             .iter()
-            .find(|f| f.kind == kind)
+            .find(|f| f.kind == kind && f.description.is_some())
             .ok_or_else(|| reject(format!("archive {kind:?} is not installed")))?;
+        object.range_blocking(offset, dst)
+    }
+}
+
+impl Object {
+    fn bytes_blocking(&self) -> Result<Vec<u8>, PublishError> {
+        let mut bytes = vec![0; self.size as usize];
+        self.range_blocking(0, &mut bytes)?;
+        if self.digest != super::super::digest(&bytes) {
+            return Err(reject(format!(
+                "invalid shared landmark {}",
+                self.path.display()
+            )));
+        }
+        Ok(bytes)
+    }
+
+    fn range_blocking(&self, offset: u64, dst: &mut [u8]) -> Result<(), PublishError> {
+        let kind = self.kind;
         if offset
             .checked_add(dst.len() as u64)
-            .is_none_or(|end| end > object.size)
+            .is_none_or(|end| end > self.size)
         {
             return Err(reject(format!(
                 "range exceeds {} bytes of {kind:?}",
-                object.size
+                self.size
             )));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
-            object
-                .file
+            self.file
                 .read_exact_at(dst, offset)
-                .map_err(|e| io(&object.path, e))
+                .map_err(|e| io(&self.path, e))
         }
         #[cfg(not(unix))]
         {
             use std::io::{Read, SeekFrom};
-            let mut file = object
+            let mut file = self
                 .file
                 .lock()
                 .map_err(|_| reject("poisoned archive cursor"))?;
             file.seek(SeekFrom::Start(offset))
-                .map_err(|e| io(&object.path, e))?;
-            file.read_exact(dst).map_err(|e| io(&object.path, e))
+                .map_err(|e| io(&self.path, e))?;
+            file.read_exact(dst).map_err(|e| io(&self.path, e))
         }
     }
 }
@@ -138,7 +217,23 @@ impl Library {
         let dir = self.slot_blocking(app, region)?;
         let map = installation::read_selection_blocking(&dir, &self.keys(region), region)?;
         let mut files = Vec::new();
-        for art in &map.manifest.artifacts {
+        let mut sites = BTreeMap::<String, Site>::new();
+        let mut indices = BTreeMap::new();
+        for (art, original) in map.manifest.artifacts.iter().zip(&map.original) {
+            if art.kind == ArtifactKind::Landmark {
+                let (id, part) = super::super::landmarks::parts(&original.path)
+                    .ok_or_else(|| reject("invalid landmark selection"))?;
+                let site = sites.entry(id.to_owned()).or_default();
+                let slot = match part {
+                    "tileset.json" => &mut site.index,
+                    "coarse.glb" => &mut site.coarse,
+                    _ => &mut site.fine,
+                };
+                *slot = Some(*indices.entry(&art.path).or_insert(files.len()));
+                if *slot != Some(files.len()) {
+                    continue;
+                }
+            }
             staging::validate_destination_blocking(&self.objects(), &art.path)?;
             let path = self.objects().join(&art.path);
             let mut file = File::open(&path).map_err(|e| io(&path, e))?;
@@ -152,6 +247,7 @@ impl Library {
                 kind: art.kind,
                 description,
                 size,
+                digest,
                 path,
                 #[cfg(unix)]
                 file,
@@ -159,6 +255,6 @@ impl Library {
                 file: Mutex::new(file),
             });
         }
-        Ok(OpenMap { map, files })
+        Ok(OpenMap { map, files, sites })
     }
 }

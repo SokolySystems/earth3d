@@ -54,10 +54,12 @@ pub(super) fn directories_blocking(path: &Path) -> Result<Vec<String>, PublishEr
 }
 
 fn digest_name(name: &str) -> bool {
-    name.strip_suffix(".pmtiles").is_some_and(|s| {
-        s.len() == 64
-            && s.bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    [".pmtiles", ".glb", ".tileset.json"].iter().any(|suffix| {
+        name.strip_suffix(suffix).is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
     })
 }
 

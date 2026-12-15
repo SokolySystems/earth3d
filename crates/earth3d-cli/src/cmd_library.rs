@@ -32,7 +32,14 @@ fn request(name: &'static str) -> Command {
             Arg::new("scope")
                 .long("scope")
                 .default_value("vector")
-                .value_parser(["vector", "compact", "scenery", "detailed"]),
+                .value_parser([
+                    "vector",
+                    "compact",
+                    "silhouette",
+                    "city",
+                    "scenery",
+                    "detailed",
+                ]),
         )
         .arg(publisher())
         .arg(
@@ -215,7 +222,7 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
             let map = lib.open_blocking(arg(a, "app")?, arg(a, "region")?)?;
             let info = map.verified();
             output_blocking(
-                &json!({"release_id": info.id(), "revision":info.revision(), "manifest":info.manifest(), "documents":map.documents()?}),
+                &json!({"release_id": info.id(), "revision":info.revision(), "manifest":info.manifest(), "landmarks":map.landmark_ids().collect::<Vec<_>>(), "documents":map.documents()?}),
             )
         }
         Some(("read", a)) => read_blocking(&lib, a),

@@ -50,6 +50,18 @@ pub(super) fn check_reader_blocking(
     file: &mut File,
     path: &Path,
     art: &ArtifactRecord,
+) -> Result<Option<Description>, PublishError> {
+    if art.kind == ArtifactKind::Landmark {
+        super::landmarks::check_blocking(file, path, art)?;
+        return Ok(None);
+    }
+    check_pmtiles_blocking(file, path, art).map(Some)
+}
+
+fn check_pmtiles_blocking(
+    file: &mut File,
+    path: &Path,
+    art: &ArtifactRecord,
 ) -> Result<Description, PublishError> {
     let io = |source| PublishError::Io {
         path: path.to_owned(),

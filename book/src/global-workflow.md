@@ -99,7 +99,7 @@ earth3d inspect --tz dist/<slug>/buildings.3tz
 
 ### Signed offline maps
 
-Use `sign-release` for generated MapLibre archives. Review the grants for **all inputs** to each layer before signing. The publisher supplies a policy like this one, replacing the placeholders with the SHA-256 of the exact `manifest.json` bytes and RFC 3339 timestamps.
+Use `sign-release` for generated MapLibre archives and authored instanced landmarks. Review the grants for **all inputs** to each layer before signing. The publisher supplies a policy like this one, replacing the placeholders with the SHA-256 of the exact `manifest.json` bytes and RFC 3339 timestamps.
 
 ```json
 {
@@ -116,6 +116,10 @@ Use `sign-release` for generated MapLibre archives. Review the grants for **all 
 ```
 
 Omitted uses are denied. The policy distinguishes `stream`, `cache`, `offline`, `redistribute`, `peer_share`, `derive` and `ml_use`. Peer distribution also requires `redistribute` and separate user consent. No sharing service starts during installation. External photomesh is outside this format.
+
+To include a locally authored landmark, run `pack-landmark --instances` with `--out-dir dist/example/landmarks/harbour-wheel` in a fresh build. Run `earth3d register-landmark --dist dist/example --id harbour-wheel --license "$LICENSE" --reference "$SOURCE" --credit "$CREDIT"` before signing. Use the resulting manifest hash in the policy. Grant `offline` separately for `landmarks/harbour-wheel/tileset.json`, `landmarks/harbour-wheel/coarse.glb` and optionally `landmarks/harbour-wheel/fine.glb`. Use the generated origin and specify the reviewed share-alike requirement for each file. Publish the authorized files at those exact paths.
+
+Use `--scope silhouette` for vectors with authorized coarse landmarks, `city` for vectors, MLT and all authorized landmark levels, or `detailed` to include terrain and imagery as well. The `vector`, `compact` and `scenery` scopes omit landmarks. In a native client, enumerate `OpenMap::landmark_ids()` and load by ID with `landmark_blocking(id, encoded_byte_limit)`. It returns only the coarse representation if fine detail is unselected or exceeds the remaining budget. Use the supplied buffers directly. The relative GLB names in the index are logical labels within the signed selection.
 
 Keep the Ed25519 PKCS#8 DER private key outside all published directories. Serve `release.json` alongside its authorized archives. Distribute local trust files through an independent trusted channel. For example, `keys/example.json` contains `{"region_id":"example","min_revision":1,"keys":["<raw public key hex>"]}`. Rotate by adding a second key, then remove retired keys. Increase the revision whenever the signed content changes.
 

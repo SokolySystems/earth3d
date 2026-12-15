@@ -17,7 +17,7 @@ use super::installation::{self, Installed, io};
 use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject, staging};
 
 pub use super::archive::ArchiveProfile;
-pub use reader::OpenMap;
+pub use reader::{LandmarkData, OpenMap};
 pub use storage::Storage;
 pub use update::{Plan, Source};
 
