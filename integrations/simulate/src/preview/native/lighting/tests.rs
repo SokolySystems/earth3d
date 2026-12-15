@@ -28,4 +28,8 @@ fn the_same_sun_moves_below_the_opposite_horizon() {
     assert!(noon.intensity < dusk.intensity && dusk.intensity < midnight.intensity);
     assert_eq!(midnight.polar, 180.0);
     assert_eq!(midnight.intensity, 0.96);
+    assert_eq!(
+        [noon.emission, dusk.emission, midnight.emission],
+        [0.0, 0.5, 1.0]
+    );
 }

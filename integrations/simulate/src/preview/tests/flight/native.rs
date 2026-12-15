@@ -138,8 +138,10 @@ fn run(
         samples.push(captured);
         first += phase.frames();
     }
-    drop(map);
     let stats = budget.stats();
+    let emission = (format == BuildingFormat::Mlt)
+        .then(|| compare_emission(&mut map, gpu, &samples, first, out));
+    drop(map);
     assert_eq!(stats.failed, 0);
     assert!(stats.peak_reads <= 2 && stats.peak_bytes <= budget.capacity_bytes() as usize);
     let warm_bytes: u64 = samples
@@ -154,9 +156,54 @@ fn run(
         .max()
         .unwrap();
     let report = json!({"warm_upload_bytes":warm_bytes,"warm_peak_upload_bytes":warm_peak,
-        "requested":format!("{requested:?}"),"selected":format!("{format:?}"),
+        "requested":format!("{requested:?}"),"selected":format!("{format:?}"),"emission":emission,
         "archive":summary(stats),"phases":samples.iter().map(|s|&s.data).collect::<Vec<_>>()});
     (samples, report)
+}
+
+// Keep the toggles outside the measured flight. Re-use the same loaded tiles
+// and sun directions so ground shading cannot masquerade as light from walls.
+fn compare_emission(
+    map: &mut NativeScenery,
+    gpu: &HostGpu,
+    lit: &[Sample],
+    mut first: u64,
+    out: &Path,
+) -> Value {
+    map.set_window_lights(false);
+    let mut report = json!({});
+    for i in [4, 5, 6] {
+        let phase = PHASES[i];
+        let ambient = sample(map, gpu, phase, first);
+        first += phase.frames();
+        image::save_buffer(
+            out.join(format!("ambient-{}.png", phase.name())),
+            &ambient.pixels,
+            640,
+            360,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        let brighter = lit[i]
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(ambient.pixels.as_chunks::<4>().0)
+            .filter(|(a, b)| {
+                a.iter()
+                    .zip(*b)
+                    .take(3)
+                    .any(|(x, y)| x.saturating_sub(*y) > 24)
+            })
+            .count();
+        report[phase.name()] = json!({"brighter_pixels":brighter, "ambient":ambient.data});
+    }
+    map.set_window_lights(true);
+    let again = sample(map, gpu, Phase::Night, first);
+    report["repeat_drift"] = json!(difference(&lit[6].pixels, &again.pixels));
+    report["repeat"] = again.data;
+    report
 }
 
 // Restrict the brightness comparison to visible buildings at the same pose.
@@ -242,11 +289,34 @@ fn native_building_comparison() {
     for field in ["mvt_visible", "mlt_visible"] {
         assert_eq!(comparisons[3][field], 0);
     }
+    let require_windows = std::env::var_os("SIMULATE_REQUIRE_WINDOWS").is_some();
     if mlt["selected"] == "Mlt" {
+        verify_emission(
+            &mlt["emission"],
+            require_windows,
+            ground["source"] == "pmtiles",
+        );
         verify_mesh_uploads(&mlt, ground["source"] == "pmtiles");
         assert!(comparisons[0]["different"].as_u64().unwrap() > 1000);
     } else {
+        assert!(!require_windows, "window test requires MLT");
         assert!(comparisons[0]["different"].as_u64().unwrap() < 1000);
+    }
+}
+
+fn verify_emission(report: &Value, required: bool, pinned: bool) {
+    let brighter = |phase: &str| report[phase]["brighter_pixels"].as_u64().unwrap();
+    if required {
+        assert!(brighter("night") > 1000 && brighter("night") > brighter("dusk"));
+        assert!(brighter("dusk") > 0);
+    }
+    if pinned {
+        assert_eq!(brighter("return"), 0);
+        assert_eq!(report["repeat_drift"], 0);
+        for stats in [&report["night"]["ambient"], &report["repeat"]] {
+            assert_eq!(stats["reads"], 0);
+            assert!(stats["upload_bytes"].as_u64().unwrap() < 1 << 20);
+        }
     }
 }
 

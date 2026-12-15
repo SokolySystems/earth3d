@@ -3,6 +3,7 @@
 
 mod grounding;
 mod lighting;
+mod windows;
 
 use super::*;
 use earth3d_publish::library::ArchiveProfile;
@@ -99,6 +100,7 @@ impl Region {
                 "id":"buildings-meshes","type":"mesh","source":"earth3d","source-layer":"landmarks",
                 "paint":{"mesh-color":["match",["get","part"],"roof",
                     ["to-color",["get","roof_rgb"],"#8a9199"],
+                    "wall", ["to-color",["concat",["get","facade_rgb"],["coalesce",["get","window_v1"],"ff"]], "#9aa4b2"],
                     ["to-color",["get","facade_rgb"],"#9aa4b2"]]}
             }),
             None,
@@ -145,7 +147,11 @@ impl Region {
             style,
             renderer,
             kernel,
-            plugins(format, pinned_dem.then(|| scenery.clone())),
+            plugins(
+                format,
+                pinned_dem.then(|| scenery.clone()),
+                self.map.verified().manifest().bounds,
+            ),
         )
         .map_err(|source| MapAdapterError::Assemble { source })?;
         map.set_atmosphere(true);
@@ -188,6 +194,7 @@ fn compatible_mesh(profile: &ArchiveProfile, limit: u64) -> bool {
 fn plugins(
     format: BuildingFormat,
     pinned_dem: Option<Arc<CatalogScenery>>,
+    bounds: [f64; 4],
 ) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
@@ -203,6 +210,7 @@ fn plugins(
         list.push(Box::new(maplibre::mesh::MeshPlugin::<
             DefaultVectorTransferables,
         >::default()));
+        list.push(Box::new(windows::Facades(bounds)));
     }
     list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
     list
@@ -224,6 +232,12 @@ impl NativeScenery {
     #[must_use]
     pub fn format(&self) -> BuildingFormat {
         self.format
+    }
+
+    /// Enable procedural lights on annotated MLT walls (enabled by default).
+    /// Switching them leaves ambient sunlight and ground shading unchanged.
+    pub fn set_window_lights(&mut self, enabled: bool) {
+        self.lighting.set_window_lights(enabled);
     }
 
     /// Set the simulator's sun and twilight ramp for terrain and buildings.

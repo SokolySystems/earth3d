@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A signed nyc-midtown vector or compact subscription must already exist for app simulate.
 # The benchmark renders from local files on the host GPU. Cargo may fetch build dependencies.
+# Set SIMULATE_REQUIRE_WINDOWS=1 to require visible emission from a window_v1 mesh pack.
 set -euo pipefail
 if [[ $# != 3 ]]; then
     echo "Usage: $0 LIBRARY_ROOT TRUST_DIR NEW_OUTPUT_DIR" >&2

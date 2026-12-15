@@ -4,6 +4,7 @@
 use super::{CelestialSkyInput, HeadlessMap, Style, json};
 use sim_maplibre::CelestialTwilight;
 
+pub(super) const EMISSION: &str = "earth3d-emission";
 const POSITION: &str = "earth3d-position";
 const INTENSITY: &str = "earth3d-intensity";
 
@@ -22,19 +23,30 @@ pub(super) fn configure(style: &mut Style) -> Result<(), serde_json::Error> {
 pub(super) struct Buildings {
     sky: Option<([f64; 3], CelestialTwilight)>,
     last: Option<Light>,
+    windows_disabled: bool,
 }
 
 impl Buildings {
+    pub(super) fn set_window_lights(&mut self, enabled: bool) {
+        self.windows_disabled = !enabled;
+    }
+
     pub(super) fn set_sky(&mut self, sky: &CelestialSkyInput<'_>) {
         self.sky = Some((sky.sun_direction_ecef.normalize().to_array(), sky.twilight));
     }
 
     pub(super) fn apply(&mut self, map: &mut HeadlessMap, latitude: f64, longitude: f64) {
         let Some((sun, band)) = self.sky else { return };
-        let light = local_light(latitude, longitude, sun, band);
+        let mut light = local_light(latitude, longitude, sun, band);
+        if self.windows_disabled {
+            light.emission = 0.0;
+        }
         if self.last != Some(light) {
             map.set_global_state(POSITION, json!([1.0, light.azimuth, light.polar]));
             map.set_global_state(INTENSITY, json!(light.intensity));
+            if self.last.is_none_or(|last| last.emission != light.emission) {
+                map.set_global_state(EMISSION, json!(light.emission));
+            }
             self.last = Some(light);
         }
     }
@@ -45,6 +57,7 @@ struct Light {
     azimuth: f64,
     polar: f64,
     intensity: f64,
+    emission: f64,
 }
 
 fn local_light(lat: f64, lon: f64, [x, y, z]: [f64; 3], band: CelestialTwilight) -> Light {
@@ -63,6 +76,7 @@ fn local_light(lat: f64, lon: f64, [x, y, z]: [f64; 3], band: CelestialTwilight)
     let ambient = f64::from(band.night_brightness);
     let quantize = |v: f64| (v * 4.0).round() / 4.0;
     Light {
+        emission: ((1.0 - daylight) * 1024.0).round() / 1024.0,
         azimuth: quantize(180.0 + east.atan2(north).to_degrees()),
         polar: quantize(180.0 - daylight * (90.0 + elevation)),
         intensity: (1000.0 * (1.0 - 0.5 * (ambient + (1.0 - ambient) * daylight))).round() / 1000.0,
