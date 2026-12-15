@@ -43,7 +43,8 @@ fn capture(
     let mut report = json!({});
     let clear = SceneWeather::default();
     let mut frames = std::collections::BTreeMap::new();
-    for (i, (id, light, weather)) in [
+    let mut tick = 0;
+    for (id, light, weather) in [
         ("cold", Phase::Cold, clear),
         ("noon", Phase::Cold, clear),
         ("dusk", Phase::Dusk, clear),
@@ -55,10 +56,7 @@ fn capture(
         ("rain", Phase::Night, conditions(4500., 18.)),
         ("return", Phase::Night, clear),
         ("reload", Phase::Night, clear),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
         if id == "reload" {
             drop(map);
             map = create();
@@ -67,7 +65,11 @@ fn capture(
             .unwrap();
         map.set_window_lights(!matches!(id, "no-windows" | "dusk-unlit"));
         map.set_street_lights(!matches!(id, "no-streets" | "dusk-unlit"));
-        let sample = air::observe(&mut map, gpu, weather, i as u64 * 60, |ns| pose.eye(ns));
+        let mut sample = air::observe(&mut map, gpu, weather, tick, |ns| pose.eye(ns));
+        tick += 60;
+        if matches!(id, "cold" | "reload") {
+            tick = settle(&mut map, gpu, pose, tick, &mut sample);
+        }
         image::save_buffer(
             out.join(format!("{label}-{id}.png")),
             &sample.pixels,
@@ -95,6 +97,53 @@ fn capture(
     (report, frames.remove("night").unwrap())
 }
 
+// Keep the fixed first-second timings even when a decoder is still busy.
+// Daylight and reload comparisons require complete geometry on both sides.
+fn settle(
+    map: &mut NativeScenery,
+    gpu: &HostGpu,
+    pose: Pose,
+    first: u64,
+    sample: &mut Sample,
+) -> u64 {
+    let before = map.read_stats();
+    let start = Instant::now();
+    let mut peak = 0;
+    let mut uploads = 0_u64;
+    for tick in first..first + 240 {
+        let ns = tick * 1_000_000_000 / 60;
+        if !map
+            .render_if_needed(
+                Duration::from_nanos(ns),
+                pose.eye(ns),
+                None,
+                Duration::from_millis(100),
+            )
+            .unwrap()
+        {
+            let after = map.read_stats();
+            assert_eq!(after.failed, 0);
+            let bytes = after.bytes.wrapping_sub(before.bytes);
+            sample.data["settling"] = json!({
+                "frames":tick-first,"us":start.elapsed().as_micros(),
+                "reads":after.reads.wrapping_sub(before.reads), "bytes":bytes,
+                "uploads":uploads, "peak_frame_upload_bytes":peak,
+            });
+            sample.data["through_idle_bytes"] =
+                json!(sample.data["bytes"].as_u64().unwrap() + bytes);
+            sample.pixels = map.read_rgba_blocking().unwrap();
+            return tick.wrapping_add(1);
+        }
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let bytes = map.frame_stats().upload_bytes;
+        uploads = uploads.saturating_add(bytes);
+        peak = peak.max(bytes);
+    }
+    panic!("city still loading after four additional simulated seconds")
+}
+
 fn verify_city(metrics: &Value) {
     let n = |key: &str| metrics["changed_pixels"][key].as_u64().unwrap();
     for id in [
@@ -111,6 +160,7 @@ fn verify_city(metrics: &Value) {
     assert_eq!(n("weather_drift"), 0, "{metrics}");
     assert!(n("reload_drift") < 1000, "{metrics}");
     for phase in [
+        "noon",
         "dusk",
         "dusk-unlit",
         "night",
@@ -122,6 +172,10 @@ fn verify_city(metrics: &Value) {
     ] {
         assert_eq!(metrics[phase]["reads"], 0, "{metrics}");
     }
+    assert_eq!(
+        metrics["cold"]["through_idle_bytes"],
+        metrics["reload"]["through_idle_bytes"]
+    );
     for phase in ["cold", "reload"] {
         assert!(metrics[phase]["bytes"].as_u64().unwrap() > 0, "{metrics}");
     }
