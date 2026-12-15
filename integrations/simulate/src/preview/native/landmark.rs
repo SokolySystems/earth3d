@@ -1,0 +1,289 @@
+//! Optional application-owned scenery in the native visual slot.
+mod decode;
+mod gpu;
+#[cfg(test)]
+mod tests;
+
+use super::{ConformalFrameStamp, HeadlessEnvironment, Plugin};
+use glam::{DMat4, DVec3};
+use maplibre::{
+    context::MapContext,
+    kernel::Kernel,
+    plugin::PluginError,
+    render::{PassDrawHooks, PassHookPoint, Renderer},
+    schedule::{RenderStageLabel, Schedule},
+    tcs::world::World,
+};
+use sim_geo::Geodetic;
+use sim_maplibre::{anchor_enu_from_local_enu, clip_from_anchor_enu, local_enu_from_geodetic};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+/// Failures preparing the application-supplied static landmark profile.
+#[derive(Debug, thiserror::Error)]
+pub enum LandmarkError {
+    /// Invalid binary glTF container.
+    #[error("invalid landmark GLB")]
+    Binary(#[from] gltf::Error),
+    /// Invalid JSON data.
+    #[error("invalid landmark metadata")]
+    Metadata(#[from] serde_json::Error),
+    /// Only local pack-landmark pairs with GPU instancing are supported.
+    #[error("expected an earth3d instanced landmark with aligned Y-up LODs")]
+    Profile,
+    /// Even the coarse geometry exceeds the host allocation.
+    #[error("landmark requires at least {needed} buffer bytes, available {available}")]
+    Budget {
+        /// Coarse geometry and lighting uniform bytes.
+        needed: u64,
+        /// Host-provided allocation.
+        available: u64,
+    },
+}
+
+struct Level {
+    data: Vec<u8>,
+    batches: Vec<decode::Batch>,
+    triangles: u64,
+}
+
+/// Prevalidated two-level local layer. Buffers are shared on the CPU across camera views.
+#[derive(Clone)]
+pub struct Landmark(Arc<Asset>);
+
+struct Asset {
+    origin: Geodetic,
+    from_ecef: glam::DMat3,
+    center: DVec3,
+    radius: f64,
+    error: f64,
+    coarse: Level,
+    fine: Option<Level>,
+}
+
+impl Landmark {
+    /// Decode trusted application assets from `pack-landmark --instances` without resolving
+    /// any URIs. The anchor height uses the simulator's MSL datum. Map linear base RGB8 and local Y-up part offset
+    /// to linear night emission RGB8 with the same palette for both LODs. Reserve a
+    /// geometry and uniform buffer budget per view. Fine detail is optional.
+    pub fn decode(
+        tileset: &[u8],
+        coarse: &[u8],
+        fine: Option<&[u8]>,
+        buffer_limit: u64,
+        emission: impl Fn([u8; 3], [f32; 3]) -> [u8; 3],
+    ) -> Result<Self, LandmarkError> {
+        let (origin, center, radius, error) = anchor(tileset)?;
+        let uniform = std::mem::size_of::<Params>() as u64;
+        let coarse = decode::level(coarse, uniform, buffer_limit, &emission)?;
+        let reserved = uniform + coarse.data.len() as u64;
+        let fine = match fine.map(|bytes| decode::level(bytes, reserved, buffer_limit, &emission)) {
+            None | Some(Err(LandmarkError::Budget { .. })) => None,
+            Some(result) => Some(result?),
+        };
+        if fine
+            .as_ref()
+            .is_some_and(|lod| lod.triangles <= coarse.triangles)
+        {
+            return Err(LandmarkError::Profile);
+        }
+        let enu = earth3d_core::enu_to_ecef_matrix(origin.lon_deg(), origin.lat_deg(), 0.);
+        let from_ecef = glam::DMat3::from_mat4(DMat4::from_cols_array(&enu)).transpose();
+        Ok(Self(Arc::new(Asset {
+            from_ecef,
+            origin,
+            center,
+            radius,
+            error,
+            coarse,
+            fine,
+        })))
+    }
+}
+
+fn anchor(bytes: &[u8]) -> Result<(Geodetic, DVec3, f64, f64), LandmarkError> {
+    let bad = LandmarkError::Profile;
+    if bytes.len() > 65536 {
+        return Err(bad);
+    }
+    let doc: serde_json::Value = serde_json::from_slice(bytes)?;
+    let root = doc.get("root").ok_or(LandmarkError::Profile)?;
+    let required = |path: &str| root.pointer(path).ok_or(LandmarkError::Profile);
+    let [x, y, z, r]: [f64; 4] =
+        serde_json::from_value(required("/boundingVolume/sphere")?.clone())?;
+    let error = required("/geometricError")?
+        .as_f64()
+        .ok_or(LandmarkError::Profile)?;
+    if doc
+        .pointer("/asset/version")
+        .and_then(serde_json::Value::as_str)
+        != Some("1.1")
+        || doc
+            .pointer("/asset/gltfUpAxis")
+            .and_then(serde_json::Value::as_str)
+            != Some("Y")
+        || root
+            .get("children")
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(|nodes| nodes.len() != 1)
+        || DVec3::new(x, y, z).length() > 20000.0
+        || r <= 0.0
+        || r > 20000.0
+        || error <= 0.0
+        || required("/refine")? != "REPLACE"
+        || required("/content/uri")? != "coarse.glb"
+        || required("/children/0/content/uri")? != "fine.glb"
+        || required("/children/0/geometricError")?.as_f64() != Some(0.)
+        || required("/children/0/boundingVolume")? != required("/boundingVolume")?
+        || root.pointer("/children/0/transform").is_some()
+    {
+        return Err(bad);
+    }
+    let m: [f64; 16] = serde_json::from_value(required("/transform")?.clone())?;
+    let mat = DMat4::from_cols_array(&m);
+    let lat = mat.z_axis.z.clamp(-1., 1.).asin().to_degrees();
+    let lon = (-mat.x_axis.x).atan2(mat.x_axis.y).to_degrees();
+    let zero = DVec3::from_array(earth3d_core::geodetic_to_ecef(lon, lat, 0.));
+    let altitude = (mat.w_axis.truncate() - zero).dot(mat.z_axis.truncate());
+    let reference = earth3d_core::enu_to_ecef_matrix(lon, lat, altitude);
+    if !altitude.is_finite()
+        || altitude.abs() > 100_000.
+        || !mat.abs_diff_eq(DMat4::from_cols_array(&reference), 0.00001)
+    {
+        return Err(bad);
+    }
+    Ok((
+        Geodetic::from_degrees(lat, lon, altitude),
+        DVec3::new(x, y, z),
+        r,
+        error,
+    ))
+}
+
+/// Geometry issued through the MapLibre pass and buffer traffic for the latest frame.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct LandmarkStats {
+    /// Active fine representation.
+    pub fine: bool,
+    /// Instanced draw calls.
+    pub draws: u32,
+    /// Triangles including repeated instances.
+    pub triangles: u64,
+    /// Allocated geometry and uniform bytes, including cached inactive detail.
+    pub resident_bytes: u64,
+    /// New geometry and uniform writes this frame.
+    pub upload_bytes: u64,
+}
+
+type Params = [f32; 24];
+
+#[derive(Default, Clone)]
+pub(super) struct Layer {
+    pub(super) asset: Option<Landmark>,
+    pub(super) lights_off: bool,
+    height: u32,
+    frame: Rc<RefCell<Option<Frame>>>,
+}
+
+struct Frame {
+    asset: Landmark,
+    params: Option<Params>,
+    error_px: f64,
+}
+
+impl Layer {
+    pub(super) fn new(height: u32) -> Self {
+        Self {
+            height,
+            ..Self::default()
+        }
+    }
+    pub(super) fn update(&self, eye: &ConformalFrameStamp, daylight: f32, sun: DVec3) {
+        self.frame.replace(self.asset.as_ref().map(|asset| {
+            let site = &asset.0;
+            let mut frame = Frame {
+                asset: asset.clone(),
+                params: None,
+                error_px: 0.,
+            };
+            let Some(offset) = local_enu_from_geodetic(eye, &site.origin, 0.) else {
+                return frame;
+            };
+            let basis = anchor_enu_from_local_enu(
+                eye,
+                site.origin.lat_rad.to_degrees(),
+                site.origin.lon_rad.to_degrees(),
+            );
+            let center = offset + basis * site.center;
+            let projection = clip_from_anchor_enu(eye);
+            let m = projection * DMat4::from_translation(offset) * DMat4::from_mat3(basis);
+            let clip = projection * center.extend(1.);
+            let f = eye.external_view.frustum;
+            // EyeFrustum stores tangents, both positive for a symmetric eye.
+            let focal = f64::from(self.height) / (f.top + f.bottom);
+            let diameter = 2. * site.radius * focal / clip.w.max(f.near);
+            if !focal.is_finite()
+                || focal <= 0.0
+                || clip.w + site.radius < f.near
+                || diameter < 1.
+                || clip.w - site.radius > f.far
+                || [0, 1].into_iter().any(|i| {
+                    projection.row(i).dot(center.extend(1.)).abs()
+                        > clip.w + site.radius * (projection.row(i).truncate().length() + 1.)
+                })
+            {
+                return frame;
+            }
+            frame.error_px = site.error * focal / (clip.w - site.radius).max(f.near);
+            let dir = (site.from_ecef * sun).normalize_or(DVec3::Z);
+            let mut params = [0.; 24];
+            let (matrix, light) = params.split_at_mut(16);
+            matrix.copy_from_slice(&m.as_mat4().to_cols_array());
+            light.copy_from_slice(&[
+                dir.x as f32,
+                dir.y as f32,
+                dir.z as f32,
+                daylight,
+                if self.lights_off { 0. } else { 1. - daylight },
+                0.,
+                0.,
+                0.,
+            ]);
+            frame.params = Some(params);
+            frame
+        }));
+    }
+}
+
+impl Plugin<HeadlessEnvironment> for Layer {
+    fn build(
+        &self,
+        schedule: &mut Schedule,
+        _: Rc<Kernel<HeadlessEnvironment>>,
+        world: &mut World,
+        _: &mut Renderer,
+    ) -> Result<(), PluginError> {
+        world.resources.insert(gpu::State::default());
+        let frame = self.frame.clone();
+        schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
+            if let Some(state) = ctx.world.resources.get_mut::<gpu::State>() {
+                state.prepare(&ctx.renderer, frame.borrow().as_ref());
+            }
+            Ok(())
+        })?;
+        if world.resources.get::<PassDrawHooks>().is_none() {
+            world.resources.insert(PassDrawHooks::new());
+        }
+        if let Some(hooks) = world.resources.get_mut::<PassDrawHooks>() {
+            hooks.register_conditional(PassHookPoint::TranslucentPassEnd, gpu::visible, gpu::draw);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn stats(ctx: &MapContext) -> LandmarkStats {
+    ctx.world
+        .resources
+        .get::<gpu::State>()
+        .map(|s| s.stats)
+        .unwrap_or_default()
+}

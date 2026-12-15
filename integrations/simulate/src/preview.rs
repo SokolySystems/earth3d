@@ -24,7 +24,9 @@ pub use ground::{Ground, GroundError};
 mod weather;
 pub use weather::SceneWeather;
 mod native;
-pub use native::{BuildingFormat, NativeOptions, NativeScenery};
+pub use native::{
+    BuildingFormat, Landmark, LandmarkError, LandmarkStats, NativeOptions, NativeScenery,
+};
 
 #[cfg(test)]
 mod tests;

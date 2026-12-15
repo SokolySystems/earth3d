@@ -3,6 +3,8 @@
 
 mod air;
 mod grounding;
+mod landmark;
+pub use landmark::{Landmark, LandmarkError, LandmarkStats};
 pub(super) mod lighting;
 mod streets;
 mod windows;
@@ -175,6 +177,7 @@ impl Region {
             .profile(earth3d_core::ArtifactKind::TerrainPmtiles)
             .is_some();
         let air = air::Air::default();
+        let landmark = landmark::Layer::new(height);
         let mut map = HeadlessMap::new(
             style,
             renderer,
@@ -186,6 +189,7 @@ impl Region {
                 self.has_vector_windows(),
                 streets != streets::Source::Disabled,
                 air.clone(),
+                landmark.clone(),
             ),
         )
         .map_err(|source| MapAdapterError::Assemble { source })?;
@@ -205,6 +209,7 @@ impl Region {
             slot,
             lighting: lighting::Buildings::default(),
             air,
+            landmark,
             format,
             budget,
         })
@@ -234,6 +239,7 @@ fn plugins(
     vector_windows: bool,
     streets: bool,
     air: air::Air,
+    landmark: landmark::Layer,
 ) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
@@ -257,6 +263,7 @@ fn plugins(
         }));
     }
     list.push(Box::new(TerrainPlugin::<DefaultDemTransferables>::default()));
+    list.push(Box::new(landmark));
     list.push(Box::new(air));
     list
 }
@@ -269,6 +276,7 @@ pub struct NativeScenery {
     slot: ViewSlotId,
     lighting: lighting::Buildings,
     air: air::Air,
+    landmark: landmark::Layer,
     format: BuildingFormat,
     budget: ReadBudget,
 }
@@ -278,6 +286,22 @@ impl NativeScenery {
     #[must_use]
     pub fn format(&self) -> BuildingFormat {
         self.format
+    }
+
+    /// Bind a trusted application-owned landmark. Passing None frees its buffers on
+    /// the next frame. This never grants a map subscription access to local paths.
+    pub fn set_landmark(&mut self, site: Option<Landmark>) {
+        self.landmark.asset = site;
+    }
+
+    /// Control landmark emission independently of windows, roads and sunlight.
+    pub fn set_landmark_lights(&mut self, enabled: bool) {
+        self.landmark.lights_off = !enabled;
+    }
+
+    /// Resource use of the optional landmark on the last rendered frame.
+    pub fn landmark_stats(&self) -> LandmarkStats {
+        landmark::stats(self.map.context())
     }
 
     /// Enable procedural lights on annotated MVT or MLT walls (enabled by default).
@@ -326,6 +350,7 @@ impl NativeScenery {
         let daylight = self
             .lighting
             .apply(&mut self.map, anchor.latitude, anchor.longitude);
+        self.landmark.update(&eye, daylight, self.lighting.sun());
         // The scene depth attachment may be discarded unless a consumer requests it.
         let depth = self.air.update(&eye, daylight);
         self.map

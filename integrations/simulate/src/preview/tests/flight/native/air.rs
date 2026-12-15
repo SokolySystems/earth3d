@@ -12,6 +12,7 @@ pub(super) fn observe(
     let before = map.read_stats();
     let mut times = vec![];
     let mut upload = 0_u64;
+    let mut site_bytes = 0_u64;
     let mut peak_upload = 0;
     let mut peak = 0;
     for i in 0..60 {
@@ -27,6 +28,7 @@ pub(super) fn observe(
         times.push(start.elapsed().as_micros());
         let stats = map.frame_stats();
         upload = upload.saturating_add(stats.upload_bytes);
+        site_bytes = site_bytes.saturating_add(map.landmark_stats().upload_bytes);
         peak = peak.max(stats.draws);
         peak_upload = peak_upload.max(stats.upload_bytes);
     }
@@ -36,7 +38,7 @@ pub(super) fn observe(
     assert_eq!(after.failed, 0);
     Sample {
         pixels: map.read_rgba_blocking().unwrap(),
-        data: json!({"first_us":first_us,"p50_us":times[29],"p95_us":times[56],"max_us":times[59], "over_60hz":times.iter().filter(|t| **t>16_666).count(),"peak_draws":peak,"uploads":upload,"peak_frame_upload_bytes":peak_upload,
+        data: json!({"first_us":first_us,"p50_us":times[29],"p95_us":times[56],"max_us":times[59], "over_60hz":times.iter().filter(|t| **t>16_666).count(),"peak_draws":peak,"uploads":upload,"landmark_upload_bytes":site_bytes,"peak_frame_upload_bytes":peak_upload,
         "reads":after.reads.wrapping_sub(before.reads),"bytes":after.bytes.wrapping_sub(before.bytes)}),
     }
 }

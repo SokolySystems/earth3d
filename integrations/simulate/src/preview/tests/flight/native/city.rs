@@ -5,10 +5,10 @@ use super::*;
 const SIZE: [u32; 2] = [1280, 720];
 
 #[derive(Clone, Copy)]
-struct Pose([f64; 5]);
+pub(super) struct Pose(pub(super) [f64; 5]);
 
 impl Pose {
-    fn eye(self, ns: u64) -> ConformalFrameStamp {
+    pub(super) fn eye(self, ns: u64) -> ConformalFrameStamp {
         let [lat, lon, msl, heading, pitch] = self.0;
         let undulation = egm96_undulation_m(lat.to_radians(), lon.to_radians());
         let geo = Geodetic::from_degrees(lat, lon, msl + undulation);

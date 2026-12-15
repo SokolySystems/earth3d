@@ -28,6 +28,11 @@ pub(super) struct Buildings {
 }
 
 impl Buildings {
+    pub(super) fn sun(&self) -> glam::DVec3 {
+        self.sky
+            .map_or(glam::DVec3::ZERO, |(sun, _)| glam::DVec3::from_array(sun))
+    }
+
     pub(super) fn set_window_lights(&mut self, enabled: bool) {
         self.windows_disabled = !enabled;
     }
