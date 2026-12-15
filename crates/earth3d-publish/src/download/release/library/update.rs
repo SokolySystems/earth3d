@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::super::super::download_url;
 use super::super::{VerifiedMap, archive, hash_file_sha256};
+use super::ranges::Ranges;
 use super::{
     Library, MapScope, PublishError, create_dir_blocking, encode,
     installation::{Active, Admission, Receipt, check_revision_blocking, fetch_release_blocking},
@@ -35,6 +36,8 @@ pub struct Plan {
     pub reused_bytes: u64,
     /// Missing or damaged archive bytes.
     pub transfer_bytes: u64,
+    /// Extra space needed to assemble new objects, including locally copied chunks.
+    pub additional_bytes: u64,
     /// Conservative peak including older versions and replacement staging.
     pub peak_bytes: u64,
     /// Current library-wide limit.
@@ -45,18 +48,30 @@ impl Plan {
     /// A pure reference change needs no additional archive space.
     #[must_use]
     pub fn fits(&self) -> bool {
-        self.transfer_bytes == 0
+        (self.additional_bytes == 0 && self.transfer_bytes == 0)
             || self
                 .quota_bytes
                 .is_none_or(|limit| self.peak_bytes <= limit)
     }
 }
 
+/// Result of one bounded download. Only a complete transfer activates the subscription.
+#[derive(Debug, Serialize)]
+pub struct Progress {
+    /// Forecast at the beginning of this call.
+    pub plan: Plan,
+    /// Newly fetched archive payload. Excludes release metadata and protocol overhead.
+    pub transferred_bytes: u64,
+    /// Size of the next indivisible range or whole object in transfer order.
+    /// None means that all archives have been verified and the selection activated.
+    pub next_bytes: Option<u64>,
+}
+
 struct Update {
     receipt: Receipt,
     verified: VerifiedMap,
     publisher: Option<String>,
-    missing: Vec<usize>,
+    missing: Vec<(usize, Option<Ranges>)>,
     plan: Plan,
 }
 
@@ -94,44 +109,31 @@ impl Library {
             receipt.verify_blocking(region, &self.keys(region), Admission::Update(None))?;
         check_revision_blocking(&slot, &verified)?;
         let (stored, quota_bytes) = self.budget_blocking()?;
-        let mut plan = Plan {
+        let plan = Plan {
             revision: verified.revision(),
             release_id: verified.id().to_owned(),
             selected_bytes: 0,
             reused_bytes: 0,
             transfer_bytes: 0,
+            additional_bytes: 0,
             peak_bytes: stored,
             quota_bytes,
         };
-        let objects = self.objects();
-        let mut missing = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for (i, art) in verified.manifest.artifacts.iter().enumerate() {
-            if !seen.insert(&art.path) {
-                continue;
-            }
-            staging::validate_destination_blocking(&objects, &art.path)?;
-            let path = objects.join(&art.path);
-            plan.selected_bytes = add(plan.selected_bytes, art.size_bytes)?;
-            if path.try_exists().map_err(|e| io(&path, e))? {
-                let (size, digest) = hash_file_sha256(&path)?;
-                if size == art.size_bytes && digest == art.sha256_hex {
-                    archive::check_blocking(&objects, art)?;
-                    plan.reused_bytes = add(plan.reused_bytes, size)?;
-                    continue;
-                }
-            }
-            plan.transfer_bytes = add(plan.transfer_bytes, art.size_bytes)?;
-            missing.push(i);
-        }
-        plan.peak_bytes = add(plan.peak_bytes, plan.transfer_bytes)?;
-        Ok(Update {
+        // A revoked or unavailable prior selection is never needed for a clean install.
+        let previous = if verified.chunks.is_empty() {
+            None
+        } else {
+            super::installation::read_selection_blocking(&slot, &self.keys(region), region).ok()
+        };
+        let mut update = Update {
             receipt,
             verified,
             publisher,
-            missing,
+            missing: Vec::new(),
             plan,
-        })
+        };
+        update.inspect_blocking(&self.objects(), previous.as_ref())?;
+        Ok(update)
     }
 
     /// Verify release metadata and estimate additional disk and network bytes
@@ -164,6 +166,28 @@ impl Library {
         scope: MapScope,
         source: Source<'_>,
     ) -> Result<Plan, PublishError> {
+        let progress = self.sync_limited_blocking(app, region, scope, source, u64::MAX)?;
+        if progress.next_bytes.is_some() {
+            return Err(reject("archive transfer exceeded representable size"));
+        }
+        Ok(progress.plan)
+    }
+
+    /// Fetch at most `limit` archive payload bytes and pause before the next
+    /// indivisible range. Repeat with the same selection to resume. The signed
+    /// release is rechecked each time and is outside the payload allowance.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::sync_blocking`]. Verified ranges survive network errors.
+    pub fn sync_limited_blocking(
+        &self,
+        app: &str,
+        region: &str,
+        scope: MapScope,
+        source: Source<'_>,
+        limit: u64,
+    ) -> Result<Progress, PublishError> {
         let slot = self.slot_blocking(app, region)?;
         let _writer = self.writer_blocking()?;
         let update = self.prepare_blocking(app, region, scope, source)?;
@@ -175,7 +199,15 @@ impl Library {
         }
         let objects = self.objects();
         create_dir_blocking(&objects)?;
-        update.fetch_blocking(&objects)?;
+        let mut remaining = limit;
+        let next_bytes = update.fetch_blocking(&objects, &mut remaining)?;
+        if next_bytes.is_some() {
+            return Ok(Progress {
+                plan: update.plan,
+                transferred_bytes: limit - remaining,
+                next_bytes,
+            });
+        }
         update
             .receipt
             .verify_blocking(region, &self.keys(region), Admission::Update(None))?;
@@ -185,13 +217,63 @@ impl Library {
         })?;
         create_dir_blocking(&slot)?;
         staging::write_record_blocking(&slot, "manifest.json", record.as_bytes())?;
-        Ok(update.plan)
+        Ok(Progress {
+            plan: update.plan,
+            transferred_bytes: limit - remaining,
+            next_bytes,
+        })
     }
 }
 
 impl Update {
-    fn fetch_blocking(&self, objects: &Path) -> Result<(), PublishError> {
-        for &index in &self.missing {
+    fn inspect_blocking(
+        &mut self,
+        objects: &Path,
+        previous: Option<&VerifiedMap>,
+    ) -> Result<(), PublishError> {
+        let mut seen = std::collections::BTreeSet::new();
+        let plan = &mut self.plan;
+        for (i, art) in self.verified.manifest.artifacts.iter().enumerate() {
+            if !seen.insert(&art.path) {
+                continue;
+            }
+            staging::validate_destination_blocking(objects, &art.path)?;
+            let path = objects.join(&art.path);
+            plan.selected_bytes = add(plan.selected_bytes, art.size_bytes)?;
+            if path.try_exists().map_err(|e| io(&path, e))? {
+                let (size, digest) = hash_file_sha256(&path)?;
+                if size == art.size_bytes && digest == art.sha256_hex {
+                    archive::check_blocking(objects, art)?;
+                    plan.reused_bytes = add(plan.reused_bytes, size)?;
+                    continue;
+                }
+            }
+            let ranges = if let Some(hashes) = self.verified.chunks.get(&art.sha256_hex)
+                && art.kind != earth3d_core::ArtifactKind::Landmark
+            {
+                let old = previous
+                    .and_then(|map| map.manifest.artifacts.iter().find(|a| a.kind == art.kind));
+                Some(Ranges::inspect_blocking(objects, art, hashes, old)?)
+            } else {
+                None
+            };
+            let transfer = ranges.as_ref().map_or(art.size_bytes, |r| r.transfer);
+            let extra = ranges.as_ref().map_or(art.size_bytes, |r| r.additional);
+            plan.reused_bytes = add(plan.reused_bytes, art.size_bytes - transfer)?;
+            plan.transfer_bytes = add(plan.transfer_bytes, transfer)?;
+            plan.additional_bytes = add(plan.additional_bytes, extra)?;
+            self.missing.push((i, ranges));
+        }
+        plan.peak_bytes = add(plan.peak_bytes, plan.additional_bytes)?;
+        Ok(())
+    }
+
+    fn fetch_blocking(
+        &self,
+        objects: &Path,
+        remaining: &mut u64,
+    ) -> Result<Option<u64>, PublishError> {
+        for (index, ranges) in &self.missing {
             let root = self
                 .publisher
                 .as_deref()
@@ -199,15 +281,25 @@ impl Update {
             let (source, local) = self
                 .verified
                 .original
-                .get(index)
-                .zip(self.verified.manifest.artifacts.get(index))
+                .get(*index)
+                .zip(self.verified.manifest.artifacts.get(*index))
                 .ok_or_else(|| reject("missing planned archive"))?;
             let url = download_url(root, &source.path)?;
+            if let Some(ranges) = ranges {
+                if let Some(next) = ranges.fetch_blocking(objects, local, &url, remaining)? {
+                    return Ok(Some(next));
+                }
+                continue;
+            }
+            if *remaining < local.size_bytes {
+                return Ok(Some(local.size_bytes));
+            }
             let staged = staging::stage_artifact_blocking(local, &url, objects)?;
+            *remaining -= local.size_bytes;
             staging::install_blocking(staged, &objects.join(&local.path))?;
             archive::check_blocking(objects, local)?;
         }
-        Ok(())
+        Ok(None)
     }
 }
 

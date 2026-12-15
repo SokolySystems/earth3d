@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgGroup, ArgMatches, Command};
 use earth3d_core::ArtifactKind;
-use earth3d_publish::library::{Library, Source};
+use earth3d_publish::{
+    download::release::MapScope,
+    library::{Library, Source},
+};
 use serde_json::json;
 
 use crate::{CliError, cmd_release::output_blocking, opt_path, opt_str};
@@ -18,6 +21,13 @@ fn publisher() -> Arg {
     Arg::new("publisher")
         .long("publisher")
         .help("Directory or HTTPS base with <region>/release.json")
+}
+
+fn transfer_limit() -> Arg {
+    Arg::new("transfer-bytes")
+        .long("transfer-bytes")
+        .value_parser(clap::value_parser!(u64))
+        .help("Share this archive payload budget across the request. Repeat to resume. Excludes release metadata.")
 }
 
 fn consumer(name: &'static str) -> Command {
@@ -71,12 +81,17 @@ pub(crate) fn command() -> Command {
                 .help("Trusted region keys (defaults to keys under the library root)"),
         )
         .subcommand(request("plan").about("Estimate incremental archive bytes without installing"))
-        .subcommand(request("subscribe").about("Install or change a region and detail level"))
+        .subcommand(
+            request("subscribe")
+                .about("Install or change a region and detail level")
+                .arg(transfer_limit().conflicts_with("from-app")),
+        )
         .subcommand(
             Command::new("refresh")
                 .about("Update an app's subscriptions at their saved detail levels")
                 .arg(required("app"))
-                .arg(publisher().required(true)),
+                .arg(publisher().required(true))
+                .arg(transfer_limit()),
         )
         .subcommand(
             Command::new("list")
@@ -113,7 +128,7 @@ pub(crate) fn command() -> Command {
                 .about("Persist an archive byte budget for all apps"),
         )
         .subcommand(
-            Command::new("purge").about("Delete only archive objects unreferenced by every app"),
+            Command::new("purge").about("Delete unreferenced archives and paused downloads"),
         )
 }
 
@@ -150,12 +165,32 @@ fn select_blocking(lib: &Library, args: &ArgMatches, plan_only: bool) -> Result<
     } else {
         Source::Installed(arg(args, "from-app")?)
     };
+    if !plan_only && let Some(&limit) = args.get_one::<u64>("transfer-bytes") {
+        return limited_blocking(lib, app, region, scope, source, limit).map(|_| ());
+    }
     let plan = if plan_only {
         lib.plan_blocking(app, region, scope, source)?
     } else {
         lib.sync_blocking(app, region, scope, source)?
     };
     output_blocking(&json!({"region":region, "scope":scope, "fits":plan.fits(), "plan":plan}))
+}
+
+fn limited_blocking(
+    lib: &Library,
+    app: &str,
+    region: &str,
+    scope: MapScope,
+    source: Source<'_>,
+    limit: u64,
+) -> Result<u64, CliError> {
+    let progress = lib.sync_limited_blocking(app, region, scope, source, limit)?;
+    output_blocking(&json!({
+        "region":region, "scope":scope, "complete":progress.next_bytes.is_none(),
+        "transferred_bytes":progress.transferred_bytes, "next_bytes":progress.next_bytes,
+        "plan":progress.plan
+    }))?;
+    Ok(limit - progress.transferred_bytes)
 }
 
 fn read_blocking(lib: &Library, args: &ArgMatches) -> Result<(), CliError> {
@@ -211,7 +246,19 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
         Some(("refresh", a)) => {
             let app = arg(a, "app")?;
             let source = Source::Publisher(arg(a, "publisher")?);
+            let mut allowance = a.get_one::<u64>("transfer-bytes").copied();
             for sub in lib.subscriptions_blocking(app)? {
+                if let Some(limit) = allowance {
+                    allowance = Some(limited_blocking(
+                        &lib,
+                        app,
+                        &sub.region,
+                        sub.scope,
+                        source,
+                        limit,
+                    )?);
+                    continue;
+                }
                 let plan = lib.sync_blocking(app, &sub.region, sub.scope, source)?;
                 output_blocking(&json!({"region":sub.region, "scope":sub.scope, "plan":plan}))?;
             }

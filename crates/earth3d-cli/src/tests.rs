@@ -126,3 +126,30 @@ fn bare_earth_only_runs_with_the_offline_ground_builder() {
     args.push("--usgs-ground");
     assert!(parse(&args).is_ok());
 }
+
+#[test]
+fn library_budget_is_only_for_publisher_transfers() {
+    let subscribe = [
+        "library",
+        "subscribe",
+        "--app",
+        "viewer",
+        "--region",
+        "example",
+        "--transfer-bytes",
+        "123",
+    ];
+    assert!(parse(&[&subscribe[..], &["--from-app", "simulator"]].concat()).is_err());
+    assert!(parse(&[&subscribe[..], &["--publisher", "dist"]].concat()).is_ok());
+    let refresh = [
+        "library",
+        "refresh",
+        "--app",
+        "viewer",
+        "--publisher",
+        "dist",
+        "--transfer-bytes",
+    ];
+    assert!(parse(&[&refresh[..], &["0"]].concat()).is_ok());
+    assert!(parse(&[&refresh[..], &["invalid"]].concat()).is_err());
+}

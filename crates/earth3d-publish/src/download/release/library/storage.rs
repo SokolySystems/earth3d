@@ -19,9 +19,11 @@ pub struct Storage {
     pub quota_bytes: Option<u64>,
     /// Size of all stored objects, including inactive revisions.
     pub stored_bytes: u64,
+    /// Staging included in stored and reclaimable bytes. Purging it loses resume progress.
+    pub partial_bytes: u64,
     /// Bytes with no installed application reference.
     pub reclaimable_bytes: u64,
-    /// Number of physical archive objects.
+    /// Number of physical archive objects, excluding partial downloads.
     pub objects: usize,
     /// Number of active app/region selections.
     pub subscriptions: usize,
@@ -54,13 +56,15 @@ pub(super) fn directories_blocking(path: &Path) -> Result<Vec<String>, PublishEr
 }
 
 fn digest_name(name: &str) -> bool {
-    [".pmtiles", ".glb", ".tileset.json"].iter().any(|suffix| {
-        name.strip_suffix(suffix).is_some_and(|s| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    [".pmtiles", ".glb", ".tileset.json", ".pmtiles.part"]
+        .iter()
+        .any(|suffix| {
+            name.strip_suffix(suffix).is_some_and(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
         })
-    })
 }
 
 impl Library {
@@ -88,6 +92,7 @@ impl Library {
         let mut status = Storage {
             quota_bytes: self.quota_blocking()?,
             stored_bytes: 0,
+            partial_bytes: 0,
             reclaimable_bytes: 0,
             objects: 0,
             subscriptions: 0,
@@ -105,7 +110,11 @@ impl Library {
         }
         let mut obsolete = Vec::new();
         status.stored_bytes = self.objects_blocking(|path, name, bytes| {
-            status.objects = status.objects.saturating_add(1);
+            if name.ends_with(".part") {
+                status.partial_bytes = status.partial_bytes.saturating_add(bytes);
+            } else {
+                status.objects = status.objects.saturating_add(1);
+            }
             if !live.contains(&name) {
                 obsolete.push(path);
                 status.reclaimable_bytes = status.reclaimable_bytes.saturating_add(bytes);
@@ -152,7 +161,7 @@ impl Library {
         self.inventory_blocking().map(|(status, _)| status)
     }
 
-    /// Unlink only objects unreferenced by **all** applications. Return their
+    /// Unlink paused downloads and objects unreferenced by **all** applications. Return their
     /// logical bytes. An open reader can keep the storage live until it closes.
     ///
     /// # Errors

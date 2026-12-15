@@ -1,6 +1,7 @@
 //! Signed, independently installable MapLibre archives with region-scoped publisher trust.
 
 mod archive;
+mod chunks;
 mod installation;
 mod landmarks;
 pub mod library;
@@ -49,6 +50,8 @@ pub enum MapScope {
 struct Payload {
     policy: Policy,
     manifest: String,
+    #[serde(default, skip_serializing_if = "chunks::Index::is_empty")]
+    chunk_sha256_1mib: chunks::Index,
 }
 
 /// A verified installation and the grants for its selected archives.
@@ -56,6 +59,7 @@ pub struct VerifiedMap {
     manifest: RegionManifest,
     policy: Policy,
     original: Vec<ArtifactRecord>,
+    chunks: chunks::Index,
     id: String,
 }
 
@@ -146,6 +150,9 @@ impl Payload {
             if !self.policy.allows(art, Usage::Offline) {
                 return Err(reject(format!("no offline grant for {}", art.path)));
             }
+            if let Some(hashes) = self.chunk_sha256_1mib.get(&art.sha256_hex) {
+                chunks::validate(art, hashes)?;
+            }
             original.push(art.clone());
             local.push(record);
         }
@@ -177,6 +184,30 @@ pub fn sign_release_blocking(
     policy_path: &Path,
     key_path: &Path,
 ) -> Result<(String, String), PublishError> {
+    sign_blocking(dist, policy_path, key_path, false)
+}
+
+/// Sign a release with a 1 MiB range index for large offline PMTiles archives.
+/// Requires readers that understand indexed releases and a Range-capable origin.
+/// Use a new revision when changing the signed payload.
+///
+/// # Errors
+///
+/// Rejects invalid inputs as in [`sign_release_blocking`] and oversized indexes.
+pub fn sign_resumable_release_blocking(
+    dist: &Path,
+    policy_path: &Path,
+    key_path: &Path,
+) -> Result<(String, String), PublishError> {
+    sign_blocking(dist, policy_path, key_path, true)
+}
+
+fn sign_blocking(
+    dist: &Path,
+    policy_path: &Path,
+    key_path: &Path,
+    resumable: bool,
+) -> Result<(String, String), PublishError> {
     let canonical = |path: &Path| {
         path.canonicalize().map_err(|source| PublishError::Io {
             path: path.to_owned(),
@@ -187,7 +218,8 @@ pub fn sign_release_blocking(
         return Err(reject("private key must be outside the published pack"));
     }
     let raw = read_blocking(&dist.join("manifest.json"))?;
-    let payload = Payload {
+    let mut payload = Payload {
+        chunk_sha256_1mib: chunks::Index::new(),
         policy: json(&read_blocking(policy_path)?)?,
         manifest: String::from_utf8(raw).map_err(|e| reject(e.to_string()))?,
     };
@@ -212,7 +244,12 @@ pub fn sign_release_blocking(
     staging::validate_plan_blocking(dist, &objects)?;
     for art in objects {
         archive::check_blocking(dist, &art)?;
-        let (size, sha) = hash_file_sha256(&dist.join(&art.path))?;
+        let path = dist.join(&art.path);
+        if resumable && art.kind != ArtifactKind::Landmark && art.size_bytes > chunks::BYTES {
+            chunks::index_blocking(&path, &art, &mut payload.chunk_sha256_1mib)?;
+            continue;
+        }
+        let (size, sha) = hash_file_sha256(&path)?;
         if size != art.size_bytes || sha != art.sha256_hex {
             return Err(reject(format!("unverified archive {}", art.path)));
         }

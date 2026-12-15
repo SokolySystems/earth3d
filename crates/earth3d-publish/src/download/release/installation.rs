@@ -64,6 +64,7 @@ impl Receipt {
         Ok(VerifiedMap {
             manifest,
             policy: payload.policy,
+            chunks: payload.chunk_sha256_1mib,
             original,
             id,
         })

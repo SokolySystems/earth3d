@@ -5,7 +5,7 @@ use std::io::Write;
 use clap::{Arg, ArgMatches, Command};
 use earth3d_publish::download::release::{
     MapScope, VerifiedMap, install_release_blocking, sign_release_blocking,
-    verify_installation_blocking,
+    sign_resumable_release_blocking, verify_installation_blocking,
 };
 use serde_json::json;
 
@@ -26,6 +26,8 @@ pub(crate) fn commands() -> [Command; 3] {
         Command::new("sign-release")
             .about("Sign the reviewed map release as release.json in the pack directory")
             .arg(required("dist"))
+            .arg(Arg::new("resumable").long("resumable").action(clap::ArgAction::SetTrue)
+                .help("Sign 1 MiB PMTiles ranges for compatible library clients and Range servers. Use a new revision."))
             .arg(required("policy").help("Layer grants bound to the exact manifest digest"))
             .arg(required("key").help("Ed25519 PKCS#8 DER file outside the pack")),
         consumer("install-release")
@@ -71,7 +73,12 @@ fn report_blocking(map: &VerifiedMap) -> Result<(), CliError> {
 }
 
 pub(crate) fn sign_blocking(m: &ArgMatches) -> Result<(), CliError> {
-    let (id, key) = sign_release_blocking(
+    let sign = if m.get_flag("resumable") {
+        sign_resumable_release_blocking
+    } else {
+        sign_release_blocking
+    };
+    let (id, key) = sign(
         &req_path(m, "dist")?,
         &req_path(m, "policy")?,
         &req_path(m, "key")?,

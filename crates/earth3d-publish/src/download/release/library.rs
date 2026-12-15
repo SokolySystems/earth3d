@@ -4,6 +4,7 @@
 //! application. Readers pin file handles and never acquire the update lock. Keep
 //! trust files, private data, bundled assets and disposable caches outside this root.
 
+mod ranges;
 mod reader;
 mod storage;
 mod update;
@@ -19,7 +20,7 @@ use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject
 pub use super::archive::ArchiveProfile;
 pub use reader::{LandmarkData, OpenMap};
 pub use storage::Storage;
-pub use update::{Plan, Source};
+pub use update::{Plan, Progress, Source};
 
 /// A local selection. The publisher's URL is deliberately absent from the library.
 #[derive(Debug, Serialize)]
