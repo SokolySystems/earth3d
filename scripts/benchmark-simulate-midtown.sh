@@ -8,6 +8,8 @@
 # SIMULATE_KLGA_DIR optionally points to the library/ and trust/ parent for nyc-laguardia.
 # Use --usgs-ground --usgs-3dep for KLGA to resolve the runway ends at night.
 # SIMULATE_NATIVE_TIER=handheld or browser exercises those device budgets on the host GPU.
+# SIMULATE_REQUIRE_COMPACT=1 checks skyline and upload limits on the signed Z15
+# Midtown pack with SIMULATE_GROUND_MIB=4 and either constrained tier.
 set -euo pipefail
 if [[ $# != 3 ]]; then
     echo "Usage: $0 LIBRARY_ROOT TRUST_DIR NEW_OUTPUT_DIR" >&2

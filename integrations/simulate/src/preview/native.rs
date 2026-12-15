@@ -102,9 +102,28 @@ impl Region {
                 .any(|l| l.id == "buildings" && l.fields.iter().any(|f| f.name == "window_v1"))
     }
 
+    fn footprint_zoom(&self, tier: CockpitDeviceTier, dem: u8) -> Option<u8> {
+        let base = self.pinned_zoom(dem)?;
+        let candidate = compact_zoom(tier, base, self.vector_profile.max_zoom);
+        if candidate == base {
+            return Some(base);
+        }
+        let supports = |id| {
+            self.map
+                .has_vector_layer(earth3d_core::ArtifactKind::Pmtiles, id, candidate)
+        };
+        let layers = &self.map.verified().manifest().vector_layers;
+        let covered = layers
+            .iter()
+            .filter(|l| matches!(l.id.as_str(), "buildings" | "street_lights"))
+            .all(|l| (l.minzoom..=l.maxzoom).contains(&candidate) && supports(&l.id));
+        Some(if covered { candidate } else { base })
+    }
+
     fn native_style(
         &self,
         format: BuildingFormat,
+        tier: CockpitDeviceTier,
         endpoints: &SceneryEndpoints,
     ) -> Result<(Style, String), PreviewError> {
         if format == BuildingFormat::Mvt {
@@ -114,7 +133,9 @@ impl Region {
             {
                 fields.insert("fill-extrusion-color".into(), windows::paint());
             }
-            return Ok((self.style(endpoints, layer)?, self.archive.clone()));
+            let zoom = self.footprint_zoom(tier, endpoints.dem_maxzoom);
+            let style = self.vector_style(endpoints, layer, None, zoom)?;
+            return Ok((style, self.archive.clone()));
         }
         let (archive, profile) = self.mesh.as_ref().ok_or_else(|| {
             PreviewError::Buildings(self.map.verified().manifest().region_id.clone())
@@ -154,7 +175,7 @@ impl Region {
         let format = self.select_format(&options)?;
         let NativeOptions { tier, budget, .. } = options;
         let endpoints = catalog_endpoints(&scenery);
-        let (mut style, archive) = self.native_style(format, &endpoints)?;
+        let (mut style, archive) = self.native_style(format, tier, &endpoints)?;
         lighting::configure(&mut style)?;
         let streets = self.add_streets(&mut style, format, &budget, endpoints.dem_maxzoom)?;
         let loader = transport::Offline {
@@ -218,6 +239,19 @@ impl Region {
             format,
             budget,
         })
+    }
+}
+
+// A dense tile can consume most of the low-memory cache on return. Split
+// only within the three unfiltered levels, keeping the last level unused
+// to preserve distant buildings in pitched views. PinnedGround samples the
+// same catalog even when a footprint tile is smaller than a DEM tile.
+fn compact_zoom(tier: CockpitDeviceTier, base: u8, max: u8) -> u8 {
+    // Keep the pitched view within the skyline coverage measured at Z14.
+    if tier != CockpitDeviceTier::Desktop && base < 14 && base + 2 == max {
+        base + 1
+    } else {
+        base
     }
 }
 
@@ -294,6 +328,16 @@ impl NativeScenery {
     #[must_use]
     pub fn format(&self) -> BuildingFormat {
         self.format
+    }
+
+    /// Source level mounted for buildings, or None when coverage can select multiple levels.
+    #[must_use]
+    pub fn pinned_building_zoom(&self) -> Option<u8> {
+        let source = self.map.context().style.sources.get("earth3d")?;
+        match source {
+            maplibre::style::source::Source::Vector(v) if v.minzoom == v.maxzoom => v.minzoom,
+            _ => None,
+        }
     }
 
     /// Bind a trusted application-owned landmark. Passing None frees its buffers on

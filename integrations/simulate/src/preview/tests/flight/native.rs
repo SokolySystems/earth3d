@@ -68,6 +68,8 @@ fn sample(map: &mut NativeScenery, gpu: &HostGpu, phase: Phase, first: u64) -> S
     let mut times = Vec::new();
     let mut uploads = 0u64;
     let mut max_upload = 0;
+    let mut peak_pools = 0;
+    let mut peak_vectors = 0;
     let mut draws = 0;
     let mut cpu = 0u128;
     for local in 0..phase.frames() {
@@ -80,6 +82,9 @@ fn sample(map: &mut NativeScenery, gpu: &HostGpu, phase: Phase, first: u64) -> S
             .unwrap();
         times.push(start.elapsed().as_micros());
         let stats = map.frame_stats();
+        let pools = map.scenery_stats().unwrap().pools;
+        peak_pools = peak_pools.max(pools.bytes());
+        peak_vectors = peak_vectors.max(pools.vectors);
         uploads = uploads.saturating_add(stats.upload_bytes);
         max_upload = max_upload.max(stats.upload_bytes);
         draws = draws.max(stats.draws);
@@ -98,6 +103,7 @@ fn sample(map: &mut NativeScenery, gpu: &HostGpu, phase: Phase, first: u64) -> S
         "p50_us":percentile(50),"p95_us":percentile(95),"p99_us":percentile(99),
         "max_us":times.last(),"over_60hz":times.iter().filter(|t| **t>16_666).count(),
         "mean_stage_cpu_us":cpu/phase.frames() as u128,"peak_draws":draws,
+        "peak_pool_bytes":peak_pools,"peak_vector_slab_bytes":peak_vectors,
         "upload_bytes":uploads,"peak_upload_bytes":max_upload,
         "reads":after.reads.wrapping_sub(before.reads),"bytes":after.bytes.wrapping_sub(before.bytes)
     });
@@ -136,7 +142,16 @@ fn run(
             },
         )
         .unwrap();
+    // Count pool allocations without changing drape quality or throttling admission.
+    map.set_scenery_budget(Some(crate::SceneryBudget {
+        resident_bytes: u64::MAX,
+        upload_bytes: u64::MAX,
+        reserved_bytes: 0,
+        late_upload_reserve: 0,
+        adaptive_drapes: false,
+    }));
     let format = map.format();
+    let zoom = map.pinned_building_zoom();
     let mut samples = vec![];
     let mut first = 0;
     for phase in PHASES {
@@ -170,7 +185,7 @@ fn run(
         .map(|s| s.data["peak_upload_bytes"].as_u64().unwrap())
         .max()
         .unwrap();
-    let report = json!({"embedded_streets":shared_lights,"warm_upload_bytes":warm_bytes,"warm_peak_upload_bytes":warm_peak,
+    let report = json!({"pinned_building_zoom":zoom,"embedded_streets":shared_lights,"warm_upload_bytes":warm_bytes,"warm_peak_upload_bytes":warm_peak,
         "requested":format!("{requested:?}"),"selected":format!("{format:?}"),"emission":emission,
         "archive":summary(stats),"phases":samples.iter().map(|s|&s.data).collect::<Vec<_>>()});
     (samples, report)
@@ -314,6 +329,43 @@ fn native_building_comparison() {
         assert_eq!(comparisons[3][field], 0);
     }
     verify_formats(&mvt, &mlt, &comparisons, ground["source"] == "pmtiles");
+    if std::env::var_os("SIMULATE_REQUIRE_COMPACT").is_some() {
+        assert_eq!(ground["dem_zoom"], 13);
+        assert_ne!(native_tier(), CockpitDeviceTier::Desktop);
+        // A finer covering can reduce traffic by clipping the distant skyline.
+        let flyby = &comparisons[1];
+        for field in ["mvt_visible", "mlt_visible"] {
+            assert!(flyby[field].as_u64().unwrap() > 80_000, "{flyby}");
+        }
+        verify_compact(&mvt);
+        verify_compact(&mlt);
+    }
+}
+
+fn verify_compact(run: &Value) {
+    assert_eq!(run["selected"], "Mvt");
+    assert_eq!(run["pinned_building_zoom"], 14);
+    let returned = &run["phases"][4];
+    assert!(
+        returned["peak_upload_bytes"].as_u64().unwrap() < 12 << 20,
+        "{returned}"
+    );
+    assert!(
+        returned["upload_bytes"].as_u64().unwrap() < 22 << 20,
+        "{returned}"
+    );
+    assert!(returned["bytes"].as_u64().unwrap() < 1 << 20, "{returned}");
+    assert!(returned["reads"].as_u64().unwrap() <= 10, "{returned}");
+    let pool_mib = match native_tier() {
+        CockpitDeviceTier::Browser => 144,
+        _ => 64,
+    };
+    for phase in run["phases"].as_array().unwrap() {
+        let vector = phase["peak_vector_slab_bytes"].as_u64().unwrap();
+        let pools = phase["peak_pool_bytes"].as_u64().unwrap();
+        assert!((1..24 << 20).contains(&vector), "{phase}");
+        assert!((vector..pool_mib << 20).contains(&pools), "{phase}");
+    }
 }
 
 fn verify_vector_cache(mvt: &Value) {

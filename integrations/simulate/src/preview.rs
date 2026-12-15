@@ -214,21 +214,16 @@ impl Region {
         )
     }
 
-    fn style(&self, endpoints: &SceneryEndpoints, buildings: Value) -> Result<Style, PreviewError> {
-        self.vector_style(endpoints, buildings, None)
-    }
-
     fn vector_style(
         &self,
         endpoints: &SceneryEndpoints,
         buildings: Value,
         tiles: Option<String>,
+        pinned: Option<u8>,
     ) -> Result<Style, PreviewError> {
         let mut style = offline_style(endpoints)?;
         let mut source = self.source.clone();
-        // Align footprint and DEM boundaries. Finer footprint tiles can
-        // change elevation on a return visit to the same camera pose.
-        if let Some(zoom) = self.pinned_zoom(endpoints.dem_maxzoom)
+        if let Some(zoom) = pinned
             && let Some(fields) = source.as_object_mut()
         {
             fields.insert("minzoom".into(), zoom.into());
@@ -298,6 +293,8 @@ impl Region {
             &endpoints,
             self.layer.clone(),
             lamps.as_ref().map(|_| lamps::TEMPLATE.to_owned()),
+            // The truth map samples terrain dynamically. Keep its boundaries aligned.
+            self.pinned_zoom(endpoints.dem_maxzoom),
         )?;
         let runtime =
             SharedMapRuntime::new(gpu, tier, wgpu::TextureFormat::Rgba8UnormSrgb, Some(loader))?;

@@ -56,3 +56,16 @@ fn one_mesh_level_always_stays_inside_the_declared_archive() {
         assert_eq!(mesh_zoom(&profile), want);
     }
 }
+
+#[test]
+fn compact_footprints_keep_the_height_cutoff_and_the_pitched_skyline() {
+    use CockpitDeviceTier::{Browser, Desktop, Handheld};
+    assert_eq!(compact_zoom(Desktop, 13, 15), 13);
+    for tier in [Browser, Handheld] {
+        assert_eq!(compact_zoom(tier, 13, 15), 14);
+        assert_eq!(compact_zoom(tier, 12, 14), 13);
+        for (base, max) in [(12, 15), (14, 16), (14, 15), (15, 15), (0, 0)] {
+            assert_eq!(compact_zoom(tier, base, max), base);
+        }
+    }
+}
