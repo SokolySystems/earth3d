@@ -370,6 +370,16 @@ impl NativeScenery {
         self.render_views(timestamp, eye, None)
     }
 
+    #[cfg(test)]
+    pub(crate) fn dem_writes(&self) -> u64 {
+        self.map
+            .context()
+            .world
+            .resources
+            .get::<maplibre::terrain::GpuDemPool>()
+            .map_or(0, |pool| pool.upload_count())
+    }
+
     /// Renderer counters for the last submitted frame.
     #[must_use]
     pub fn frame_stats(&self) -> FrameStats {

@@ -396,6 +396,8 @@ impl Plugin<HeadlessEnvironment> for Layer {
                     frame.budget = allocation.admit(ctx, frame.stereo, frame.budget);
                     if let Some(state) = ctx.world.resources.get_mut::<gpu::State>() {
                         state.prepare(&ctx.renderer, &frame);
+                        let sites = state.stats;
+                        allocation.warm(ctx, sites);
                     }
                 }
                 Ok(())

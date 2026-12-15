@@ -35,7 +35,7 @@ fn verify(map: &NativeScenery) -> SceneryStats {
         s.resident_bytes,
         s.pools.bytes() + sites.resident_bytes + HOST
     );
-    assert!(s.early_upload_bytes + sites.upload_bytes <= s.upload_bytes);
+    assert!(s.early_upload_bytes + sites.upload_bytes + s.terrain_warmup_bytes <= s.upload_bytes);
     assert_eq!(s.upload_bytes, map.frame_stats().upload_bytes);
     assert_eq!(
         s.resident_overage,
@@ -105,6 +105,7 @@ pub(super) fn run(
     drop(map);
     m["fixed"] = sweep(make(), gpu, images, false);
     m["adaptive"] = sweep(make(), gpu, images, true);
+    m["waypoint"] = waypoint(make(), gpu, images);
     assert_eq!(
         m["fixed"]["resident_limit"],
         m["adaptive"]["resident_limit"]
@@ -186,7 +187,7 @@ fn sweep(
     adaptive: bool,
 ) -> Value {
     map.set_scenery_budget(Some(OPEN));
-    for i in 0..60 {
+    for i in 0..70 {
         draw(&mut map, gpu, i, VIEW, true);
     }
     let stats = verify(&map);
@@ -247,17 +248,22 @@ fn turn(map: &mut NativeScenery, gpu: &HostGpu, base: u64, adaptive_drapes: bool
     let mut covered = 0u64;
     let mut deferred = 0u64;
     let mut sum = 0u64;
+    let mut uploaded = 0u64;
     let mut max_upload = 0;
     let mut max_resident = 0;
     let mut peak_overshoot = 0;
     let mut times = Vec::new();
+    let mut excess = Vec::new();
+    let start_dem = map.dem_writes();
     for i in 0..SAMPLES {
+        let before = map.dem_writes();
         let mut pose = VIEW;
         pose.0[3] = 75. * (std::f64::consts::TAU * i as f64 / SAMPLES as f64).sin();
         let begin = Instant::now();
         draw(map, gpu, 70 + i, pose, true);
         times.push(begin.elapsed().as_micros());
         let stats = verify(map);
+        uploaded = uploaded.saturating_add(stats.upload_bytes);
         max_resident = max_resident.max(stats.resident_bytes);
         max_upload = max_upload.max(stats.upload_bytes);
         peak_overshoot = peak_overshoot.max(stats.upload_overage);
@@ -267,6 +273,7 @@ fn turn(map: &mut NativeScenery, gpu: &HostGpu, base: u64, adaptive_drapes: bool
         }
         if stats.upload_overage > 0 {
             uploads = uploads.wrapping_add(1);
+            excess.push(json!({"frame":i,"stats":record(map),"dem_writes":map.dem_writes().wrapping_sub(before)}));
         }
         deferred = deferred.saturating_add(map.landmark_stats().deferred_sites as u64);
         if map.landmark_stats().drawn_sites > 0 {
@@ -277,7 +284,78 @@ fn turn(map: &mut NativeScenery, gpu: &HostGpu, base: u64, adaptive_drapes: bool
         }
     }
     times.sort_unstable();
-    json!({"resident_limit":cap.resident_bytes,"upload_limit":cap.upload_bytes,"over_frames":over,"resident_excess_frames":residency,"upload_excess_frames":uploads,"with_sites":covered,"deferred_placements":deferred,"mean_resident":sum/SAMPLES,
+    json!({"uploaded":uploaded,"excess":excess,"initial_dem":start_dem,"final_dem":map.dem_writes(),"resident_limit":cap.resident_bytes,"upload_limit":cap.upload_bytes,"over_frames":over,"resident_excess_frames":residency,"upload_excess_frames":uploads,"with_sites":covered,"deferred_placements":deferred,"mean_resident":sum/SAMPLES,
         "max_upload":max_upload,"max_resident":max_resident,"peak_upload_overage":peak_overshoot,
         "p50_us":times[59],"p95_us":times[113],"p99_us":times[118],"max_us":times[119]})
+}
+
+fn waypoint(
+    mut map: NativeScenery,
+    gpu: &HostGpu,
+    images: &std::collections::BTreeMap<&str, Vec<u8>>,
+) -> Value {
+    map.set_scenery_budget(Some(OPEN));
+    for i in 0..60 {
+        draw(&mut map, gpu, i, VIEW, true);
+    }
+    let start = verify(&map);
+    let base = start.resident_bytes - map.landmark_stats().resident_bytes;
+    let center = Geodetic::from_degrees(VIEW.0[0], VIEW.0[1], VIEW.0[2]);
+    let loading = SceneryBudget {
+        resident_bytes: base + (2 << 20),
+        upload_bytes: 384 << 10,
+        late_upload_reserve: 32 << 10,
+        ..OPEN
+    };
+    map.set_terrain_warmup(Some(&center));
+    let mut frames = Vec::new();
+    let mut staged = 0u64;
+    for i in 60..70 {
+        map.set_scenery_budget(Some(match i {
+            60 => SceneryBudget {
+                upload_bytes: 256 << 10,
+                ..loading
+            },
+            61 => SceneryBudget {
+                resident_bytes: start.resident_bytes,
+                ..loading
+            },
+            _ => loading,
+        }));
+        if i == 62 {
+            map.set_terrain_warmup(None);
+        }
+        if i == 63 {
+            map.set_terrain_warmup(Some(&center));
+        }
+        let begin = Instant::now();
+        draw(&mut map, gpu, i, VIEW, true);
+        let us = begin.elapsed().as_micros();
+        let s = verify(&map);
+        staged = staged.saturating_add(s.terrain_warmup_bytes);
+        frames.push(json!({"frame":i,"total":s.upload_bytes,"dem":s.terrain_warmup_bytes,"elevation":s.pools.elevation,"us":us}));
+        assert_eq!(s.upload_overage, 0);
+        assert_eq!(s.resident_overage, 0);
+        assert_eq!(
+            s.terrain_warmup_bytes,
+            if matches!(i, 63 | 64) {
+                260 * 260 * 4
+            } else {
+                0
+            }
+        );
+    }
+    assert!(map.read_rgba_blocking().unwrap() == images["lit-left"]);
+    assert!(map.read_right_rgba_blocking().unwrap() == images["lit-right"]);
+    // One new tile per loading frame, with both eyes reusing the pool.
+    assert_eq!(staged, 2 * 260 * 260 * 4);
+    assert_eq!(verify(&map).pools.elevation, start.pools.elevation + staged);
+    let mut metrics = turn(&mut map, gpu, base, true);
+    assert_eq!(metrics["initial_dem"], metrics["final_dem"]);
+    if map.format() == BuildingFormat::Mlt {
+        assert_eq!(metrics["upload_excess_frames"], 0, "{metrics}");
+    }
+    metrics["loading"] = json!(frames);
+    metrics["preloaded_bytes"] = json!(staged);
+    metrics
 }

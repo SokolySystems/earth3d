@@ -1,6 +1,7 @@
 //! Give optional geometry the remaining room after MapLibre queues the base scene.
 mod pools;
 mod resolution;
+mod warmup;
 pub(super) use resolution::Drapes;
 #[cfg(test)]
 mod tests;
@@ -87,6 +88,8 @@ pub struct SceneryStats {
     pub admitted: LandmarkBudget,
     /// Base pools, host reserve and actual landmark buffers.
     pub resident_bytes: u64,
+    /// Optional waypoint DEM writes included in the combined upload count.
+    pub terrain_warmup_bytes: u64,
     /// Actual queue writes across all eyes.
     pub upload_bytes: u64,
     /// Excess resident bytes after optional detail was trimmed.
@@ -119,6 +122,7 @@ pub(super) struct Allocation(std::rc::Rc<std::cell::RefCell<Tracker>>);
 struct Tracker {
     budget: Option<SceneryBudget>,
     late: [u64; 4],
+    warmup: Option<warmup::Warmup>,
     pending: Option<SceneryStats>,
     last: Option<SceneryStats>,
 }
@@ -131,6 +135,7 @@ impl Allocation {
         }
         if budget.is_none() {
             tracker.late = [0; 4];
+            tracker.warmup = None;
         }
         tracker.budget = budget;
         true
@@ -165,6 +170,19 @@ impl Allocation {
         decision.admitted
     }
 
+    pub(super) fn warm(&self, ctx: &mut MapContext, sites: LandmarkStats) {
+        let mut tracker = self.0.borrow_mut();
+        let Tracker {
+            warmup, pending, ..
+        } = &mut *tracker;
+        if let (Some(work), Some(stats)) = (warmup.as_mut(), pending) {
+            work.step(ctx, stats, sites);
+            if work.done() {
+                *warmup = None;
+            }
+        }
+    }
+
     pub(super) fn finish(&self, ctx: &MapContext, landmarks: LandmarkStats) {
         let mut tracker = self.0.borrow_mut();
         let Some(mut stats) = tracker.pending.take() else {
@@ -172,7 +190,9 @@ impl Allocation {
             return;
         };
         let suffix = ctx.last_frame_stats().upload_bytes;
-        let late = suffix.saturating_sub(landmarks.upload_bytes);
+        let late = suffix
+            .saturating_sub(landmarks.upload_bytes)
+            .saturating_sub(stats.terrain_warmup_bytes);
         tracker.late.rotate_right(1);
         tracker.late[0] = late;
         stats.upload_bytes = stats.early_upload_bytes.saturating_add(suffix);
@@ -219,6 +239,7 @@ impl SceneryBudget {
             admitted: limit,
             resident_bytes,
             upload_bytes: 0,
+            terrain_warmup_bytes: 0,
             resident_overage: 0,
             upload_overage: 0,
         }
