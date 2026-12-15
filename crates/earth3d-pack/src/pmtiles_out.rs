@@ -266,10 +266,13 @@ fn archive_profile(
     if format == "mlt" {
         profile.insert("mlt_layer_tag".into(), 2.into());
     }
+    if format == "png" {
+        profile.insert("encoding".into(), "terrarium".into());
+    }
     profile
 }
 
-/// Writes gzipped `tiles`, in archive order, as a `PMTiles` v3 file at `out_path`.
+/// Writes prepared `tiles`, in archive order, as a `PMTiles` v3 file at `out_path`.
 pub(crate) fn write_archive(
     tiles: &[(TileId, Vec<u8>)],
     vector_layers: Vec<VectorLayerInfo>,
@@ -299,7 +302,10 @@ pub(crate) fn write_archive(
     });
     let mut writer = PmTilesWriter::new(cfg.tile_type)
         .internal_compression(Compression::Gzip)
-        .tile_compression(Compression::Gzip)
+        .tile_compression(match cfg.tile_type {
+            TileType::Png | TileType::Jpeg => Compression::None,
+            _ => Compression::Gzip,
+        })
         .min_zoom(cfg.min_zoom)
         .max_zoom(cfg.max_zoom)
         .bounds(

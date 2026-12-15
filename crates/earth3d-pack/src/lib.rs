@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod glb;
+pub mod ground;
 mod hash;
 pub mod mesh_tiles;
 pub mod ml_export;

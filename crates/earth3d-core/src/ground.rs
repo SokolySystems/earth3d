@@ -1,0 +1,58 @@
+//! Closed XYZ tile windows shared by offline builders and resident scenery readers.
+
+use crate::{GeoBbox, lon_lat_to_tile_xy};
+
+/// Inclusive XYZ coverage of a geographic region at one level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    zoom: u8,
+    west: u32,
+    east: u32,
+    north: u32,
+    south: u32,
+}
+
+impl Window {
+    /// A window within Web Mercator. Split antimeridian crossings before calling.
+    #[must_use]
+    pub fn new(bounds: GeoBbox, zoom: u8) -> Option<Self> {
+        GeoBbox::new(
+            bounds.min_lon,
+            bounds.min_lat,
+            bounds.max_lon,
+            bounds.max_lat,
+        )?;
+        if bounds.min_lon < -180.0
+            || bounds.max_lon > 180.0
+            || zoom > 22
+            || bounds.min_lat < -85.05112878
+            || bounds.max_lat > 85.05112878
+        {
+            return None;
+        }
+        let (west, north) = lon_lat_to_tile_xy(bounds.min_lon, bounds.max_lat, zoom);
+        let (east, south) = lon_lat_to_tile_xy(bounds.max_lon, bounds.min_lat, zoom);
+        (west <= east && north <= south).then_some(Self {
+            zoom,
+            west,
+            east,
+            north,
+            south,
+        })
+    }
+
+    /// Check against the tile budget before allocating or requesting any data.
+    #[must_use]
+    pub fn count(self) -> u64 {
+        u64::from(self.east - self.west + 1) * u64::from(self.south - self.north + 1)
+    }
+
+    /// Coordinates in stable row order.
+    pub fn tiles(self) -> impl Iterator<Item = (u8, u32, u32)> {
+        (self.north..=self.south)
+            .flat_map(move |y| (self.west..=self.east).map(move |x| (self.zoom, x, y)))
+    }
+}
+
+#[cfg(test)]
+mod tests;

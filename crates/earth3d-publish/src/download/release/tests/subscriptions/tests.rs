@@ -215,3 +215,86 @@ fn virtual_maplibre_paths_bind_a_region_to_only_its_selected_bytes() {
         format!("pmtiles://.{vector}")
     );
 }
+
+fn with_ground() -> Shared {
+    let mut f = Shared::new();
+    let path = f.site.dist.join("manifest.json");
+    let mut manifest: RegionManifest = json(&fs::read(&path).unwrap()).unwrap();
+    for (kind, name) in [
+        (ArtifactKind::TerrainPmtiles, "terrain.pmtiles"),
+        (ArtifactKind::ImageryPmtiles, "imagery.pmtiles"),
+    ] {
+        manifest.artifacts.push(archive(&f.site.dist, kind, name));
+        f.site.policy["layers"][name] =
+            json!({"origin":"generated","uses":["offline"],"share_alike":false});
+    }
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    fs::write(path, &raw).unwrap();
+    f.site.policy["manifest_sha256"] = json!(digest(&raw));
+    f.site.sign().unwrap();
+    f
+}
+
+#[test]
+fn ground_layers_are_shared_by_digest_but_scoped_by_application() {
+    let f = with_ground();
+    let lib = &f.library;
+    let base = lib.sync_blocking(SIM, REGION, Compact, f.source()).unwrap();
+    let prior = lib.open_blocking(SIM, REGION).unwrap();
+    assert!(
+        prior
+            .documents()
+            .unwrap()
+            .entry
+            .urls
+            .unwrap()
+            .imagery_pmtiles
+            .is_none()
+    );
+    let plan = lib
+        .sync_blocking(SIM, REGION, MapScope::Detailed, f.source())
+        .unwrap();
+    assert_eq!(plan.reused_bytes, base.selected_bytes);
+    let extra = plan.selected_bytes - base.selected_bytes;
+    assert_eq!(plan.transfer_bytes, extra);
+    assert!(extra > 0);
+    fs::remove_dir_all(&f.site.dist).unwrap();
+    let bag = lib
+        .sync_blocking(BAG, REGION, MapScope::Scenery, Source::Installed(SIM))
+        .unwrap();
+    assert_eq!(bag.transfer_bytes, 0);
+    let map = lib.open_blocking(BAG, REGION).unwrap();
+    let urls = map.documents().unwrap().entry.urls.unwrap();
+    assert!(urls.mesh_pmtiles.is_none());
+    for (kind, url) in [
+        (ArtifactKind::TerrainPmtiles, urls.terrain_pmtiles),
+        (ArtifactKind::ImageryPmtiles, urls.imagery_pmtiles),
+    ] {
+        let url = url.unwrap();
+        assert_eq!(
+            map.archive_for_path(url.strip_prefix('.').unwrap()),
+            Some(kind)
+        );
+        assert!(prior.profile(kind).is_none());
+        assert!(map.verified().allows(kind, Usage::Offline));
+        assert!(!map.verified().allows(kind, Usage::PeerShare));
+    }
+    assert_eq!(lib.storage_blocking().unwrap().objects, 4);
+}
+
+#[test]
+fn ground_grants_and_integrity_are_checked_before_activation() {
+    let mut f = with_ground();
+    let lib = &f.library;
+    lib.sync_blocking(SIM, REGION, Vector, f.source()).unwrap();
+    f.site.policy["layers"]["terrain.pmtiles"]["uses"] = json!(["stream"]);
+    assert!(f.site.sign().is_err());
+    fs::write(f.site.dist.join("imagery.pmtiles"), b"corrupt").unwrap();
+    assert!(
+        lib.sync_blocking(SIM, REGION, MapScope::Scenery, f.source())
+            .is_err()
+    );
+    let map = lib.open_blocking(SIM, REGION).unwrap();
+    assert_eq!(map.verified().manifest().artifacts.len(), 1);
+    assert!(map.profile(ArtifactKind::TerrainPmtiles).is_none());
+}

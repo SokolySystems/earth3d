@@ -35,7 +35,7 @@ pub(crate) fn commands() -> [Command; 3] {
                 Arg::new("scope")
                     .long("scope")
                     .default_value("vector")
-                    .value_parser(["vector", "compact"]),
+                    .value_parser(["vector", "compact", "scenery", "detailed"]),
             )
             .arg(
                 Arg::new("pin")
@@ -72,12 +72,18 @@ pub(crate) fn sign_blocking(m: &ArgMatches) -> Result<(), CliError> {
     output_blocking(&json!({"release_id": id, "public_key": key}))
 }
 
-pub(crate) fn install_blocking(m: &ArgMatches) -> Result<(), CliError> {
-    let scope = match opt_str(m, "scope") {
+pub(crate) fn scope(m: &ArgMatches) -> Result<MapScope, CliError> {
+    Ok(match opt_str(m, "scope") {
+        Some("detailed") => MapScope::Detailed,
+        Some("scenery") => MapScope::Scenery,
         Some("compact") => MapScope::Compact,
         Some("vector") => MapScope::Vector,
         _ => return Err(CliError::Arg("unsupported map scope".into())),
-    };
+    })
+}
+
+pub(crate) fn install_blocking(m: &ArgMatches) -> Result<(), CliError> {
+    let scope = scope(m)?;
     let installed = install_release_blocking(
         opt_str(m, "release").unwrap_or_default(),
         &req_path(m, "trust")?,

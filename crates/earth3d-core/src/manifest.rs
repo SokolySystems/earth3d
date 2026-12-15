@@ -141,6 +141,10 @@ pub enum ArtifactKind {
     MlGroundTruth,
     /// `PMTiles` v3 archive of MLT v2 tiles holding the buildings as triangle meshes.
     MeshPmtiles,
+    /// Raw 256 px Terrarium PNG tiles, elevation in metres above mean sea level.
+    TerrainPmtiles,
+    /// Raw 256 px JPEG orthoimagery tiles.
+    ImageryPmtiles,
 }
 
 /// Provenance record for one upstream open dataset consumed during build.

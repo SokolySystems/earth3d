@@ -227,7 +227,11 @@ pub fn write_offline_catalog_bundle_blocking(
             .filter(|art| {
                 matches!(
                     art.kind,
-                    ArtifactKind::Pmtiles | ArtifactKind::MeshPmtiles | ArtifactKind::Tileset3tz
+                    ArtifactKind::Pmtiles
+                        | ArtifactKind::MeshPmtiles
+                        | ArtifactKind::TerrainPmtiles
+                        | ArtifactKind::ImageryPmtiles
+                        | ArtifactKind::Tileset3tz
                 )
             })
             .map(|art| art.path.as_str())

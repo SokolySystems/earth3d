@@ -10,6 +10,7 @@ pub mod building;
 pub mod coverage;
 pub mod crs;
 pub mod geo;
+pub mod ground;
 pub mod manifest;
 pub mod pack_catalog;
 pub mod road;

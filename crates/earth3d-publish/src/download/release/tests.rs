@@ -9,16 +9,21 @@ const REGION: &str = "nyc-manhattan";
 fn archive(dir: &Path, kind: ArtifactKind, name: &str) -> ArtifactRecord {
     use pmtiles::{Compression, PmTilesWriter, TileCoord, TileType};
     use std::io::Write;
-    let (tile_type, format) = if kind == ArtifactKind::Pmtiles {
-        (TileType::Mvt, "pbf")
-    } else {
-        (TileType::Unknown, "mlt")
+    let (tile_type, format, compression) = match kind {
+        ArtifactKind::Pmtiles => (TileType::Mvt, "pbf", Compression::Gzip),
+        ArtifactKind::TerrainPmtiles => (TileType::Png, "png", Compression::None),
+        ArtifactKind::ImageryPmtiles => (TileType::Jpeg, "jpg", Compression::None),
+        _ => (TileType::Unknown, "mlt", Compression::Gzip),
     };
+    let mut metadata = json!({"format":format});
+    if kind == ArtifactKind::TerrainPmtiles {
+        metadata["earth3d"] = json!({"encoding":"terrarium"});
+    }
     let path = dir.join(name);
     let mut writer = PmTilesWriter::new(tile_type)
         .internal_compression(Compression::Gzip)
-        .tile_compression(Compression::Gzip)
-        .metadata(&json!({"format":format}).to_string())
+        .tile_compression(compression)
+        .metadata(&metadata.to_string())
         .create(fs::File::create(&path).unwrap())
         .unwrap();
     let mut data = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());

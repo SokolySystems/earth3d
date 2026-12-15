@@ -32,6 +32,10 @@ pub enum MapScope {
     Vector,
     /// Also require MLT building meshes.
     Compact,
+    /// Vector buildings, Terrarium elevation and orthophotos.
+    Scenery,
+    /// Scenery with the MLT building archive.
+    Detailed,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -117,8 +121,11 @@ impl Payload {
         let mut manifest: RegionManifest = json(self.manifest.as_bytes())?;
         self.policy.check(&manifest, &self.manifest)?;
         let mut kinds = vec![ArtifactKind::Pmtiles];
-        if scope == MapScope::Compact {
+        if matches!(scope, MapScope::Compact | MapScope::Detailed) {
             kinds.push(ArtifactKind::MeshPmtiles);
+        }
+        if matches!(scope, MapScope::Scenery | MapScope::Detailed) {
+            kinds.extend([ArtifactKind::TerrainPmtiles, ArtifactKind::ImageryPmtiles]);
         }
         let mut local = Vec::new();
         let mut original = Vec::new();
@@ -168,12 +175,18 @@ pub fn sign_release_blocking(
         manifest: String::from_utf8(raw).map_err(|e| reject(e.to_string()))?,
     };
     let manifest: RegionManifest = json(payload.manifest.as_bytes())?;
-    let scope = if manifest.artifacts.iter().any(|art| {
-        art.kind == ArtifactKind::MeshPmtiles && payload.policy.allows(art, Usage::Offline)
-    }) {
-        MapScope::Compact
-    } else {
-        MapScope::Vector
+    let offline = |kind| {
+        manifest
+            .artifacts
+            .iter()
+            .any(|art| art.kind == kind && payload.policy.allows(art, Usage::Offline))
+    };
+    let ground = offline(ArtifactKind::TerrainPmtiles) || offline(ArtifactKind::ImageryPmtiles);
+    let scope = match (offline(ArtifactKind::MeshPmtiles), ground) {
+        (true, true) => MapScope::Detailed,
+        (true, false) => MapScope::Compact,
+        (false, true) => MapScope::Scenery,
+        (false, false) => MapScope::Vector,
     };
     let (_, objects) = payload.project(scope)?;
     staging::validate_plan_blocking(dist, &objects)?;

@@ -22,6 +22,12 @@ pub struct PackUrls {
     /// Archive of MLT v2 mesh tiles of the buildings, if built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_pmtiles: Option<String>,
+    /// Terrarium elevation PNGs for a MapLibre raster-dem source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain_pmtiles: Option<String>,
+    /// Orthophoto JPEGs for a MapLibre raster source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imagery_pmtiles: Option<String>,
     /// `3dtiles/tileset.json`, if built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tileset_3d: Option<String>,
@@ -46,6 +52,8 @@ impl PackUrls {
             [
                 &mut self.pmtiles,
                 &mut self.mesh_pmtiles,
+                &mut self.terrain_pmtiles,
+                &mut self.imagery_pmtiles,
                 &mut self.tileset_3d,
                 &mut self.archive_3tz,
                 &mut self.trees,

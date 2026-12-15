@@ -89,7 +89,13 @@ impl Policy {
                 return Err(reject(format!("no artifact for grant {name}")));
             };
             if found.next().is_some()
-                || !matches!(art.kind, ArtifactKind::Pmtiles | ArtifactKind::MeshPmtiles)
+                || !matches!(
+                    art.kind,
+                    ArtifactKind::Pmtiles
+                        | ArtifactKind::MeshPmtiles
+                        | ArtifactKind::TerrainPmtiles
+                        | ArtifactKind::ImageryPmtiles
+                )
                 || !name.ends_with(".pmtiles")
                 || !name
                     .bytes()

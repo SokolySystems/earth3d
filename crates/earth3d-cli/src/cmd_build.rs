@@ -2,6 +2,7 @@
 
 mod city_model;
 mod filters;
+mod ground;
 mod lane_report;
 mod manifest;
 mod overlays;
@@ -121,6 +122,8 @@ pub struct RegionBuildArgs<'a> {
     pub clip_polygon: Option<&'a str>,
     /// `--building-meshes`: also write the buildings as MLT v2 mesh tiles.
     pub building_meshes: bool,
+    /// Include deployable offline elevation and orthophoto layers.
+    pub usgs_ground: bool,
     /// Local CityJSON / CityJSONSeq LoD2 files fused at their own source tier.
     pub cityjson: &'a [std::path::PathBuf],
     /// Local CityGML LoD2 files fused at their own source tier.
@@ -130,6 +133,7 @@ pub struct RegionBuildArgs<'a> {
 /// Executes the full end-to-end region build pipeline.
 pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
     let (region_id, resolved_bbox) = resolve_region(args.region, args.bbox, args.slug)?;
+    let ground = ground::plan(resolved_bbox, args.usgs_ground)?;
     let exclude_box = parse_optional_bbox(args.exclude_bbox_csv)?;
     let clip_ring = resolve_clip_ring(args.clip_polygon)?;
     let mut dataset = ingest_into_dataset(
@@ -193,6 +197,7 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
         &mut dataset.sources,
     )?;
     let extent = RegionExtent {
+        ground,
         id: &region_id,
         bbox: resolved_bbox,
         clip_ring: clip_ring.as_deref(),
@@ -209,9 +214,20 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
 
 /// Identity and outline of the region being built.
 struct RegionExtent<'a> {
+    ground: ground::GroundPlan,
     id: &'a str,
     bbox: GeoBbox,
     clip_ring: Option<&'a [(f64, f64)]>,
+}
+
+impl RegionExtent<'_> {
+    fn water_grid(&self) -> (usize, usize) {
+        if self.bbox.max_lat - self.bbox.min_lat > 0.06 {
+            (2, 4)
+        } else {
+            (2, 2)
+        }
+    }
 }
 
 fn compile_region_artifacts(
@@ -232,11 +248,6 @@ fn compile_region_artifacts(
         (fused, overlays),
         (out_dir, args.building_meshes),
     )?;
-    let water_grid = if resolved_bbox.max_lat - resolved_bbox.min_lat > 0.06 {
-        (2, 4)
-    } else {
-        (2, 2)
-    };
     // The vector tiles, the ground truth and the counts keep every generated feature; only
     // the 3D scene leaves out what a published model shows instead.
     let drawn_buildings = city_model.buildings_to_draw(fused);
@@ -248,7 +259,7 @@ fn compile_region_artifacts(
             bridges: &drawn_bridges,
             tunnels: &overlays.tunnels,
             waters: &overlays.waters,
-            water_grid,
+            water_grid: region.water_grid(),
             roads: &overlays.roads,
             ..OverlayLayers::default()
         }
@@ -265,7 +276,7 @@ fn compile_region_artifacts(
     let (_, ml_size, ml_sha) =
         export_ml_ground_truth(fused, &out_dir.join("ml_ground_truth.jsonl"))?;
 
-    let manifest = build_region_manifest(ManifestInputs {
+    let mut manifest = build_region_manifest(ManifestInputs {
         region_id,
         bbox: resolved_bbox,
         footprint: region.clip_ring.unwrap_or_default(),
@@ -280,6 +291,9 @@ fn compile_region_artifacts(
         ml_sha,
         viewer,
     });
+    region
+        .ground
+        .append_blocking(args, &mut manifest, resolved_bbox)?;
     let manifest_path = write_manifest_and_sidecars(out_dir, &manifest)?;
     write_viewer_html(out_dir, &manifest)?;
     println!(

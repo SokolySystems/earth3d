@@ -9,7 +9,8 @@ use image::{DynamicImage, GenericImageView, Pixel};
 use crate::error::IngestError;
 use crate::http_cache::HttpCache;
 
-const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
+/// Public XYZ base for Terrarium elevation tiles.
+pub const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
 
 type TileCacheMap = HashMap<(u8, u32, u32), Option<Arc<DynamicImage>>>;
 type LayerTileCacheMap = HashMap<(usize, u8, u32, u32), Option<Arc<DynamicImage>>>;
@@ -250,3 +251,68 @@ fn decode_cached_image(cache: &HttpCache, url: &str) -> Result<DynamicImage, Ing
         reason: err.to_string(),
     })
 }
+
+/// Validate a 256 px tile for an offline pack. Preserve Terrarium and JPEG
+/// bytes exactly. USGS also serves transparent PNGs at the coast; flatten
+/// their unavailable pixels onto a neutral background for visual use only.
+///
+/// # Errors
+/// Returns an error on missing data, unexpected dimensions, codec or corrupt payload.
+pub fn ground_image_blocking(
+    cache: &HttpCache,
+    template: &str,
+    xyz: (u8, u32, u32),
+    elevation: bool,
+) -> Result<Vec<u8>, IngestError> {
+    let url = xyz_url(template, xyz.0, xyz.1, xyz.2);
+    let data = cache.get_bytes(&url)?;
+    validate_ground(data, url, elevation)
+}
+
+fn validate_ground(data: Vec<u8>, url: String, elevation: bool) -> Result<Vec<u8>, IngestError> {
+    let invalid = |reason: String| IngestError::Raster {
+        url: url.clone(),
+        reason,
+    };
+    let expected = match image::guess_format(&data) {
+        Ok(image::ImageFormat::Png) => image::ImageFormat::Png,
+        Ok(image::ImageFormat::Jpeg) if !elevation => image::ImageFormat::Jpeg,
+        _ => return Err(invalid("unsupported ground tile encoding".into())),
+    };
+    if data.len() > 512 * 1024 {
+        return Err(invalid("tile exceeds 512 KiB".into()));
+    }
+    let reader = || image::ImageReader::with_format(std::io::Cursor::new(&data), expected);
+    if reader()
+        .into_dimensions()
+        .map_err(|e| invalid(e.to_string()))?
+        != (256, 256)
+    {
+        return Err(invalid("expected 256 by 256 pixels".to_owned()));
+    }
+    let decoded = reader().decode().map_err(|e| invalid(e.to_string()))?;
+    if elevation && decoded.color().channel_count() < 3 {
+        return Err(invalid("Terrarium requires RGB".to_owned()));
+    }
+    if !elevation && expected == image::ImageFormat::Png {
+        let mut rgb = image::RgbImage::from_pixel(256, 256, image::Rgb([74, 93, 106]));
+        let rgba = decoded.into_rgba8();
+        if rgba.pixels().all(|pixel| pixel.0[3] == 0) {
+            return Err(invalid("imagery is entirely empty".into()));
+        }
+        for (dst, src) in rgb.pixels_mut().zip(rgba.pixels()) {
+            let mut pixel = dst.to_rgba();
+            pixel.blend(src);
+            *dst = pixel.to_rgb();
+        }
+        let mut encoded = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 90)
+            .encode_image(&rgb)
+            .map_err(|e| invalid(e.to_string()))?;
+        return Ok(encoded);
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests;

@@ -47,6 +47,8 @@ pub(super) fn check_reader_blocking(
         ArtifactKind::Pmtiles => ([2, 2, 1], "pbf"),
         // PMTiles v3 lacks a dedicated MLT tile type. Check the metadata as well.
         ArtifactKind::MeshPmtiles => ([2, 2, 0], "mlt"),
+        ArtifactKind::TerrainPmtiles => ([2, 1, 2], "png"),
+        ArtifactKind::ImageryPmtiles => ([2, 1, 3], "jpg"),
         _ => return Err(invalid()),
     };
     let mut header = [0; 127];
@@ -82,6 +84,14 @@ pub(super) fn check_reader_blocking(
         return Err(invalid());
     }
     let hints = metadata.get("earth3d");
+    if art.kind == ArtifactKind::TerrainPmtiles
+        && hints
+            .and_then(|v| v.get("encoding"))
+            .and_then(serde_json::Value::as_str)
+            != Some("terrarium")
+    {
+        return Err(invalid());
+    }
     let declared = |name: &str| hints?.get(name)?.as_u64();
     Ok(ArchiveProfile {
         min_zoom: *header.get(100).ok_or_else(invalid)?,

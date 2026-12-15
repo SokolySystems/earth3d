@@ -5,10 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgGroup, ArgMatches, Command};
 use earth3d_core::ArtifactKind;
-use earth3d_publish::{
-    download::release::MapScope,
-    library::{Library, Source},
-};
+use earth3d_publish::library::{Library, Source};
 use serde_json::json;
 
 use crate::{CliError, cmd_release::output_blocking, opt_path, opt_str};
@@ -35,7 +32,7 @@ fn request(name: &'static str) -> Command {
             Arg::new("scope")
                 .long("scope")
                 .default_value("vector")
-                .value_parser(["vector", "compact"]),
+                .value_parser(["vector", "compact", "scenery", "detailed"]),
         )
         .arg(publisher())
         .arg(
@@ -86,7 +83,7 @@ pub(crate) fn command() -> Command {
                 .arg(
                     Arg::new("format")
                         .long("format")
-                        .value_parser(["mvt", "mlt"]),
+                        .value_parser(["mvt", "mlt", "terrain", "imagery"]),
                 )
                 .arg(
                     Arg::new("path")
@@ -140,11 +137,7 @@ fn number(m: &ArgMatches, name: &str) -> Result<u64, CliError> {
 fn select_blocking(lib: &Library, args: &ArgMatches, plan_only: bool) -> Result<(), CliError> {
     let app = arg(args, "app")?;
     let region = arg(args, "region")?;
-    let scope = if arg(args, "scope")? == "compact" {
-        MapScope::Compact
-    } else {
-        MapScope::Vector
-    };
+    let scope = crate::cmd_release::scope(args)?;
     let source = if let Some(base) = opt_str(args, "publisher") {
         Source::Publisher(base)
     } else {
@@ -163,10 +156,13 @@ fn read_blocking(lib: &Library, args: &ArgMatches) -> Result<(), CliError> {
     let kind = if let Some(path) = opt_str(args, "path") {
         map.archive_for_path(path)
             .ok_or_else(|| CliError::Arg("archive is outside this map".into()))?
-    } else if arg(args, "format")? == "mlt" {
-        ArtifactKind::MeshPmtiles
     } else {
-        ArtifactKind::Pmtiles
+        match arg(args, "format")? {
+            "mlt" => ArtifactKind::MeshPmtiles,
+            "terrain" => ArtifactKind::TerrainPmtiles,
+            "imagery" => ArtifactKind::ImageryPmtiles,
+            _ => ArtifactKind::Pmtiles,
+        }
     };
     let offset = number(args, "offset")?;
     let length = number(args, "length")?;
