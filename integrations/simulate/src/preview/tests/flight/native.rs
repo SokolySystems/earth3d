@@ -5,6 +5,7 @@ use super::*;
 mod air;
 mod cities;
 mod city;
+mod coverage;
 mod landmark;
 mod streets;
 

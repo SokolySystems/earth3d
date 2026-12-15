@@ -4,7 +4,7 @@ mod ranges;
 use crate::SceneryBudget;
 use std::num::NonZeroU64;
 
-pub(super) const LIMIT: SceneryBudget = SceneryBudget {
+pub(in super::super) const LIMIT: SceneryBudget = SceneryBudget {
     resident_bytes: 1 << 30,
     reserved_bytes: 0,
     upload_bytes: 4 << 20,

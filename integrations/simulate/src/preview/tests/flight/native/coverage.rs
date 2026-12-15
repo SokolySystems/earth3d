@@ -1,0 +1,269 @@
+//! Audit mixed LOD submissions against independent signed building IDs
+//! throughout an approach, a turn and a climb back to skyline altitude.
+mod archive;
+use super::*;
+use crate::CityStreaming;
+use archive::Archive;
+use city::Pose;
+use earth3d_maplibre::audit;
+use sim_maplibre::{clip_from_anchor_enu, local_enu_from_geodetic};
+
+const SIZE: [u32; 2] = [1280, 720];
+const FRAMES: u64 = 480;
+
+fn pose(mut base: Pose, i: u64) -> Pose {
+    let progress = (i.saturating_sub(90) as f64 / 300.).min(1.);
+    let t = (std::f64::consts::TAU * progress).cos() * 0.5 + 0.5;
+    base.0[0] += 0.004 * (1. - t);
+    base.0[1] += 0.003 * (1. - t);
+    base.0[2] += 1500. * t;
+    base.0[3] += 60. * (std::f64::consts::TAU * progress).sin();
+    base.0[4] = -35. - 25. * t;
+    base
+}
+
+#[derive(Default)]
+struct History {
+    previous: Vec<u8>,
+    continuous: Vec<bool>,
+    rows: Vec<Value>,
+    gaps: usize,
+    upgrades: usize,
+    downgrades: usize,
+    mixed: usize,
+}
+
+impl History {
+    fn observe(
+        &mut self,
+        db: &Archive,
+        view: &ConformalFrameStamp,
+        drawn: Vec<u8>,
+        frame: &audit::Frame,
+        eye: usize,
+    ) {
+        let calls = frame.draws.iter().filter(|d| d.eye == eye).count();
+        let coarse: Vec<_> = frame.targets[eye]
+            .iter()
+            .filter_map(|t| {
+                let z = u8::from(t.z);
+                (z < 15).then(|| (15 - z, t.x as u32, t.y as u32))
+            })
+            .collect();
+        let mut below = 0usize;
+        self.previous.resize(drawn.len(), 0);
+        self.continuous.resize(drawn.len(), false);
+        let clip = clip_from_anchor_enu(view);
+        let (mut waiting, mut missing, mut parents, mut children, mut up, mut down) =
+            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for (&id, (point, [x, y])) in &db.points {
+            let enu = local_enu_from_geodetic(view, point, 0.).unwrap();
+            let p = clip * enu.extend(1.);
+            if p.w <= 0. || p.z < 0. || p.z > p.w || p.x.abs() > p.w || p.y.abs() > p.w {
+                self.continuous[id] = false;
+                continue;
+            }
+            // A distant target below the source minimum cannot request a
+            // skyline. Keep the deficit visible even at a fully settled pose.
+            if drawn[id] == 0
+                && coarse
+                    .iter()
+                    .any(|&(shift, u, v)| x >> shift == u && y >> shift == v)
+            {
+                below = below.wrapping_add(1);
+                self.continuous[id] = false;
+                continue;
+            }
+            match drawn[id] {
+                0 if self.continuous[id] => missing = missing.wrapping_add(1),
+                0 => waiting = waiting.wrapping_add(1),
+                15 => parents = parents.wrapping_add(1),
+                16 => children = children.wrapping_add(1),
+                _ => panic!("unrecognized zoom"),
+            }
+            if self.continuous[id] {
+                match (self.previous[id], drawn[id]) {
+                    (15, 16) => up = up.wrapping_add(1),
+                    (16, 15) => down = down.wrapping_add(1),
+                    _ => {}
+                }
+            }
+            self.continuous[id] |= drawn[id] != 0;
+        }
+        self.previous = drawn;
+        self.upgrades = self.upgrades.saturating_add(up);
+        self.downgrades = self.downgrades.saturating_add(down);
+        self.gaps = self.gaps.saturating_add(missing);
+        if parents > 0 && children > 0 {
+            self.mixed = self.mixed.wrapping_add(1);
+        }
+        self.rows.push(json!({"below_minzoom":below,"waiting":waiting,"missing":missing,"parents":parents,"children":children,"up":up,"down":down,"calls":calls}));
+    }
+
+    fn report(&self) -> Value {
+        json!({"up":self.upgrades,"down":self.downgrades,"mixed":self.mixed,"gaps":self.gaps,"frames":self.rows})
+    }
+    fn verify(&self) {
+        assert!(self.upgrades > 0 && self.downgrades > 0 && self.mixed > 0);
+        assert_eq!(self.gaps, 0);
+        for row in &self.rows[self.rows.len() - 30..] {
+            assert_eq!(row["waiting"], 0);
+            assert!(row["parents"].as_u64().unwrap() > 0);
+        }
+    }
+}
+
+fn capture_eyes(map: &NativeScenery, out: &Path, i: u64, stereo: bool) {
+    let save = |suffix: &str, pixels: &[u8]| {
+        image::save_buffer(
+            out.join(format!("frame-{i}{suffix}.png")),
+            pixels,
+            SIZE[0],
+            SIZE[1],
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    };
+    let left = map.read_rgba_blocking().unwrap();
+    save("", &left);
+    if stereo {
+        let right = map.read_right_rgba_blocking().unwrap();
+        save("-right", &right);
+        if i == FRAMES - 1 {
+            // Separate sRGB passes can round the same edge to adjacent
+            // 8-bit values. IDs and index coverage still have to agree exactly.
+            let mut different = 0usize;
+            for (&a, &b) in left.iter().zip(&right) {
+                assert!(a.abs_diff(b) <= 1, "same-pose channel delta: {a} vs {b}");
+                different = different.saturating_add(usize::from(a != b));
+            }
+            assert!(
+                different <= left.len() / 10_000,
+                "{different} differing channels"
+            );
+        } else if i == 240 {
+            assert!(difference(&left, &right) > 0, "missing stereo parallax");
+        }
+    }
+}
+
+fn fly(
+    db: &Archive,
+    map: &mut NativeScenery,
+    gpu: &HostGpu,
+    base: Pose,
+    out: &Path,
+    stereo: bool,
+) -> (Vec<History>, Value) {
+    let mut times = Vec::new();
+    let mut max_upload = 0;
+    let mut histories = vec![History::default()];
+    if stereo {
+        histories.push(History::default());
+    }
+    for i in 0..FRAMES {
+        let ns = i * 1_000_000_000 / 60;
+        let camera = pose(base, i);
+        let left = camera.offset_eye(ns, if stereo { -0.032 } else { 0. });
+        let right = if i == FRAMES - 1 {
+            left
+        } else {
+            camera.offset_eye(ns, 0.032)
+        };
+        assert!(audit::begin(map.draw_world()));
+        let time = Duration::from_nanos(ns);
+        let start = Instant::now();
+        if stereo {
+            map.render_stereo(time, left, right).unwrap();
+        } else {
+            map.render(time, left).unwrap();
+        }
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        times.push(start.elapsed().as_micros());
+        max_upload = max_upload.max(map.frame_stats().upload_bytes);
+        let world = map.draw_world();
+        let frame = audit::finish(world).unwrap();
+        assert_eq!(frame.targets.len(), histories.len());
+        for (eye, history) in histories.iter_mut().enumerate() {
+            let ids = db.submitted(world, &frame.draws, eye);
+            history.observe(db, if eye == 0 { &left } else { &right }, ids, &frame, eye);
+        }
+        if stereo {
+            assert!(
+                histories[0].previous == histories[1].previous,
+                "stereo disagrees at frame {i}"
+            );
+        }
+        if matches!(i, 89 | 165 | 240 | 315 | 479) {
+            capture_eyes(map, out, i, stereo);
+        }
+    }
+    times.sort_unstable();
+    let percentile = |n: usize| times[(times.len() * n).div_ceil(100) - 1];
+    (
+        histories,
+        json!({"p50_us":percentile(50),"p95_us":percentile(95),"p99_us":percentile(99),"max_us":percentile(100),"max_upload_bytes":max_upload}),
+    )
+}
+
+#[test]
+#[ignore = "requires GPU and a signed two-level skyline pack"]
+fn mesh_flight() {
+    let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
+    let name = std::env::var("SIMULATE_CITY_REGION").unwrap();
+    let out = path("SIMULATE_VISUAL_OUT_DIR");
+    let base = Pose(serde_json::from_str(&std::env::var("SIMULATE_CITY_POSE").unwrap()).unwrap());
+    let region = Region::open_blocking(
+        &path("SIMULATE_EARTH3D_ROOT"),
+        &path("SIMULATE_EARTH3D_TRUST"),
+        &name,
+    )
+    .unwrap();
+    let (scene, _) = benchmark_ground(&region);
+    let db = Archive::read_blocking(&region, &scene);
+    let gpu = host();
+    let workers = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let options = NativeOptions {
+        preferred: BuildingFormat::Mlt,
+        tier: CockpitDeviceTier::Desktop,
+        budget: ReadBudget::new(2, 2 << 20).unwrap(),
+    };
+    let mut map = region
+        .native_scenery_with_budget(
+            gpu.clone(),
+            workers.handle().clone(),
+            SIZE,
+            scene,
+            options,
+            Some(cities::pacing::LIMIT),
+        )
+        .unwrap();
+    assert_eq!(map.format(), BuildingFormat::Mlt);
+    assert_eq!(map.building_zoom_range(), Some((15, 16)));
+    assert!(map.set_city_streaming(CityStreaming {
+        prioritize_view: true,
+        bytes_per_second: std::num::NonZeroU64::new(1536 << 10)
+    }));
+    let stereo = !std::env::var("SIMULATE_MESH_STEREO").is_ok_and(|v| v == "0");
+    let phase = if stereo { Phase::Night } else { Phase::Cold };
+    map.set_daylight(&phase.sky_at(base.0[0], base.0[1]))
+        .unwrap();
+    let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo);
+    let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
+        "buildings":db.points.len(),"reads":summary(map.read_stats()),"stereo":stereo,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
+    std::fs::write(
+        out.join("flight.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(map.read_stats().failed, 0);
+    for history in histories {
+        history.verify();
+    }
+}

@@ -7,6 +7,8 @@
 # With pacing enabled, SIMULATE_SKYLINE_REFERENCE points to a matching full z15
 # replay directory for comparison with a signed --mesh-skyline city.
 # SIMULATE_CITY_KBPS optionally caps the paced run's local tile payload in decimal kbit/s.
+# SIMULATE_CHECK_MESH_FLIGHT=1 runs the signed z15/z16 handoff audit instead
+# of the static comparison. Use a city-center approach with room to turn.
 # SF Downtown example pose '[37.786,-122.406,300,36,-13]'
 # NYC Midtown example pose '[40.746,-73.994,365,29.8,-12]'
 set -euo pipefail
@@ -22,6 +24,18 @@ export SIMULATE_CITY_REGION="$3" SIMULATE_CITY_POSE="$4"
 mkdir -- "$5"
 SIMULATE_VISUAL_OUT_DIR=$(cd "$5" && pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/simulate}"
+if [[ ${SIMULATE_CHECK_MESH_FLIGHT:-0} == 1 ]]; then
+    for mode in mono-day stereo-night; do
+        mkdir -- "$5/$mode"
+        stereo=0
+        if [[ $mode == stereo-night ]]; then stereo=1; fi
+        SIMULATE_VISUAL_OUT_DIR="$SIMULATE_VISUAL_OUT_DIR/$mode" SIMULATE_MESH_STEREO="$stereo" \
+            cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
+            -- --ignored --exact preview::tests::flight::native::coverage::mesh_flight
+        test -s "$5/$mode/flight.json"
+    done
+    exit 0
+fi
 cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
     -- --ignored --exact preview::tests::flight::native::city::city_replay
 cat "$SIMULATE_VISUAL_OUT_DIR/city.json"

@@ -88,6 +88,7 @@ fn plugins(
 ) -> Vec<Box<dyn Plugin<HeadlessEnvironment>>> {
     let mut list: Vec<Box<dyn Plugin<HeadlessEnvironment>>> = vec![
         Box::new(RenderPlugin),
+        Box::new(stereo::ViewPhases),
         Box::new(maplibre::starfield::StarfieldPlugin),
         Box::new(BackgroundPlugin),
         Box::new(RasterPlugin::<DefaultRasterTransferables>::default()),

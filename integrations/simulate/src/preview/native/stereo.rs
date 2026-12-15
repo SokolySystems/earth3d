@@ -9,6 +9,42 @@ pub(super) fn eye_index(world: &World) -> usize {
         .map_or(0, |eye| eye.index)
 }
 
+pub(super) struct ViewPhases;
+
+impl Plugin<HeadlessEnvironment> for ViewPhases {
+    fn build(
+        &self,
+        schedule: &mut maplibre::schedule::Schedule,
+        _: std::rc::Rc<maplibre::kernel::Kernel<HeadlessEnvironment>>,
+        _: &mut World,
+        _: &mut maplibre::render::Renderer,
+    ) -> Result<(), maplibre::plugin::PluginError> {
+        use maplibre::{
+            context::MapContext,
+            render::render_phase::{LayerItem, RenderPhase, TileMaskItem, TranslucentItem},
+            schedule::RenderStageLabel,
+        };
+        // Cleanup runs once per pair. StereoReuse shares the covering and
+        // buffers, but Queue appends commands for each eye. Left-eye masks
+        // and draws would otherwise run again against the right attachment.
+        schedule.add_system_to_stage(RenderStageLabel::Prepare, |ctx: &mut MapContext| {
+            if eye_index(&ctx.world) != 0
+                && let Some((layers, masks, translucent)) = ctx.world.resources.query_mut::<(
+                    &mut RenderPhase<LayerItem>,
+                    &mut RenderPhase<TileMaskItem>,
+                    &mut RenderPhase<TranslucentItem>,
+                )>()
+            {
+                layers.clear();
+                masks.clear();
+                translucent.clear();
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 impl NativeScenery {
     /// Submit the two nearby eyes of one headset pose. The right eye reuses
     /// the left eye's terrain and tile coverage, so unrelated cameras need

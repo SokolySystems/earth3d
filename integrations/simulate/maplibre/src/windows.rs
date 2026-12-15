@@ -124,9 +124,13 @@ impl Plugin<HeadlessEnvironment> for Facades {
         &self,
         schedule: &mut Schedule,
         _: Rc<Kernel<HeadlessEnvironment>>,
-        _: &mut World,
+        _world: &mut World,
         _: &mut Renderer,
     ) -> Result<(), PluginError> {
+        #[cfg(feature = "draw-audit")]
+        if self.mesh.is_some() {
+            _world.resources.insert(crate::audit::Recorder::default());
+        }
         let origin = anchor(self.bounds);
         let layers = *self;
         let mut items = Vec::new();
@@ -216,6 +220,8 @@ fn queue(
     layers: Facades,
     items: &mut Vec<LayerItem>,
 ) -> SystemResult {
+    #[cfg(feature = "draw-audit")]
+    crate::audit::covering(&ctx.world);
     let resources = &ctx.world.resources;
     let Some(phase) = resources.get::<RenderPhase<LayerItem>>() else {
         return Ok(());
@@ -397,5 +403,9 @@ impl Draw<LayerItem> for Surface {
         let (first, base) = geometry.bind(pass, entry, *self);
         pass.set_vertex_buffer(1, pattern.buffer().slice(instance));
         pass.draw_indexed(first + range.start..first + range.end, base, 0..1);
+        #[cfg(feature = "draw-audit")]
+        if *self == Self::Mesh {
+            crate::audit::record(world, item.tile.coords, range);
+        }
     }
 }

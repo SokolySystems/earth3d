@@ -77,3 +77,9 @@ fn compact_footprints_keep_the_height_cutoff_and_the_pitched_skyline() {
         }
     }
 }
+
+impl NativeScenery {
+    pub(in crate::preview) fn draw_world(&self) -> &maplibre::tcs::world::World {
+        &self.map.context().world
+    }
+}

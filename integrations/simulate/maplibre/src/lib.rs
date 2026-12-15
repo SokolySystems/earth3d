@@ -3,6 +3,8 @@
 //! sources and layer selection. Update [`EMISSION`] and [`STREETS`] in the map's
 //! global state as the sun moves. Missing values leave lights off.
 
+#[cfg(feature = "draw-audit")]
+pub mod audit;
 mod twilight;
 mod windows;
 
