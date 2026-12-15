@@ -5,13 +5,12 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::super::super::download_url;
 use super::super::{VerifiedMap, archive, hash_file_sha256};
 use super::mirror::Transfer;
 use super::ranges::Ranges;
 use super::{
     Library, MapScope, PublishError, create_dir_blocking, encode,
-    installation::{Active, Admission, Receipt, check_revision_blocking, fetch_release_blocking},
+    installation::{Active, Admission, Receipt, check_revision_blocking},
     io, reject, selection_blocking, staging,
 };
 
@@ -111,7 +110,10 @@ impl Library {
                 }
                 let root = format!("{}/{region}", base.trim_end_matches('/'));
                 (
-                    fetch_release_blocking(&format!("{root}/release.json"))?,
+                    super::publisher::release_blocking(
+                        &self.publisher,
+                        &format!("{root}/release.json"),
+                    )?,
                     Some(root),
                 )
             }
@@ -275,7 +277,7 @@ impl Library {
             super::interest::save_blocking(slot, update.receipt.scope)?;
         }
         let limit = transfer.remaining;
-        let next_bytes = update.fetch_blocking(&objects, transfer)?;
+        let next_bytes = update.fetch_blocking(&objects, transfer, &self.publisher)?;
         transfer.check()?;
         if next_bytes.is_none() {
             update.activate_blocking(slot, region, &self.keys(region))?;
@@ -373,6 +375,7 @@ impl Update {
         &self,
         objects: &Path,
         transfer: &mut Transfer<'_>,
+        client: &ureq::Agent,
     ) -> Result<Option<u64>, PublishError> {
         for (index, ranges) in &self.missing {
             let root = self
@@ -385,11 +388,11 @@ impl Update {
                 .get(*index)
                 .zip(self.verified.manifest.artifacts.get(*index))
                 .ok_or_else(|| reject("missing planned archive"))?;
-            let url = download_url(root, &source.path)?;
+            let url = super::publisher::archive_url(root, &source.path)?;
             transfer.check()?;
             transfer.select(&self.verified, local);
             if let Some(ranges) = ranges {
-                if let Some(next) = ranges.fetch_blocking(objects, local, &url, transfer)? {
+                if let Some(next) = ranges.fetch_blocking(objects, local, &url, transfer, client)? {
                     return Ok(Some(next));
                 }
                 continue;
@@ -405,7 +408,13 @@ impl Update {
                 }
                 transfer.count_publisher_request();
                 transfer.remaining -= local.size_bytes;
-                staging::stage_artifact_blocking(local, &url, objects)?
+                let reader = super::publisher::open_blocking(
+                    client,
+                    &url,
+                    0..local.size_bytes,
+                    local.size_bytes,
+                )?;
+                staging::stage_reader_blocking(local, reader, objects)?
             };
             staging::install_blocking(staged, &objects.join(&local.path))?;
             archive::check_blocking(objects, local)?;

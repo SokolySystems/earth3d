@@ -10,6 +10,7 @@ mod interest;
 #[cfg(feature = "lan")]
 pub mod lan;
 mod mirror;
+mod publisher;
 mod ranges;
 mod reader;
 pub mod route;
@@ -51,6 +52,7 @@ pub struct Subscription {
 pub struct Library {
     root: PathBuf,
     trust: PathBuf,
+    publisher: ureq::Agent,
 }
 
 fn identifier(id: &str) -> Result<(), PublishError> {
@@ -88,6 +90,7 @@ impl Library {
         Self {
             root: root.join("earth3d-v1"),
             trust: trust_dir.to_owned(),
+            publisher: publisher::client().build(),
         }
     }
 

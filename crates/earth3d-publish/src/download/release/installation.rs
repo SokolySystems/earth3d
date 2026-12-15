@@ -80,8 +80,15 @@ pub(super) fn io(path: &Path, source: std::io::Error) -> PublishError {
 }
 
 pub(super) fn fetch_release_blocking(location: &str) -> Result<Envelope, PublishError> {
+    read_release_blocking(open_source_blocking(location)?, location)
+}
+
+pub(super) fn read_release_blocking(
+    reader: impl Read,
+    location: &str,
+) -> Result<Envelope, PublishError> {
     let mut bytes = Vec::new();
-    open_source_blocking(location)?
+    reader
         .take(MAX_METADATA_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| io(Path::new(location), e))?;

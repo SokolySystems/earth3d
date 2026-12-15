@@ -31,8 +31,7 @@ type Failure = Box<dyn Error>;
 type Reply = Result<PanelSnapshot, PublishError>;
 
 struct Config {
-    root: PathBuf,
-    trust: PathBuf,
+    library: Library,
     index: Option<PathBuf>,
     publisher: Option<String>,
     #[cfg(feature = "lan")]
@@ -65,8 +64,7 @@ impl Config {
             .transpose()?
             .unwrap_or(64 * 1024 * 1024);
         Ok(Self {
-            root,
-            trust,
+            library: Library::new(&root, &trust),
             publisher,
             #[cfg(feature = "lan")]
             registry: if offline {
@@ -95,7 +93,6 @@ impl Config {
     }
 
     fn run_blocking(&self, job: PanelJob) -> Reply {
-        let library = Library::new(&self.root, &self.trust);
         let local = ResourceAccess::Offline;
         #[cfg(feature = "lan")]
         let local = if self.devices.is_some() {
@@ -110,7 +107,7 @@ impl Config {
                 base,
                 transfer_bytes: self.limit,
             });
-        job.run_blocking(&library, self.index.as_deref(), access)
+        job.run_blocking(&self.library, self.index.as_deref(), access)
     }
 }
 
@@ -335,8 +332,7 @@ fn main() -> Result<(), Failure> {
         task.abort();
         return Err("world-resources worker did not stop within five seconds".into());
     }
-    app.ui
-        .flush_update_stop_blocking(&Library::new(&app.config.root, &app.config.trust))?;
+    app.ui.flush_update_stop_blocking(&app.config.library)?;
     outcome?;
     app.failure.map_or(Ok(()), Err)
 }

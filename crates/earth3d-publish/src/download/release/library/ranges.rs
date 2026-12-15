@@ -170,6 +170,7 @@ impl Ranges {
         art: &ArtifactRecord,
         url: &str,
         transfer: &mut super::mirror::Transfer<'_>,
+        client: &ureq::Agent,
     ) -> Result<Option<u64>, PublishError> {
         if let Some(next) = self
             .first_missing_size()
@@ -212,7 +213,7 @@ impl Ranges {
                 .end;
             let mut input = if remote {
                 transfer.count_publisher_request();
-                open_blocking(url, start..end, art.size_bytes)?
+                super::publisher::open_blocking(client, url, start..end, art.size_bytes)?
             } else {
                 local_blocking(&self.base, start)?
             };
@@ -298,47 +299,8 @@ fn writable_blocking(path: &Path, size: u64) -> Result<File, PublishError> {
     file.persist(path).map_err(|e| io(path, e.error))
 }
 
-fn local_blocking(path: &Path, start: u64) -> Result<Box<dyn Read>, PublishError> {
+pub(super) fn local_blocking(path: &Path, start: u64) -> Result<Box<dyn Read>, PublishError> {
     let mut file = File::open(path).map_err(|e| io(path, e))?;
     file.seek(SeekFrom::Start(start)).map_err(|e| io(path, e))?;
     Ok(Box::new(file))
-}
-
-fn open_blocking(url: &str, span: Range<u64>, total: u64) -> Result<Box<dyn Read>, PublishError> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        let path = Path::new(url.strip_prefix("file://").unwrap_or(url));
-        if fs::metadata(path).map_err(|e| io(path, e))?.len() != total {
-            return Err(reject(format!("wrong publisher size for {url}")));
-        }
-        return local_blocking(path, span.start);
-    }
-    let full = span == (0..total);
-    let range = format!("{}-{}", span.start, span.end - 1);
-    let mut request = ureq::get(url).set("Accept-Encoding", "identity");
-    if !full {
-        request = request.set("Range", &format!("bytes={range}"));
-    }
-    let resp = request.call().map_err(|err| PublishError::R2 {
-        url: url.to_owned(),
-        reason: err.to_string(),
-    })?;
-    let status = if full {
-        resp.status() == 200
-    } else {
-        resp.status() == 206
-            && resp.header("Content-Range") == Some(format!("bytes {range}/{total}").as_str())
-    };
-    if !status
-        || resp
-            .header("Content-Encoding")
-            .is_some_and(|s| !s.eq_ignore_ascii_case("identity"))
-        || resp
-            .header("Content-Length")
-            .is_some_and(|s| s.parse::<u64>().ok() != Some(span.end - span.start))
-    {
-        return Err(reject(format!(
-            "invalid archive response for {url} at {range}"
-        )));
-    }
-    Ok(resp.into_reader())
 }
