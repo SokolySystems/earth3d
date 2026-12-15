@@ -155,7 +155,7 @@ impl Region {
             catalog: CatalogTileLoader::new(scenery.clone()),
             map: self.map.clone(),
             archive,
-            street_archive: (streets && format == BuildingFormat::Mlt)
+            street_archive: matches!(streets, streets::Source::Footprints(_))
                 .then(|| self.archive.clone()),
         };
         let assets = SharedMapAssets::with_loader(SharedLoader::new(loader)).with_asset_cache(
@@ -182,7 +182,7 @@ impl Region {
                 pinned_dem.then(|| scenery.clone()),
                 self.map.verified().manifest().bounds,
                 self.has_vector_windows(),
-                streets,
+                streets != streets::Source::Disabled,
             ),
         )
         .map_err(|source| MapAdapterError::Assemble { source })?;

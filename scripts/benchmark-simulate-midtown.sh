@@ -2,6 +2,7 @@
 # A signed nyc-midtown vector or compact subscription must already exist for app simulate.
 # The benchmark renders from local files on the host GPU. Cargo may fetch build dependencies.
 # Set SIMULATE_REQUIRE_WINDOWS=1 to require visible emission from a window_v1 mesh pack.
+# Set SIMULATE_REQUIRE_EMBEDDED_STREETS=1 for MLT curb emission and single-archive budget checks.
 # Set SIMULATE_REQUIRE_STREETS=1 on packs with street_lights to compare curb emission.
 # Set SIMULATE_REQUIRE_VECTOR_WINDOWS=1 to check the footprint path independently.
 # SIMULATE_NATIVE_TIER=handheld or browser exercises those device budgets on the host GPU.

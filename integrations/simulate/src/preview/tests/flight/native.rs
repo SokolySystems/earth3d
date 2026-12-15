@@ -150,6 +150,7 @@ fn run(
         first += phase.frames();
     }
     let stats = budget.stats();
+    let shared_lights = format == BuildingFormat::Mlt && region.mesh_has_streets();
     let emission = (format == BuildingFormat::Mlt || label == "mvt")
         .then(|| compare_emission(&mut map, gpu, &samples, first, out, label));
     drop(map);
@@ -166,7 +167,7 @@ fn run(
         .map(|s| s.data["peak_upload_bytes"].as_u64().unwrap())
         .max()
         .unwrap();
-    let report = json!({"warm_upload_bytes":warm_bytes,"warm_peak_upload_bytes":warm_peak,
+    let report = json!({"embedded_streets":shared_lights,"warm_upload_bytes":warm_bytes,"warm_peak_upload_bytes":warm_peak,
         "requested":format!("{requested:?}"),"selected":format!("{format:?}"),"emission":emission,
         "archive":summary(stats),"phases":samples.iter().map(|s|&s.data).collect::<Vec<_>>()});
     (samples, report)
@@ -219,7 +220,7 @@ fn compare_emission(
     let again = sample(map, gpu, Phase::Night, first);
     report["repeat_drift"] = json!(difference(&lit[6].pixels, &again.pixels));
     report["repeat"] = again.data;
-    if std::env::var_os("SIMULATE_REQUIRE_STREETS").is_some() {
+    if std::env::var_os("SIMULATE_REQUIRE_STREETS").is_some() || require_embedded() {
         report["streets"] =
             streets::compare(map, gpu, lit, first + Phase::Night.frames(), out, label);
     }
@@ -334,14 +335,29 @@ fn verify_vector_cache(mvt: &Value) {
     }
 }
 
+fn require_embedded() -> bool {
+    std::env::var_os("SIMULATE_REQUIRE_EMBEDDED_STREETS").is_some()
+}
+
 fn verify_formats(mvt: &Value, mlt: &Value, comparisons: &[Value], pinned: bool) {
     let first = &comparisons[0];
     let require_windows = std::env::var_os("SIMULATE_REQUIRE_WINDOWS").is_some();
     let vector_windows = std::env::var_os("SIMULATE_REQUIRE_VECTOR_WINDOWS").is_some();
     verify_emission(mvt, vector_windows, pinned);
+    if require_embedded() {
+        assert_eq!(
+            mlt["embedded_streets"], true,
+            "expected a shared mesh and street layer source"
+        );
+    }
     if mlt["selected"] == "Mlt" {
         verify_emission(mlt, require_windows, pinned);
         verify_mesh_uploads(mlt, pinned);
+        if mlt["embedded_streets"] == true && pinned && mlt["emission"]["streets"].is_object() {
+            // A second Midtown footprint source would cost about 1.5 MB more.
+            let archive = &mlt["archive"];
+            assert!(archive["bytes"].as_u64().unwrap() < 3 << 20, "{archive}");
+        }
         assert!(first["different"].as_u64().unwrap() > 1000);
     } else {
         assert!(!require_windows, "mesh window test requires MLT");
