@@ -14,12 +14,17 @@ const IDLE: Conditions = Conditions {
 };
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    #[allow(
+        deprecated,
+        reason = "use the LAN build's ring backend without global defaults"
+    )]
+    let ring = rustls::crypto::ring::default_provider();
+    std::sync::Arc::new(ring)
+}
+
 fn paired(a: &Identity, b: &Identity) -> Pair {
-    a.pair(
-        b.certificate(),
-        rustls::ClientConfig::builder().crypto_provider().clone(),
-    )
-    .unwrap()
+    a.pair(b.certificate(), provider()).unwrap()
 }
 
 struct WakeAccept<'a> {

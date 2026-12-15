@@ -2,6 +2,7 @@
 //! Only signed chunks leave the reader, even if a pinned file changes in place.
 
 use earth3d_core::ArtifactKind;
+use std::sync::Arc;
 use time::OffsetDateTime;
 
 use super::super::{Usage, VerifiedMap, chunks::BYTES, digest};
@@ -12,7 +13,7 @@ use super::{Library, OpenMap, PublishError, installation, reject};
 pub struct LocalShare<'a> {
     library: &'a Library,
     app: String,
-    active: Option<OpenMap>,
+    active: Option<Arc<OpenMap>>,
     kind: ArtifactKind,
     pub(super) sha256: String,
     pub(super) size: u64,
@@ -110,24 +111,52 @@ impl Library {
         kind: ArtifactKind,
         byte_cap: u64,
     ) -> Result<LocalShare<'_>, PublishError> {
-        if byte_cap == 0 {
+        self.allow_local_layers_blocking(app, region, release_id, &[kind], byte_cap)?
+            .pop()
+            .ok_or_else(|| reject("missing local sharing grant"))
+    }
+
+    /// Pin and verify a regional selection once for all explicitly approved layers.
+    /// Grants have independent per-layer allowances and revocation. The hosting
+    /// session must also enforce its own aggregate limit. Opens no sockets.
+    ///
+    /// # Errors
+    ///
+    /// Rejects the entire request if any layer is ineligible or repeated, if
+    /// the selection changed, or if the budget or list of layers is empty.
+    pub fn allow_local_layers_blocking(
+        &self,
+        app: &str,
+        region: &str,
+        release_id: &str,
+        kinds: &[ArtifactKind],
+        byte_cap: u64,
+    ) -> Result<Vec<LocalShare<'_>>, PublishError> {
+        if byte_cap == 0 || kinds.is_empty() {
             return Err(reject("empty local sharing allowance"));
         }
-        let map = self.open_blocking(app, region)?;
+        let map = Arc::new(self.open_blocking(app, region)?);
         let verified = map.verified();
         if verified.id() != release_id {
             return Err(reject("release differs from approved selection"));
         }
-        let art = eligible(verified, kind)?;
-        Ok(LocalShare {
-            library: self,
-            app: app.to_owned(),
-            kind,
-            sha256: art.sha256_hex.clone(),
-            size: art.size_bytes,
-            active: Some(map),
-            remaining: byte_cap,
-        })
+        let mut grants = Vec::new();
+        for (index, &kind) in kinds.iter().enumerate() {
+            if kinds.iter().take(index).any(|prior| *prior == kind) {
+                return Err(reject("repeated local sharing grant"));
+            }
+            let art = eligible(verified, kind)?;
+            grants.push(LocalShare {
+                library: self,
+                app: app.to_owned(),
+                kind,
+                sha256: art.sha256_hex.clone(),
+                size: art.size_bytes,
+                active: Some(Arc::clone(&map)),
+                remaining: byte_cap,
+            });
+        }
+        Ok(grants)
     }
 }
 

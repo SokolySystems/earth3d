@@ -17,13 +17,17 @@ pub(super) struct Inbox {
 
 impl Inbox {
     pub(super) fn open_blocking(shared: &Shared, ip: IpAddr) -> Result<Self, LanError> {
-        if !channel::local(ip) {
+        Self::bind_blocking(shared, SocketAddr::new(ip, 0))
+    }
+
+    pub(super) fn bind_blocking(shared: &Shared, addr: SocketAddr) -> Result<Self, LanError> {
+        if !channel::local(addr.ip()) {
             return Err(LanError::Denied);
         }
         let poll = Poll::new()?;
         let wake = Arc::new(Waker::new(poll.registry(), Token(1))?);
         shared.listen(wake)?;
-        let mut listener = TcpListener::bind(SocketAddr::new(ip, 0))?;
+        let mut listener = TcpListener::bind(addr)?;
         poll.registry()
             .register(&mut listener, Token(0), Interest::READABLE)?;
         shared.check()?;

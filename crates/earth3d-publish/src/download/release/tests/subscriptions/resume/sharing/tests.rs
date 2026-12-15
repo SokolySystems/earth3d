@@ -418,3 +418,43 @@ fn stopping_during_a_lookup_prevents_fallback_and_activation() {
         assert!(f.library.open_blocking(BAG, REGION).is_err());
     }
 }
+
+#[test]
+fn regional_grants_require_every_layer_and_revoke_independently() {
+    let mut f = authorized(false);
+    let layers = [Pmtiles, ArtifactKind::MeshPmtiles];
+    for allowed in [false, true] {
+        if allowed {
+            f.site.policy["revision"] = json!(2);
+            f.site.policy["layers"]["landmarks.pmtiles"]["uses"] =
+                json!(["offline", "peer_share", "redistribute"]);
+            f.site.sign().unwrap();
+        }
+        let id = f
+            .library
+            .sync_blocking(SIM, REGION, MapScope::Compact, f.source())
+            .unwrap()
+            .release_id;
+        let approve = |kinds: &[ArtifactKind]| {
+            f.library
+                .allow_local_layers_blocking(SIM, REGION, &id, kinds, BYTES)
+        };
+        assert!(approve(&[]).is_err());
+        assert!(approve(&[Pmtiles, Pmtiles]).is_err());
+        if !allowed {
+            assert!(approve(&layers).is_err());
+            continue;
+        }
+        let mut shares = approve(&layers).unwrap();
+        let buildings = hash_file_sha256(&f.stored()).unwrap().1;
+        let mesh = f.site.dist.join("landmarks.pmtiles");
+        let sha = hash_file_sha256(&mesh).unwrap().1;
+        shares[0].revoke();
+        assert!(shares[0].read_chunk_blocking(&buildings, 0).is_err());
+        assert!(shares[1].read_chunk_blocking(&buildings, 0).is_err());
+        assert_eq!(
+            shares[1].read_chunk_blocking(&sha, 0).unwrap(),
+            fs::read(mesh).unwrap()
+        );
+    }
+}

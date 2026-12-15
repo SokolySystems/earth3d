@@ -87,10 +87,11 @@ impl Drop for Control {
     }
 }
 
-/// One peer, one archive, one total allowance. Initially paused.
+/// All approved peers and archives share one total allowance. Initially paused.
 pub struct Session<'p, 'l> {
-    pair: &'p Pair,
-    share: LocalShare<'l>,
+    server: &'p Server,
+    shares: Vec<LocalShare<'l>>,
+    remaining: u64,
     signal: Arc<Signal>,
     ends: Instant,
     rate: u64,
@@ -110,7 +111,21 @@ impl Pair {
         lifetime: Duration,
         bytes_per_second: u64,
     ) -> Result<(Session<'p, 'l>, Control), LanError> {
-        if bytes_per_second == 0 || lifetime.is_zero() {
+        let cap = share.remaining_bytes();
+        self.server
+            .session(vec![share], lifetime, bytes_per_second, cap)
+    }
+}
+
+impl Server {
+    pub(super) fn session<'p, 'l>(
+        &'p self,
+        shares: Vec<LocalShare<'l>>,
+        lifetime: Duration,
+        bytes_per_second: u64,
+        remaining: u64,
+    ) -> Result<(Session<'p, 'l>, Control), LanError> {
+        if bytes_per_second == 0 || lifetime.is_zero() || remaining == 0 || shares.is_empty() {
             return Err(LanError::Denied);
         }
         let signal = Arc::new(Signal::default());
@@ -118,8 +133,9 @@ impl Pair {
             .checked_add(lifetime)
             .ok_or(LanError::Denied)?;
         let session = Session {
-            pair: self,
-            share,
+            server: self,
+            shares,
+            remaining,
             signal: signal.clone(),
             ends,
             rate: bytes_per_second,
@@ -132,7 +148,7 @@ impl Session<'_, '_> {
     /// Unreserved payload bytes. An interrupted send is not refunded.
     #[must_use]
     pub const fn remaining_bytes(&self) -> u64 {
-        self.share.remaining_bytes()
+        self.remaining
     }
 
     /// Serve one request on a host-accepted socket from a blocking worker.
@@ -169,19 +185,37 @@ impl Session<'_, '_> {
         timeout: Duration,
         deadline: Instant,
     ) -> Result<u64, LanError> {
-        let mut stream = self.pair.accept_blocking(Channel::new(stream, timeout)?)?;
+        let mut stream = self
+            .server
+            .accept_blocking(Channel::new(stream, timeout)?)?;
         let request = range::header_blocking(&mut stream)?;
-        let (id, block) = Block::parse(&request, self.share.size)?;
+        let digest = Block::digest(&request)?;
+        let position = self
+            .shares
+            .iter()
+            .position(|s| s.sha256 == digest)
+            .ok_or(LanError::Denied)?;
+        let share = self.shares.get(position).ok_or(LanError::Denied)?;
+        let size = share.size;
+        let (id, block) = Block::parse(&request, size)?;
+        if block.len > self.remaining || block.len > share.remaining_bytes() {
+            return Err(LanError::Denied);
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if self.cost(block.len) > remaining || self.signal.lock()?.active.is_none() {
             return Err(LanError::Denied);
         }
-        let bytes = self.share.read_chunk_blocking(id, block.index)?;
+        let bytes = self
+            .shares
+            .get_mut(position)
+            .ok_or(LanError::Denied)?
+            .read_chunk_blocking(id, block.index)?;
+        self.remaining -= block.len;
         let start = Instant::now();
         if self.cost(block.len) > deadline.saturating_duration_since(start) {
             return Err(LanError::Denied);
         }
-        stream.write_all(block.response(self.share.size).as_bytes())?;
+        stream.write_all(block.response(size).as_bytes())?;
         let mut sent = 0;
         for slice in bytes.chunks(16 << 10) {
             sent += slice.len() as u64;

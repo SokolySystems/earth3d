@@ -4,6 +4,8 @@
 
 mod discovery;
 pub use discovery::Nearby;
+mod appliance;
+pub use appliance::{Enrollment, MirrorLimits, MirrorStats};
 mod inbox;
 mod stop;
 pub(super) use stop::Shared;
@@ -166,7 +168,7 @@ impl Device {
         let peer = stream.peer_addr()?.ip();
         let mut hello = Channel::new(stream, HELLO)?;
         self.shared.watch_blocking(hello.stream())?;
-        let pair = self.compare_blocking(&mut hello, identity, true, None, &mut emit)?;
+        let pair = self.compare_blocking(&mut hello, identity, true, None, MAGIC, &mut emit)?;
         let mut ready = pair.accept_blocking(hello)?;
         self.shared.check()?;
         share.require_live_blocking()?;
@@ -228,8 +230,14 @@ impl Device {
         let stream = std::net::TcpStream::connect_timeout(&address, HELLO)?;
         self.shared.watch_blocking(&stream)?;
         let mut hello = Channel::new(stream, HELLO)?;
-        let pair =
-            self.compare_blocking(&mut hello, Identity::generate()?, false, pin, &mut emit)?;
+        let pair = self.compare_blocking(
+            &mut hello,
+            Identity::generate()?,
+            false,
+            pin,
+            MAGIC,
+            &mut emit,
+        )?;
         let mut ready = pair.connect_blocking(hello)?;
         let mut sha = [0; 64];
         ready.read_exact(&mut sha)?;
@@ -252,11 +260,12 @@ impl Device {
         identity: Identity,
         sender: bool,
         pin: Option<[u8; 32]>,
+        purpose: &[u8; 8],
         emit: &mut impl FnMut(LinkEvent),
     ) -> Result<Pair, LanError> {
         let local = identity.certificate();
         let len = u16::try_from(local.len()).map_err(|_| LanError::Denied)?;
-        channel.write_all(MAGIC)?;
+        channel.write_all(purpose)?;
         channel.write_all(&len.to_be_bytes())?;
         channel.write_all(local)?;
         let mut magic = [0; MAGIC.len()];
@@ -264,7 +273,7 @@ impl Device {
         channel.read_exact(&mut magic)?;
         channel.read_exact(&mut size)?;
         let n = usize::from(u16::from_be_bytes(size));
-        if &magic != MAGIC || !(1..=4096).contains(&n) {
+        if &magic != purpose || !(1..=4096).contains(&n) {
             return Err(LanError::Denied);
         }
         let mut peer = vec![0; n];
@@ -280,7 +289,7 @@ impl Device {
             [peer.as_slice(), local]
         };
         let mut hash = Sha256::new();
-        hash.update(MAGIC);
+        hash.update(purpose);
         for cert in ordered {
             hash.update(Sha256::digest(cert));
         }

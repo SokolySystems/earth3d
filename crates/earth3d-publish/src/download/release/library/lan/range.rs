@@ -51,12 +51,15 @@ impl Block {
         )
     }
 
-    pub(super) fn parse(text: &str, total: u64) -> Result<(&str, Self), LanError> {
-        let sha = text
-            .strip_prefix("GET /v1/")
+    pub(super) fn digest(text: &str) -> Result<&str, LanError> {
+        text.strip_prefix("GET /v1/")
             .and_then(|s| s.split_once(' '))
             .map(|(id, _)| id)
-            .ok_or(LanError::Denied)?;
+            .ok_or(LanError::Denied)
+    }
+
+    pub(super) fn parse(text: &str, total: u64) -> Result<(&str, Self), LanError> {
+        let sha = Self::digest(text)?;
         let start = text
             .split_once("Range: bytes=")
             .and_then(|(_, s)| s.split_once('-'))

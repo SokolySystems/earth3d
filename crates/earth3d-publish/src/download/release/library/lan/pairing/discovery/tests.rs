@@ -119,6 +119,7 @@ fn changed_peer_certificate_is_rejected_before_confirmation() {
             Identity::generate().unwrap(),
             true,
             None,
+            super::super::MAGIC,
             &mut drop,
         );
         assert!(result.is_err());

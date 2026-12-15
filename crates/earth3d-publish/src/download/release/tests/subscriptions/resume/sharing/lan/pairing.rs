@@ -5,10 +5,11 @@ use std::{
     sync::mpsc,
 };
 
+mod appliance;
 mod tests;
 
 fn devices() -> (Device, crate::library::lan::LinkStop) {
-    Device::new(rustls::ClientConfig::builder().crypto_provider().clone())
+    Device::new(provider())
 }
 
 fn limits() -> OfferLimits {

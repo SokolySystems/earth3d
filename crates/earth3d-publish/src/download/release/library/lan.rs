@@ -4,9 +4,14 @@
 
 mod channel;
 mod pairing;
-pub use pairing::{Approval, Device, Joined, LinkEvent, LinkStop, Nearby, OfferLimits};
+pub use pairing::{
+    Approval, Device, Enrollment, Joined, LinkEvent, LinkStop, MirrorLimits, MirrorStats, Nearby,
+    OfferLimits,
+};
 mod range;
 mod session;
+mod station;
+pub use station::Station;
 
 pub use session::{Conditions, Control, Session};
 
@@ -84,51 +89,46 @@ impl Identity {
         confirmed_peer: &[u8],
         provider: Arc<rustls::crypto::CryptoProvider>,
     ) -> Result<Pair, LanError> {
-        if confirmed_peer == self.certificate() {
-            return Err(LanError::Denied);
-        }
-        let peer = CertificateDer::from(confirmed_peer.to_vec());
-        let mut roots = RootCertStore::empty();
-        roots.add(peer.clone())?;
-        let verifier =
-            WebPkiClientVerifier::builder_with_provider(Arc::new(roots.clone()), provider.clone())
-                .build()?;
-        let key = || PrivatePkcs8KeyDer::from(self.0.signing_key.serialize_der()).into();
-        let chain = || vec![self.0.cert.der().clone()];
-        let server = ServerConfig::builder_with_provider(provider.clone())
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(chain(), key())?;
-        let client = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_root_certificates(roots)
-            .with_client_auth_cert(chain(), key())?;
-        Ok(Pair {
-            peer,
-            client: Arc::new(client),
-            server: Arc::new(server),
-        })
+        Station::from_identity(self).pair(confirmed_peer, provider)
     }
+}
+
+struct Server {
+    pins: Vec<CertificateDer<'static>>,
+    config: Arc<ServerConfig>,
 }
 
 /// A mutually authenticated peer. No permission to read a library is implied.
 pub struct Pair {
     peer: CertificateDer<'static>,
     client: Arc<ClientConfig>,
-    server: Arc<ServerConfig>,
+    server: Server,
+}
+
+impl Server {
+    fn accept_blocking(
+        &self,
+        mut channel: Channel,
+    ) -> Result<StreamOwned<ServerConnection, Channel>, LanError> {
+        let mut tls = ServerConnection::new(self.config.clone())?;
+        tls.complete_io(&mut channel)?;
+        if !tls
+            .peer_certificates()
+            .and_then(|certs| certs.first())
+            .is_some_and(|leaf| self.pins.contains(leaf))
+        {
+            return Err(LanError::Denied);
+        }
+        Ok(StreamOwned::new(tls, channel))
+    }
 }
 
 impl Pair {
     fn accept_blocking(
         &self,
-        mut channel: Channel,
+        channel: Channel,
     ) -> Result<StreamOwned<ServerConnection, Channel>, LanError> {
-        let mut tls = ServerConnection::new(self.server.clone())?;
-        tls.complete_io(&mut channel)?;
-        if tls.peer_certificates().and_then(|certs| certs.first()) != Some(&self.peer) {
-            return Err(LanError::Denied);
-        }
-        Ok(StreamOwned::new(tls, channel))
+        self.server.accept_blocking(channel)
     }
 
     fn connect_blocking(
