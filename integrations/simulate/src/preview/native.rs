@@ -2,6 +2,8 @@
 //! multi-slot truth map owns its plugin list and cannot accept a mesh plugin.
 
 mod air;
+mod allocation;
+pub use allocation::{SceneryBudget, SceneryPools, SceneryStats};
 mod grounding;
 mod idle;
 mod landmark;
@@ -171,6 +173,7 @@ impl Region {
             .ok_or(MapAdapterError::InvalidViewportSize { width, height })?;
         let _context = workers.enter();
         let settings = tier.truth_scene_settings(wgpu::TextureFormat::Rgba8UnormSrgb);
+        let drapes = allocation::Drapes::new(settings.terrain_drape_size);
         let (kernel, renderer) =
             create_headless_renderer_on_host_gpu_with_shared_assets(16, 16, gpu, settings, &assets)
                 .map_err(|source| MapAdapterError::RendererInit { source })?;
@@ -208,6 +211,7 @@ impl Region {
         Ok(NativeScenery {
             map,
             still: None,
+            drapes,
             workers,
             slot,
             size,
@@ -278,6 +282,7 @@ fn plugins(
 pub struct NativeScenery {
     map: HeadlessMap,
     still: Option<idle::Still>,
+    drapes: allocation::Drapes,
     workers: Handle,
     slot: ViewSlotId,
     size: PhysicalSize,
@@ -373,6 +378,9 @@ impl NativeScenery {
     #[must_use]
     pub fn frame_stats(&self) -> FrameStats {
         let mut stats = self.map.last_frame_stats();
+        if let Some(shared) = self.scenery_stats() {
+            stats.upload_bytes = shared.upload_bytes;
+        }
         // The depth resolve and weather composite issue raw wgpu draws.
         stats.draws = stats
             .draws

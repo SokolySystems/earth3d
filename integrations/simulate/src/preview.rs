@@ -26,7 +26,7 @@ pub use weather::SceneWeather;
 mod native;
 pub use native::{
     BuildingFormat, Landmark, LandmarkBudget, LandmarkError, LandmarkSet, LandmarkStats,
-    NativeOptions, NativeScenery,
+    NativeOptions, NativeScenery, SceneryBudget, SceneryPools, SceneryStats,
 };
 
 #[cfg(test)]

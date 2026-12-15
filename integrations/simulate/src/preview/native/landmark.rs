@@ -259,12 +259,14 @@ pub(super) struct Layer {
     pub(super) sites: LandmarkSet,
     pub(super) budget: LandmarkBudget,
     pub(super) lights_off: bool,
+    pub(super) allocation: super::allocation::Allocation,
     height: u32,
     frame: Rc<RefCell<Frame>>,
 }
 
 #[derive(Default)]
 struct Frame {
+    stereo: bool,
     sites: LandmarkSet,
     budget: LandmarkBudget,
     visible: Vec<Candidate>,
@@ -294,6 +296,7 @@ impl Layer {
     ) {
         let mut frame = self.frame.borrow_mut();
         frame.sites = self.sites.clone();
+        frame.stereo = right.is_some();
         frame.budget = self.budget;
         frame.visible.clear();
         if self.sites.0.is_empty() {
@@ -384,14 +387,20 @@ impl Plugin<HeadlessEnvironment> for Layer {
     ) -> Result<(), PluginError> {
         world.resources.insert(gpu::State::default());
         let frame = self.frame.clone();
-        schedule.add_system_to_stage(RenderStageLabel::Queue, move |ctx: &mut MapContext| {
-            if super::stereo::eye_index(&ctx.world) == 0
-                && let Some(state) = ctx.world.resources.get_mut::<gpu::State>()
-            {
-                state.prepare(&ctx.renderer, &frame.borrow());
-            }
-            Ok(())
-        })?;
+        let allocation = self.allocation.clone();
+        schedule.add_system_to_stage(
+            RenderStageLabel::PhaseSort,
+            move |ctx: &mut MapContext| {
+                if super::stereo::eye_index(&ctx.world) == 0 {
+                    let mut frame = frame.borrow_mut();
+                    frame.budget = allocation.admit(ctx, frame.stereo, frame.budget);
+                    if let Some(state) = ctx.world.resources.get_mut::<gpu::State>() {
+                        state.prepare(&ctx.renderer, &frame);
+                    }
+                }
+                Ok(())
+            },
+        )?;
         if world.resources.get::<PassDrawHooks>().is_none() {
             world.resources.insert(PassDrawHooks::new());
         }

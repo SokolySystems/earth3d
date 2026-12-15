@@ -37,6 +37,13 @@ struct Material {
     streets: f32,
 }
 
+pub(super) fn uniform_bytes(world: &World) -> u64 {
+    world
+        .resources
+        .get::<Material>()
+        .map_or(0, |m| m.uniform.size())
+}
+
 impl Material {
     fn pipeline(&self, kind: Surface) -> Option<&wgpu::RenderPipeline> {
         self.pipelines.get(kind as usize)?.as_ref()

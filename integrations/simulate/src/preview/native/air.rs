@@ -145,6 +145,17 @@ impl Plugin<HeadlessEnvironment> for Air {
     }
 }
 
+pub(super) fn uniform_bytes(resources: &maplibre::render::RenderResources) -> u64 {
+    if matches!(
+        resources.depth_readout_texture,
+        maplibre::render::eventually::Eventually::Initialized(_)
+    ) {
+        std::mem::size_of::<Params>() as u64
+    } else {
+        0
+    }
+}
+
 pub(super) fn extra_draws(ctx: &MapContext) -> u32 {
     gpu::draws(&ctx.world)
 }

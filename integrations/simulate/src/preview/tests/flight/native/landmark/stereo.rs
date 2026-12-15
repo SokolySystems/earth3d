@@ -1,5 +1,6 @@
 //! Compare synchronized headset poses against each eye rendered alone.
 use super::*;
+mod allocation;
 mod idle;
 use cluster::VIEW;
 
@@ -162,6 +163,7 @@ pub(super) fn replay(
     verify_mismatched_stamps(&mut map);
     drop(map);
     m["idle"] = idle::run(make(), gpu, &images);
+    m["allocation"] = allocation::run(make, gpu, &images);
     fs::write(
         out.join(format!("{label}-stereo.json")),
         serde_json::to_vec_pretty(&m).unwrap(),

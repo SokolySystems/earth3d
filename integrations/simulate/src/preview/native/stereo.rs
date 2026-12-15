@@ -40,6 +40,11 @@ impl NativeScenery {
     ) -> Result<(), MapAdapterError> {
         self.still = None;
         let result = self.submit(timestamp, left, right);
+        if result.is_ok() {
+            self.landmark
+                .allocation
+                .finish(self.map.context(), self.landmark_stats());
+        }
         if (right.is_none() || result.is_err())
             && let Some(slot) = self.right.take()
         {
@@ -64,6 +69,12 @@ impl NativeScenery {
             });
         }
         let _context = self.workers.enter();
+        self.drapes.apply(
+            &mut self.map,
+            timestamp,
+            self.landmark.allocation.budget(),
+            self.landmark.allocation.last(),
+        );
         let anchor = left.external_view.anchor.position;
         let daylight = self
             .lighting
