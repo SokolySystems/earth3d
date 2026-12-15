@@ -5,4 +5,4 @@ mod preview;
 mod transport;
 
 pub use budget::{ReadBudget, ReadStats};
-pub use preview::{Preview, PreviewError, Region};
+pub use preview::{BuildingFormat, NativeOptions, NativeScenery, Preview, PreviewError, Region};

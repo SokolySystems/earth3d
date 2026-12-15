@@ -18,6 +18,9 @@ use sim_maplibre::{
     TruthSceneMap, TruthSlotMask, UsdAircraftAsset, truth_real_world_style,
 };
 
+mod native;
+pub use native::{BuildingFormat, NativeOptions, NativeScenery};
+
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +39,20 @@ pub enum PreviewError {
     /// The simulator cannot apply the building style.
     #[error("cannot add earth3d buildings to the simulator style")]
     Style(#[from] maplibre::style::mutation::StyleMutationError),
+    /// Neither installed representation fits this host's archive read limit.
+    #[error("building tiles for {region} exceed the {limit} byte range limit")]
+    RangeLimit {
+        /// Subscribed region.
+        region: String,
+        /// Effective per-request limit in bytes.
+        limit: u64,
+    },
+    /// Readback requires a completed render.
+    #[error("render a scenery frame before requesting its pixels")]
+    NoFrame,
+    /// Texture readback failed.
+    #[error("cannot read the native scenery frame")]
+    Readback(#[from] maplibre::headless::map::readback::ReadbackError),
     /// The offline view could not be created.
     #[error("cannot assemble earth3d preview")]
     Scene(#[from] MapAdapterError),
@@ -45,13 +62,15 @@ pub enum PreviewError {
 pub struct Region {
     map: Arc<OpenMap>,
     archive: String,
+    vector_profile: earth3d_publish::library::ArchiveProfile,
+    mesh: Option<(String, earth3d_publish::library::ArchiveProfile)>,
     layer: Value,
     source: Value,
 }
 
 impl Region {
     /// Verify the installed `simulate` subscription against independently configured
-    /// publisher keys. A compact installation uses its vector fallback.
+    /// publisher keys. Both formats refer to the same verified release.
     pub fn open_blocking(root: &Path, trust: &Path, region: &str) -> Result<Self, PreviewError> {
         let map = Library::new(root, trust).open_blocking("simulate", region)?;
         let docs = map.documents()?;
@@ -62,8 +81,16 @@ impl Region {
             .as_ref()
             .and_then(|urls| urls.pmtiles.as_deref())
             .and_then(|url| url.strip_prefix('.'))
-            .filter(|path| map.archive_for_path(path).is_some())
             .ok_or_else(missing)?;
+        let profile = |path: &str| map.profile(map.archive_for_path(path)?);
+        let vector_profile = profile(path).ok_or_else(missing)?;
+        let mesh = docs
+            .entry
+            .urls
+            .as_ref()
+            .and_then(|urls| urls.mesh_pmtiles.as_deref())
+            .and_then(|url| url.strip_prefix('.'))
+            .and_then(|path| Some((format!("https://sim.earth3d{path}"), profile(path)?)));
         let archive = format!("https://sim.earth3d{path}");
         let manifest = map.verified().manifest();
         let buildings = manifest
@@ -96,6 +123,8 @@ impl Region {
             .clone();
         Ok(Self {
             map: Arc::new(map),
+            mesh,
+            vector_profile,
             archive,
             layer,
             source,
@@ -151,10 +180,12 @@ impl Region {
         aircraft: Arc<UsdAircraftAsset>,
         budget: ReadBudget,
     ) -> Result<Preview, PreviewError> {
-        let endpoints = SceneryEndpoints::catalog(
-            scenery.elevation_tiles().map(|t| t.zoom).max().unwrap_or(0),
-            scenery.imagery_tiles().map(|t| t.zoom).max().unwrap_or(0),
-        );
+        self.select_format(&NativeOptions {
+            tier,
+            preferred: BuildingFormat::Mvt,
+            budget: budget.clone(),
+        })?;
+        let endpoints = catalog_endpoints(&scenery);
         let loader = transport::Offline {
             budget: budget.clone(),
             catalog: CatalogTileLoader::new(Arc::clone(&scenery)),
@@ -178,6 +209,13 @@ impl Region {
         scene.supply_ortho_synchronously(&scenery)?;
         Ok(Preview { scene, budget })
     }
+}
+
+fn catalog_endpoints(scenery: &CatalogScenery) -> SceneryEndpoints {
+    SceneryEndpoints::catalog(
+        scenery.elevation_tiles().map(|t| t.zoom).max().unwrap_or(0),
+        scenery.imagery_tiles().map(|t| t.zoom).max().unwrap_or(0),
+    )
 }
 
 /// An isolated, visual-only world. The underlying multi-slot map stays private.

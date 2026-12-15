@@ -78,6 +78,12 @@ impl ReadBudget {
         }))
     }
 
+    /// Maximum combined buffer bytes for archive reads.
+    #[must_use]
+    pub fn capacity_bytes(&self) -> u32 {
+        self.0.capacity
+    }
+
     /// Sample cumulative disk activity without locking the render thread.
     #[must_use]
     pub fn stats(&self) -> ReadStats {

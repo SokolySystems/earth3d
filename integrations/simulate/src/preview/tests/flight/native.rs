@@ -1,0 +1,239 @@
+//! Matched host device, terrain, projection, simulated clock and scene passes.
+
+use super::*;
+
+fn region() -> Region {
+    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
+    let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
+    Region::open_blocking(&root, &trust, "nyc-midtown").unwrap()
+}
+
+#[test]
+#[ignore = "requires a signed Midtown compact subscription with versioned meshes"]
+fn budget_and_decoder_control_admission() {
+    let region = region();
+    let options = |budget, tier, preferred| NativeOptions {
+        budget,
+        tier,
+        preferred,
+    };
+    let tier = CockpitDeviceTier::Desktop;
+    let mesh = |budget: &ReadBudget| {
+        region.select_format(&options(budget.clone(), tier, BuildingFormat::Mlt))
+    };
+    let budget = ReadBudget::new(2, 512 * 1024).unwrap();
+    assert_eq!(mesh(&budget).unwrap(), BuildingFormat::Mvt);
+    let too_small = ReadBudget::new(1, 1024).unwrap();
+    assert!(matches!(
+        mesh(&too_small),
+        Err(PreviewError::RangeLimit { .. })
+    ));
+    let desktop = ReadBudget::for_tier(CockpitDeviceTier::Desktop);
+    let expected = if cfg!(feature = "mlt") {
+        BuildingFormat::Mlt
+    } else {
+        BuildingFormat::Mvt
+    };
+    assert_eq!(mesh(&desktop).unwrap(), expected);
+    assert_eq!(
+        region
+            .select_format(&options(desktop.clone(), tier, BuildingFormat::Mvt))
+            .unwrap(),
+        BuildingFormat::Mvt
+    );
+    for tier in [CockpitDeviceTier::Browser, CockpitDeviceTier::Handheld] {
+        assert_eq!(
+            region
+                .select_format(&options(desktop.clone(), tier, BuildingFormat::Mlt))
+                .unwrap(),
+            BuildingFormat::Mvt
+        );
+    }
+    assert_eq!(desktop.stats(), ReadStats::default());
+}
+
+struct Sample {
+    pixels: Vec<u8>,
+    data: Value,
+}
+
+fn sample(map: &mut NativeScenery, gpu: &HostGpu, phase: Phase, first: u64) -> Sample {
+    map.set_daylight(&phase.sky()).unwrap();
+    let before = map.read_stats();
+    let mut times = Vec::new();
+    let mut uploads = 0u64;
+    let mut max_upload = 0;
+    let mut draws = 0;
+    let mut cpu = 0u128;
+    for local in 0..phase.frames() {
+        let ns = (first + local) * 1_000_000_000 / 60;
+        let pose = phase.eye(local, ns);
+        let start = Instant::now();
+        map.render(Duration::from_nanos(ns), pose).unwrap();
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        times.push(start.elapsed().as_micros());
+        let stats = map.frame_stats();
+        uploads = uploads.saturating_add(stats.upload_bytes);
+        max_upload = max_upload.max(stats.upload_bytes);
+        draws = draws.max(stats.draws);
+        cpu += stats.cpu().as_micros();
+    }
+    let after = map.read_stats();
+    assert_eq!(after.failed, 0);
+    assert!(map.color_view().is_some());
+    let pixels = map.read_rgba_blocking().unwrap();
+    assert_eq!(pixels.len(), 640 * 360 * 4);
+    let first_frame = times[0];
+    times.sort_unstable();
+    let percentile = |p: usize| times[(p * times.len()).div_ceil(100) - 1];
+    let data = json!({
+        "name":phase.name(),"frames":times.len(),"first_frame_us":first_frame,
+        "p50_us":percentile(50),"p95_us":percentile(95),"p99_us":percentile(99),
+        "max_us":times.last(),"over_60hz":times.iter().filter(|t| **t>16_666).count(),
+        "mean_stage_cpu_us":cpu/phase.frames() as u128,"peak_draws":draws,
+        "upload_bytes":uploads,"peak_upload_bytes":max_upload,
+        "reads":after.reads.wrapping_sub(before.reads),"bytes":after.bytes.wrapping_sub(before.bytes)
+    });
+    Sample { pixels, data }
+}
+
+fn run(
+    gpu: &HostGpu,
+    region: &Region,
+    workers: &tokio::runtime::Runtime,
+    requested: BuildingFormat,
+    label: &str,
+    out: &Path,
+) -> (Vec<Sample>, Value) {
+    let budget = ReadBudget::new(2, 2 * 1024 * 1024).unwrap();
+    let mut map = region
+        .native_scenery(
+            gpu.clone(),
+            workers.handle().clone(),
+            [640, 360],
+            flat_ground(),
+            NativeOptions {
+                tier: CockpitDeviceTier::Desktop,
+                preferred: requested,
+                budget: budget.clone(),
+            },
+        )
+        .unwrap();
+    let format = map.format();
+    let mut samples = vec![];
+    let mut first = 0;
+    for phase in PHASES {
+        let captured = sample(&mut map, gpu, phase, first);
+        image::save_buffer(
+            out.join(format!("{label}-{}.png", phase.name())),
+            &captured.pixels,
+            640,
+            360,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        samples.push(captured);
+        first += phase.frames();
+    }
+    drop(map);
+    let stats = budget.stats();
+    assert_eq!(stats.failed, 0);
+    assert!(stats.peak_reads <= 2 && stats.peak_bytes <= budget.capacity_bytes() as usize);
+    let report = json!({"requested":format!("{requested:?}"),"selected":format!("{format:?}"),
+        "archive":summary(stats),"phases":samples.iter().map(|s|&s.data).collect::<Vec<_>>()});
+    (samples, report)
+}
+
+// Restrict the brightness comparison to visible buildings at the same pose.
+// A dark sky or ground alone must never satisfy the night check.
+fn night_ratio(view: &[Sample], blank: &[Sample]) -> f64 {
+    let channels = |p: &[u8; 4]| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]);
+    let mut day = 0;
+    let mut night = 0;
+    for ((lit, dark), base) in view[4]
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(view[6].pixels.as_chunks::<4>().0)
+        .zip(blank[4].pixels.as_chunks::<4>().0)
+    {
+        if difference(lit, base) == 1 {
+            day += channels(lit);
+            night += channels(dark);
+        }
+    }
+    assert!(day > 0);
+    night as f64 / day as f64
+}
+
+#[test]
+#[ignore = "requires a GPU and signed nyc-midtown subscription"]
+fn native_building_comparison() {
+    let mut region = region();
+    let out = PathBuf::from(std::env::var_os("SIMULATE_VISUAL_OUT_DIR").unwrap());
+    let gpu = host();
+    let workers = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (vectors, mvt) = run(&gpu, &region, &workers, BuildingFormat::Mvt, "mvt", &out);
+    let (meshes, mlt) = run(&gpu, &region, &workers, BuildingFormat::Mlt, "mlt", &out);
+    region.layer["layout"] = json!({"visibility":"none"});
+    let (blank, control) = run(
+        &gpu,
+        &region,
+        &workers,
+        BuildingFormat::Mvt,
+        "control",
+        &out,
+    );
+    let mut comparisons = vec![];
+    for (i, phase) in PHASES.iter().enumerate() {
+        let v = &vectors[i].pixels;
+        let m = &meshes[i].pixels;
+        let b = &blank[i].pixels;
+        comparisons.push(json!({"name":phase.name(),"mvt_visible":difference(v,b),
+            "mlt_visible":difference(m,b),"different":difference(v,m)}));
+    }
+    let ratios = [night_ratio(&vectors, &blank), night_ratio(&meshes, &blank)];
+    let report = json!({"night_to_day_rgb":{"mvt":ratios[0],"mesh_request":ratios[1]},
+        "release":region.release_id(),"attribution":region.attribution(),
+        "adapter":gpu.adapter.get_info().name,"viewport":[640,360],"simulation_hz":60,
+        "mvt":mvt,"mesh_request":mlt,"control":control,"comparisons":comparisons});
+    std::fs::write(
+        out.join("native.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+    assert!(ratios.iter().all(|r| (0.0..0.6).contains(r)), "{ratios:?}");
+    assert_eq!(control["archive"]["reads"], 0);
+    assert!(mvt["archive"]["reads"].as_u64().unwrap() > 0);
+    for i in [0, 1, 2, 4] {
+        assert!(
+            comparisons[i]["mvt_visible"].as_u64().unwrap() > 2000,
+            "{comparisons:?}"
+        );
+        assert!(
+            comparisons[i]["mlt_visible"].as_u64().unwrap() > 2000,
+            "{comparisons:?}"
+        );
+    }
+    for field in ["mvt_visible", "mlt_visible"] {
+        assert_eq!(comparisons[3][field], 0);
+    }
+    if mlt["selected"] == "Mlt" {
+        // The moving camera and the warm twilight transitions must not
+        // continuously re-upload the same buildings under pool pressure.
+        for (i, limit) in [(1, 64 << 20), (5, 1 << 20), (6, 1 << 20)] {
+            let phase = &mlt["phases"][i];
+            assert!(phase["upload_bytes"].as_u64().unwrap() < limit, "{phase}");
+        }
+        assert!(comparisons[0]["different"].as_u64().unwrap() > 1000);
+    } else {
+        assert!(comparisons[0]["different"].as_u64().unwrap() < 1000);
+    }
+}

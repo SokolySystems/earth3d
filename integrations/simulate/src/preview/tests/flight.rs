@@ -1,6 +1,8 @@
 //! A short, deterministic visual replay. The host camera flies north-east, looks
 //! to the right, teleports outside coverage, then returns to the original pose.
 
+mod native;
+
 use super::*;
 use sim_geo::LocalFrame;
 use sim_maplibre::CelestialTwilight;

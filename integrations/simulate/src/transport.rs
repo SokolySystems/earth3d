@@ -10,7 +10,7 @@ use sim_maplibre::CatalogTileLoader;
 #[error("the archive read budget cannot admit a {0}-byte range")]
 struct OverBudget(u32);
 
-const MAX_RANGE: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_RANGE: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Offline {

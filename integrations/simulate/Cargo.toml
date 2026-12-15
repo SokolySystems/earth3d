@@ -10,6 +10,10 @@ description = "Native Simulate OTW preview of a signed offline earth3d subscript
 # Keep the simulator and its renderer out of the publisher and embedded build graphs.
 [workspace]
 
+[features]
+default = ["mlt"]
+mlt = ["maplibre/mlt"]
+
 [dependencies]
 earth3d-publish = { path = "../../crates/earth3d-publish" }
 sim-maplibre = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
