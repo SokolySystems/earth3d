@@ -2,6 +2,8 @@
 # Requires a signed simulate subscription with windows and street lights.
 # Set SIMULATE_REQUIRE_MLT=1 to fail if only vector buildings are admitted.
 # SIMULATE_CHECK_DRAPES=1 exercises desktop texture resizing with signed PMTiles imagery.
+# SIMULATE_CHECK_CITY_PACING=1 compares unpaced and budgeted streaming at the same zoom.
+# SIMULATE_CITY_KBPS optionally caps the paced run's local tile payload in decimal kbit/s.
 # SF Downtown example pose '[37.786,-122.406,300,36,-13]'
 # NYC Midtown example pose '[40.746,-73.994,365,29.8,-12]'
 set -euo pipefail

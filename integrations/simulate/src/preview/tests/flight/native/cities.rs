@@ -1,6 +1,6 @@
 //! One renderer crosses two signed cities, then returns to the first camera.
 mod motion;
-mod pacing;
+pub(super) mod pacing;
 use super::super::corridor::demonstration;
 use super::*;
 use city::Pose;

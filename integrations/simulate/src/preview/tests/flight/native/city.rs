@@ -159,23 +159,27 @@ fn city_replay() {
         if region.select_format(&options).unwrap() != preferred {
             continue;
         }
-        let create = || {
+        let create = |limit| {
             region
-                .native_scenery(
+                .native_scenery_with_budget(
                     gpu.clone(),
                     workers.handle().clone(),
                     SIZE,
                     scenery.clone(),
                     options.clone(),
+                    limit,
                 )
                 .unwrap()
         };
-        let (mut metrics, night) = capture(&gpu, pose, &out, create);
+        let (mut metrics, night) = capture(&gpu, pose, &out, || create(None));
         if std::env::var("SIMULATE_CHECK_DRAPES").as_deref() == Ok("1") {
             assert_eq!(ground["source"], "pmtiles");
             assert!(ground["imagery_tiles"].as_u64().unwrap() > 0);
             assert!(matches!(native_tier(), CockpitDeviceTier::Desktop));
-            metrics["drapes"] = drapes::replay(create(), &gpu, pose, &out);
+            metrics["drapes"] = drapes::replay(create(None), &gpu, pose, &out);
+        }
+        if std::env::var("SIMULATE_CHECK_CITY_PACING").as_deref() == Ok("1") {
+            metrics["pacing"] = cities::pacing::region(&gpu, pose, &out, create);
         }
         report["formats"][format!("{preferred:?}")] = metrics;
         if let Some(pixels) = vector.as_deref() {
