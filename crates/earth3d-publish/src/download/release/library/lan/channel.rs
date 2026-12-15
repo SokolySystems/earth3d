@@ -3,14 +3,17 @@ use super::{Duration, LanError, Read, SocketAddr, TcpStream, Write, io};
 use std::{net::IpAddr, time::Instant};
 
 pub(super) fn validate(addr: SocketAddr, timeout: Duration) -> Result<(), LanError> {
-    let local = match addr.ip() {
-        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
-    };
-    if !local || timeout.is_zero() || addr.port() == 0 {
+    if !local(addr.ip()) || timeout.is_zero() || addr.port() == 0 {
         return Err(LanError::Denied);
     }
     Ok(())
+}
+
+pub(super) fn local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
 }
 
 pub(super) struct Channel {
@@ -36,6 +39,15 @@ impl Channel {
         let mut channel = Self::new(socket, limit)?;
         channel.start = start;
         Ok(channel)
+    }
+
+    pub(super) fn reset_deadline(&mut self, limit: Duration) {
+        self.limit = limit;
+        self.start = Instant::now();
+    }
+
+    pub(super) fn stream(&self) -> &TcpStream {
+        &self.socket
     }
 
     fn remaining(&self) -> io::Result<Duration> {

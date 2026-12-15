@@ -169,13 +169,7 @@ impl Session<'_, '_> {
         timeout: Duration,
         deadline: Instant,
     ) -> Result<u64, LanError> {
-        let mut channel = Channel::new(stream, timeout)?;
-        let mut tls = ServerConnection::new(self.pair.server.clone())?;
-        tls.complete_io(&mut channel)?;
-        if tls.peer_certificates().and_then(|certs| certs.first()) != Some(&self.pair.peer) {
-            return Err(LanError::Denied);
-        }
-        let mut stream = StreamOwned::new(tls, channel);
+        let mut stream = self.pair.accept_blocking(Channel::new(stream, timeout)?)?;
         let request = range::header_blocking(&mut stream)?;
         let (id, block) = Block::parse(&request, self.share.size)?;
         let remaining = deadline.saturating_duration_since(Instant::now());

@@ -3,6 +3,8 @@
 //! Constructing a pair does not bind, connect, advertise or persist an identity.
 
 mod channel;
+mod pairing;
+pub use pairing::{Approval, Device, Joined, LinkEvent, LinkStop, OfferLimits};
 mod range;
 mod session;
 
@@ -117,6 +119,31 @@ pub struct Pair {
 }
 
 impl Pair {
+    fn accept_blocking(
+        &self,
+        mut channel: Channel,
+    ) -> Result<StreamOwned<ServerConnection, Channel>, LanError> {
+        let mut tls = ServerConnection::new(self.server.clone())?;
+        tls.complete_io(&mut channel)?;
+        if tls.peer_certificates().and_then(|certs| certs.first()) != Some(&self.peer) {
+            return Err(LanError::Denied);
+        }
+        Ok(StreamOwned::new(tls, channel))
+    }
+
+    fn connect_blocking(
+        &self,
+        mut channel: Channel,
+    ) -> Result<StreamOwned<ClientConnection, Channel>, LanError> {
+        let name = ServerName::try_from(NAME).map_err(|_| LanError::Denied)?;
+        let mut tls = ClientConnection::new(self.client.clone(), name)?;
+        tls.complete_io(&mut channel)?;
+        if tls.peer_certificates().and_then(|certs| certs.first()) != Some(&self.peer) {
+            return Err(LanError::Denied);
+        }
+        Ok(StreamOwned::new(tls, channel))
+    }
+
     /// Use a numeric local address and total deadline per block. The first
     /// connection is deferred until a signed, eligible block is requested.
     ///
@@ -127,6 +154,7 @@ impl Pair {
         channel::validate(addr, timeout)?;
         Ok(Mirror {
             pair: self,
+            link: None,
             addr,
             timeout,
         })
@@ -136,6 +164,7 @@ impl Pair {
 /// An opt-in direct HTTPS mirror with no DNS, redirects or proxy.
 pub struct Mirror<'a> {
     pair: &'a Pair,
+    link: Option<&'a pairing::Shared>,
     addr: SocketAddr,
     timeout: Duration,
 }
@@ -143,14 +172,11 @@ pub struct Mirror<'a> {
 impl Mirror<'_> {
     fn request_blocking(&self, sha: &str, index: u64, dst: &mut [u8]) -> Result<usize, LanError> {
         let block = Block::new(sha, index, dst.len() as u64)?;
-        let mut channel = Channel::connect_blocking(self.addr, self.timeout)?;
-        let name = ServerName::try_from(NAME).map_err(|_| LanError::Denied)?;
-        let mut tls = ClientConnection::new(self.pair.client.clone(), name)?;
-        tls.complete_io(&mut channel)?;
-        if tls.peer_certificates().and_then(|certs| certs.first()) != Some(&self.pair.peer) {
-            return Err(LanError::Denied);
+        let channel = Channel::connect_blocking(self.addr, self.timeout)?;
+        if let Some(stop) = self.link {
+            stop.watch_blocking(channel.stream())?;
         }
-        let mut stream = StreamOwned::new(tls, channel);
+        let mut stream = self.pair.connect_blocking(channel)?;
         stream.write_all(block.request(sha).as_bytes())?;
         stream.flush()?;
         block.validate_response(&range::header_blocking(&mut stream)?)?;

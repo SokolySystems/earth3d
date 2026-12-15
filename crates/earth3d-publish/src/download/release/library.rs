@@ -29,7 +29,7 @@ pub use catalog::{RegionOffer, TierOffer};
 pub use interest::{Interest, Refresh, RefreshSource};
 pub use mirror::{LocalMirror, MirrorProgress};
 pub use reader::{LandmarkData, OpenMap};
-pub use sharing::LocalShare;
+pub use sharing::{LocalShare, ShareLayer, ShareOptions};
 pub use storage::{AppStorage, RegionStorage, Storage, Usage};
 pub use update::{Plan, Progress, Source};
 

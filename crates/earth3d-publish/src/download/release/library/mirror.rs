@@ -10,6 +10,11 @@ use super::{Library, LocalShare, MapScope, Progress, PublishError, Source};
 /// bytes, including short responses, or zero on a miss or loss of consent.
 /// Never reenter the destination library's writer from this callback.
 pub trait LocalMirror {
+    /// Filter locally before a request. A paired device may offer just one object.
+    fn offers(&self, _sha256: &str) -> bool {
+        true
+    }
+
     /// Fill at most one block, identified only by archive digest and block number.
     fn read_blocking(&mut self, sha256: &str, index: u64, dst: &mut [u8]) -> usize;
 }
@@ -167,7 +172,11 @@ impl Transfer<'_> {
     pub fn select(&mut self, map: &VerifiedMap, art: &ArtifactRecord) {
         self.eligible = self.mirror.is_some()
             && art.kind != earth3d_core::ArtifactKind::Landmark
-            && map.allows(art.kind, Usage::PeerShare);
+            && map.allows(art.kind, Usage::PeerShare)
+            && self
+                .mirror
+                .as_ref()
+                .is_some_and(|m| m.offers(&art.sha256_hex));
     }
 
     pub fn try_blocking(

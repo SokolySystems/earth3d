@@ -61,3 +61,4 @@ fn exchange_blocking<T>(
         (result, worker.join().unwrap())
     })
 }
+mod pairing;

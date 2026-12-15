@@ -14,7 +14,7 @@ pub struct LocalShare<'a> {
     app: String,
     active: Option<OpenMap>,
     kind: ArtifactKind,
-    sha256: String,
+    pub(super) sha256: String,
     pub(super) size: u64,
     remaining: u64,
 }
@@ -27,7 +27,73 @@ fn authorize(map: &VerifiedMap, kind: ArtifactKind) -> Result<(), PublishError> 
     Ok(())
 }
 
+/// One installed archive eligible for a separate local sharing decision.
+#[derive(Clone, Debug)]
+pub struct ShareLayer {
+    /// Signed archive type. Sharing this layer cannot expose other layers.
+    pub kind: ArtifactKind,
+    /// Maximum unique archive payload.
+    pub bytes: u64,
+}
+
+/// Current signed selection for a sharing prompt. Grants no permission to serve.
+#[derive(Debug)]
+pub struct ShareOptions {
+    /// Bind any subsequent consent to this exact payload.
+    pub release_id: String,
+    /// Human-readable regional revision.
+    pub revision: u64,
+    /// Eligible PMTiles archives only. Empty when all selected layers are local only.
+    pub layers: Vec<ShareLayer>,
+}
+
+fn eligible(
+    map: &VerifiedMap,
+    kind: ArtifactKind,
+) -> Result<&earth3d_core::ArtifactRecord, PublishError> {
+    authorize(map, kind)?;
+    let art = map
+        .original
+        .iter()
+        .find(|a| a.kind == kind)
+        .ok_or_else(|| reject("missing archive"))?;
+    if art.size_bytes > BYTES && !map.chunks.contains_key(&art.sha256_hex) {
+        return Err(reject("large shared archives require signed chunk hashes"));
+    }
+    Ok(art)
+}
+
 impl Library {
+    /// Inspect just the saved receipt for a single region. Neither pins files
+    /// nor enables sharing. A subsequent approval must reverify the active map.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid, missing, untrusted or expired selections.
+    pub fn share_options_blocking(
+        &self,
+        app: &str,
+        region: &str,
+    ) -> Result<ShareOptions, PublishError> {
+        let dir = self.slot_blocking(app, region)?;
+        let map = installation::read_selection_blocking(&dir, &self.keys(region), region)?;
+        map.policy.check_time(OffsetDateTime::now_utc(), false)?;
+        let layers = map
+            .original
+            .iter()
+            .filter(|art| art.kind != ArtifactKind::Landmark && eligible(&map, art.kind).is_ok())
+            .map(|art| ShareLayer {
+                kind: art.kind,
+                bytes: art.size_bytes,
+            })
+            .collect();
+        Ok(ShareOptions {
+            release_id: map.id().to_owned(),
+            revision: map.revision(),
+            layers,
+        })
+    }
+
     /// Call only after affirmative local sharing consent for the exact displayed
     /// release, application, region, archive and byte cap. Opens no sockets.
     /// Drop or revoke when consent ends. Never reuse for public distribution.
@@ -52,15 +118,7 @@ impl Library {
         if verified.id() != release_id {
             return Err(reject("release differs from approved selection"));
         }
-        authorize(verified, kind)?;
-        let art = verified
-            .original
-            .iter()
-            .find(|a| a.kind == kind)
-            .ok_or_else(|| reject("missing archive"))?;
-        if art.size_bytes > BYTES && !verified.chunks.contains_key(&art.sha256_hex) {
-            return Err(reject("large shared archives require signed chunk hashes"));
-        }
+        let art = eligible(verified, kind)?;
         Ok(LocalShare {
             library: self,
             app: app.to_owned(),
@@ -83,6 +141,15 @@ impl LocalShare<'_> {
     #[must_use]
     pub const fn remaining_bytes(&self) -> u64 {
         self.remaining
+    }
+
+    #[cfg(feature = "lan")]
+    pub(super) fn require_live_blocking(&self) -> Result<(), PublishError> {
+        let map = self
+            .active
+            .as_ref()
+            .ok_or_else(|| reject("sharing disabled"))?;
+        self.recheck_blocking(map.verified())
     }
 
     fn recheck_blocking(&self, approved: &VerifiedMap) -> Result<(), PublishError> {
