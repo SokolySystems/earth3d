@@ -110,8 +110,20 @@ impl RouteCities {
 }
 
 impl NativeScenery {
+    /// Configure route payload scheduling independently of GPU limits.
+    /// Returns false for a single-region view without a route queue.
+    /// Changes apply on the next submission and leave in-flight reads alone.
+    pub fn set_city_streaming(&mut self, policy: crate::CityStreaming) -> bool {
+        let Some(pacer) = self.pacer.as_mut() else {
+            return false;
+        };
+        pacer.configure(policy);
+        self.still = None;
+        true
+    }
+
     /// Estimated building work released before the last route submission.
-    /// Unbudgeted requests bypass the queue and are excluded from the count.
+    /// Unscheduled requests bypass the queue and are excluded from the count.
     #[must_use]
     pub fn city_admission(&self) -> Option<crate::CityAdmission> {
         self.pacer.as_ref().map(|p| p.last)

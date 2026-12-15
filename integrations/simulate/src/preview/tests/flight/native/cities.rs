@@ -1,4 +1,5 @@
 //! One renderer crosses two signed cities, then returns to the first camera.
+mod motion;
 mod pacing;
 use super::super::corridor::demonstration;
 use super::*;
@@ -8,6 +9,34 @@ use earth3d_publish::library::route::{Options, Source};
 const SIZE: [u32; 2] = [1280, 720];
 const MIDTOWN: Pose = Pose([40.746, -73.994, 365., 29.8, -34.]);
 const QUEENS: Pose = Pose([40.767, -73.884, 330., 65., -35.]);
+
+fn fixture() -> (
+    PathBuf,
+    tokio::runtime::Runtime,
+    HostGpu,
+    crate::Ground,
+    RouteCities,
+) {
+    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
+    let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
+    let out = PathBuf::from(std::env::var_os("SIMULATE_VISUAL_OUT_DIR").unwrap());
+    let library = Library::new(&root, &trust);
+    let flight = demonstration();
+    let report =
+        crate::flight_resources_blocking(&library, &flight, Options::default(), Source::Installed)
+            .unwrap();
+    let workers = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let gpu = host();
+    let reads = ReadBudget::new(2, 512 << 10).unwrap();
+    let RouteScenery { ground, cities, .. } =
+        RouteScenery::open_blocking(&library, &report, &flight, &reads, 64 << 20, None).unwrap();
+    let cities = cities.unwrap();
+    (out, workers, gpu, ground, cities)
+}
 
 fn replay(mut map: NativeScenery, gpu: &HostGpu, out: &Path) -> Value {
     let mut report = json!({"zoom":map.pinned_building_zoom()});
@@ -89,24 +118,7 @@ fn verify(report: &Value, limit: u32) {
 #[test]
 #[ignore = "requires a GPU and signed NYC–Boston ground, Midtown and LaGuardia subscriptions"]
 fn route_city_replay() {
-    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
-    let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
-    let out = PathBuf::from(std::env::var_os("SIMULATE_VISUAL_OUT_DIR").unwrap());
-    let library = Library::new(&root, &trust);
-    let flight = demonstration();
-    let report =
-        crate::flight_resources_blocking(&library, &flight, Options::default(), Source::Installed)
-            .unwrap();
-    let workers = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .unwrap();
-    let gpu = host();
-    let reads = ReadBudget::new(2, 512 << 10).unwrap();
-    let RouteScenery { ground, cities, .. } =
-        RouteScenery::open_blocking(&library, &report, &flight, &reads, 64 << 20, None).unwrap();
-    let cities = cities.unwrap();
+    let (out, workers, gpu, ground, cities) = fixture();
     for preferred in [BuildingFormat::Mvt, BuildingFormat::Mlt] {
         if !cfg!(feature = "mlt") && preferred == BuildingFormat::Mlt {
             continue;

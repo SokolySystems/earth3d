@@ -29,7 +29,7 @@ fn metadata_bypasses_and_cancelled_reads_cost_nothing() {
     let a = s.gate(100..200);
     let b = s.gate(100..500);
     assert!(poll(Box::pin(a.wait(payload(10))).as_mut()).is_ready());
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     for offset in [0, 99, 200] {
         assert!(matches!(
             poll(Box::pin(a.wait(ByteRange { offset, length: 1 })).as_mut()),
@@ -44,11 +44,13 @@ fn metadata_bypasses_and_cancelled_reads_cost_nothing() {
         assert!(poll(f.as_mut()).is_pending());
     }
     drop(cancelled);
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     assert_eq!(
         c.last,
         CityAdmission {
             released: 2,
+            released_bytes: 10,
+            cancelled: 1,
             payload_bytes: 31,
             metadata_bytes: 3,
             estimated_bytes: 320,
@@ -59,7 +61,7 @@ fn metadata_bypasses_and_cancelled_reads_cost_nothing() {
     assert!(matches!(poll(first.as_mut()), Poll::Ready(Ok(()))));
     assert!(matches!(poll(second.as_mut()), Poll::Ready(Ok(()))));
     assert!(poll(third.as_mut()).is_pending());
-    c.advance(None, 500);
+    c.advance(None, 500, Duration::ZERO, [None, None]);
     assert!(matches!(poll(third.as_mut()), Poll::Ready(Ok(()))));
     assert_eq!(c.waiting(), 0);
 }
@@ -67,27 +69,29 @@ fn metadata_bypasses_and_cancelled_reads_cost_nothing() {
 #[test]
 fn repeated_overages_allow_indivisible_tiles_and_shutdown_wakes_waiters() {
     let (mut c, s) = Controller::new(BuildingFormat::Mlt);
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     let gate = s.gate(100..500);
     let mut large = Box::pin(gate.wait(payload(21)));
     let mut small = Box::pin(gate.wait(payload(2)));
     assert!(poll(large.as_mut()).is_pending());
     assert!(poll(small.as_mut()).is_pending());
-    c.advance(limit(), 1);
+    c.advance(limit(), 1, Duration::ZERO, [None, None]);
     assert!(c.last.recovery);
     assert_eq!(c.last.waiting, 2);
-    c.advance(limit(), 1);
+    c.advance(limit(), 1, Duration::ZERO, [None, None]);
     assert_eq!(
         c.last,
         CityAdmission {
             released: 1,
+            released_bytes: 21,
             payload_bytes: 23,
             metadata_bytes: 0,
             estimated_bytes: 336,
             waiting: 1,
             oversized: true,
             spacing: false,
-            recovery: false
+            recovery: false,
+            ..Default::default()
         }
     );
     assert!(matches!(poll(large.as_mut()), Poll::Ready(Ok(()))));
@@ -99,19 +103,75 @@ fn repeated_overages_allow_indivisible_tiles_and_shutdown_wakes_waiters() {
 #[test]
 fn footprint_expansion_reserves_one_more_submission_then_expires() {
     let (mut c, s) = Controller::new(BuildingFormat::Mvt);
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     let gate = s.gate(100..500);
     let mut first = Box::pin(gate.wait(payload(6)));
     let mut second = Box::pin(gate.wait(payload(6)));
     assert!(poll(first.as_mut()).is_pending());
     assert!(poll(second.as_mut()).is_pending());
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     assert!(matches!(poll(first.as_mut()), Poll::Ready(Ok(()))));
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     assert!(c.last.spacing);
     assert_eq!(c.last.released, 0);
     assert!(poll(second.as_mut()).is_pending());
-    c.advance(limit(), 0);
+    c.advance(limit(), 0, Duration::ZERO, [None, None]);
     assert!(matches!(poll(second.as_mut()), Poll::Ready(Ok(()))));
     assert_eq!(c.waiting(), 0);
+}
+
+#[test]
+fn read_credit_tracks_presentation_time_and_never_charges_cancellation() {
+    let (mut c, s) = Controller::new(BuildingFormat::Mlt);
+    let gate = s.gate(100..200);
+    let policy = CityStreaming {
+        bytes_per_second: std::num::NonZeroU64::new(4),
+        prioritize_view: false,
+    };
+    c.configure(policy);
+    let step = |c: &mut Controller, t| c.advance(None, 0, Duration::from_millis(t), [None, None]);
+    step(&mut c, 0);
+    let mut first = Box::pin(gate.wait(payload(1)));
+    let mut stale = Box::pin(gate.wait(payload(2)));
+    let mut third = Box::pin(gate.wait(payload(3)));
+    for f in [&mut first, &mut stale, &mut third] {
+        assert!(poll(f.as_mut()).is_pending());
+    }
+    step(&mut c, 0);
+    assert!(matches!(poll(first.as_mut()), Poll::Ready(Ok(()))));
+    assert_eq!(c.last.released_bytes, 1);
+    assert!(c.last.rate_limited);
+    drop(stale);
+    step(&mut c, 499);
+    assert_eq!(c.last.cancelled, 1);
+    for ms in [200, 499, 749] {
+        c.configure(policy);
+        step(&mut c, ms);
+        assert!(poll(third.as_mut()).is_pending());
+    }
+    step(&mut c, 750);
+    assert!(matches!(poll(third.as_mut()), Poll::Ready(Ok(()))));
+    assert_eq!(c.last.released_bytes, 3);
+    assert_eq!(c.last.waiting, 0);
+}
+
+#[test]
+fn idle_credit_is_bounded_and_disabling_releases_the_queue() {
+    let (mut c, s) = Controller::new(BuildingFormat::Mlt);
+    c.configure(CityStreaming {
+        bytes_per_second: std::num::NonZeroU64::new(40),
+        prioritize_view: false,
+    });
+    let gate = s.gate(100..200);
+    c.advance(None, 0, Duration::ZERO, [None, None]);
+    let mut first = Box::pin(gate.wait(payload(10)));
+    let mut second = Box::pin(gate.wait(payload(1)));
+    assert!(poll(first.as_mut()).is_pending());
+    assert!(poll(second.as_mut()).is_pending());
+    c.advance(None, 0, Duration::MAX, [None, None]);
+    assert!(matches!(poll(first.as_mut()), Poll::Ready(Ok(()))));
+    assert!(poll(second.as_mut()).is_pending());
+    c.configure(CityStreaming::default());
+    c.advance(None, 0, Duration::MAX, [None, None]);
+    assert!(matches!(poll(second.as_mut()), Poll::Ready(Ok(()))));
 }

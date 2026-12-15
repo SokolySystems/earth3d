@@ -274,7 +274,10 @@ impl HttpClient for Router {
             // Only a sparse tile can yield ownership. Never hide a read error
             // or a budget rejection by retrying it against a different release.
             let tile = format!("{}{path}", pack.prefix);
-            match pack.loader.fetch(&tile).await {
+            match transport::pacing::TILE
+                .scope((self.zoom, x, y), pack.loader.fetch(&tile))
+                .await
+            {
                 Err(e) if e.is_not_found() => continue,
                 result => return result,
             }

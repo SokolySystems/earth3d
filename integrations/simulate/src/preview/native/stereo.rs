@@ -74,6 +74,8 @@ impl NativeScenery {
             pacer.advance(
                 allocation.budget(),
                 allocation.last().map_or(0, |s| s.upload_overage),
+                timestamp,
+                [Some(&left), right.as_ref()],
             );
         }
         self.drapes.apply(

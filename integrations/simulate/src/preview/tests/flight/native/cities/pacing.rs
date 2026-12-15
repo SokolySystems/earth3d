@@ -2,7 +2,7 @@
 use super::*;
 use crate::SceneryBudget;
 
-const LIMIT: SceneryBudget = SceneryBudget {
+pub(super) const LIMIT: SceneryBudget = SceneryBudget {
     resident_bytes: 1 << 30,
     reserved_bytes: 0,
     upload_bytes: 4 << 20,
@@ -62,24 +62,7 @@ fn observe(map: &mut NativeScenery, gpu: &HostGpu, first: u64) -> Sample {
 #[test]
 #[ignore = "requires a GPU and signed NYC–Boston ground, Midtown and LaGuardia subscriptions"]
 fn route_city_admission() {
-    let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
-    let trust = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
-    let out = PathBuf::from(std::env::var_os("SIMULATE_VISUAL_OUT_DIR").unwrap());
-    let library = Library::new(&root, &trust);
-    let flight = demonstration();
-    let report =
-        crate::flight_resources_blocking(&library, &flight, Options::default(), Source::Installed)
-            .unwrap();
-    let workers = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .unwrap();
-    let gpu = host();
-    let reads = ReadBudget::new(2, 512 << 10).unwrap();
-    let RouteScenery { ground, cities, .. } =
-        RouteScenery::open_blocking(&library, &report, &flight, &reads, 64 << 20, None).unwrap();
-    let cities = cities.unwrap();
+    let (out, workers, gpu, ground, cities) = fixture();
     for preferred in [BuildingFormat::Mvt, BuildingFormat::Mlt] {
         if preferred == BuildingFormat::Mlt && !cfg!(feature = "mlt") {
             continue;

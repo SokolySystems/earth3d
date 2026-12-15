@@ -91,3 +91,48 @@ fn overlaps_choose_one_owner_and_only_sparse_tiles_fall_through() {
         assert_eq!(b.load(Ordering::Relaxed), usize::from(status == 404));
     }
 }
+
+#[test]
+fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
+    use crate::{
+        CityStreaming,
+        transport::pacing::{Controller, TILE},
+    };
+    use maplibre::io::source_client::ByteRange;
+    use std::task::{Context, Waker};
+    let (mut c, s) = Controller::new(BuildingFormat::Mvt);
+    c.configure(CityStreaming {
+        prioritize_view: true,
+        bytes_per_second: std::num::NonZeroU64::new(4),
+    });
+    let eye = crate::preview::tests::midtown_eye();
+    let step =
+        |c: &mut Controller, ms| c.advance(None, 0, Duration::from_millis(ms), [None, Some(&eye)]);
+    let mut cx = Context::from_waker(Waker::noop());
+    let gate = s.gate(100..200);
+    let fetch = |lon, lat| {
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, 15);
+        Box::pin(TILE.scope(
+            (15, x, y),
+            gate.wait(ByteRange {
+                offset: 100,
+                length: 1,
+            }),
+        ))
+    };
+    step(&mut c, 0);
+    let mut old = fetch(-74.1, 40.6);
+    let mut visible = fetch(-73.988, 40.755);
+    assert!(old.as_mut().poll(&mut cx).is_pending());
+    assert!(visible.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 0);
+    assert_eq!(c.last.promoted, 1);
+    assert!(visible.as_mut().poll(&mut cx).is_ready());
+    assert!(old.as_mut().poll(&mut cx).is_pending());
+    let mut next = fetch(-73.982, 40.761);
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 1000);
+    assert!(old.as_mut().poll(&mut cx).is_ready());
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(c.last.promoted, 0);
+}
