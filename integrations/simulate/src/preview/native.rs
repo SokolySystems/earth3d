@@ -120,7 +120,7 @@ impl Region {
             "minzoom":zoom,"maxzoom":zoom,
             "bounds":manifest.bounds,"attribution":manifest.attribution,
         });
-        let mut style = truth_real_world_style(endpoints)?;
+        let mut style = offline_style(endpoints)?;
         style.add_source("earth3d", serde_json::from_value(source)?)?;
         style.add_layer(
             json!({

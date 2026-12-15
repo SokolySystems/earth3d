@@ -42,7 +42,7 @@ pub enum PreviewError {
     #[error("cannot decode earth3d vector source")]
     Source(#[from] serde_json::Error),
     /// The simulator cannot apply the building style.
-    #[error("cannot add earth3d buildings to the simulator style")]
+    #[error("cannot apply earth3d layers to the simulator style")]
     Style(#[from] maplibre::style::mutation::StyleMutationError),
     /// Neither installed representation fits this host's archive read limit.
     #[error("building tiles for {region} exceed the {limit} byte range limit")]
@@ -175,7 +175,7 @@ impl Region {
         buildings: Value,
         tiles: Option<String>,
     ) -> Result<Style, PreviewError> {
-        let mut style = truth_real_world_style(endpoints)?;
+        let mut style = offline_style(endpoints)?;
         let mut source = self.source.clone();
         // Align footprint and DEM boundaries. Finer footprint tiles can
         // change elevation on a return visit to the same camera pose.
@@ -267,6 +267,21 @@ impl Region {
             lamps,
         })
     }
+}
+
+// Terrain without an ortho tile exposes the drape clear color. A muted
+// ground tone keeps the edge of a local pack from glowing at the horizon.
+fn offline_style(endpoints: &SceneryEndpoints) -> Result<Style, PreviewError> {
+    let mut style = truth_real_world_style(endpoints)?;
+    let first = style.layers.first().map(|layer| layer.id.clone());
+    style.add_layer(
+        json!({
+            "id":"earth3d-uncovered","type":"background",
+            "paint":{"background-color":"#4b5d5b"}
+        }),
+        first.as_deref(),
+    )?;
+    Ok(style)
 }
 
 fn catalog_endpoints(scenery: &CatalogScenery) -> SceneryEndpoints {

@@ -262,3 +262,25 @@ fn signed_midtown_changes_otw_pixels_without_rendering_sensor() {
     }
     assert!(changed > 2000, "only {changed} changed pixels");
 }
+
+#[test]
+fn uncovered_ground_is_muted_below_all_host_layers() {
+    let endpoints = catalog_endpoints(&flat_ground());
+    let host = truth_real_world_style(&endpoints).unwrap();
+    let style = offline_style(&endpoints).unwrap();
+    let (base, layers) = style.layers.split_first().unwrap();
+    assert_eq!(base.type_, "background");
+    assert!(!base.is_hidden());
+    let fill = base.paint.as_ref().unwrap().get_color().unwrap();
+    assert_eq!(fill.alpha, 1.0);
+    // Drape clear channels feed an sRGB target as linear values.
+    for channel in [fill.color.r, fill.color.g, fill.color.b] {
+        assert!((0.2..0.45).contains(&channel));
+    }
+    assert!(
+        layers
+            .iter()
+            .map(|v| &v.id)
+            .eq(host.layers.iter().map(|v| &v.id))
+    );
+}
