@@ -9,20 +9,17 @@
 //! no tile at the zoom it asked for.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::Path;
 
 use earth3d_core::{BuildingRecord, GeoBbox, MeshSurfaceKind};
 use earth3d_geom::{BuildingMesh, generate_tile_mesh};
-use flate2::Compression as GzCompression;
-use flate2::write::GzEncoder;
 use geo_types::{Geometry, MultiPoint, Point};
 use mlt_core::encoder::{EncoderConfig, Network, Profile, WireVersion};
 use mlt_core::{HeightMode, MValue, MValueScope, PropKind, PropValue, TileLayer, ZAxis, ZStep};
 use pmtiles::{TileCoord, TileId};
 
 use crate::error::PackError;
-use crate::pmtiles_out::{ArchiveDocument, PmtilesBuildStats, write_archive};
+use crate::pmtiles_out::{ArchiveDocument, PmtilesBuildStats, gzip_tile, write_archive};
 
 /// Name of the layer the meshes are written to.
 pub const MESH_LAYER: &str = "landmarks";
@@ -296,14 +293,12 @@ pub fn build_mesh_archive(
             y,
             reason: err.to_string(),
         })?;
-        let mut encoder = GzEncoder::new(Vec::new(), GzCompression::fast());
-        let gzip = |err: std::io::Error| PackError::MeshTile {
+        let compressed = gzip_tile(&raw).map_err(|err| PackError::MeshTile {
             x,
             y,
             reason: err.to_string(),
-        };
-        encoder.write_all(&raw).map_err(gzip)?;
-        tiles.push((TileId::from(coord), encoder.finish().map_err(gzip)?));
+        })?;
+        tiles.push((TileId::from(coord), compressed));
     }
     tiles.sort_by_key(|(id, _)| id.value());
     let document = ArchiveDocument {

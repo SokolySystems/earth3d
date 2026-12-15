@@ -234,9 +234,15 @@ fn encode_single_tile(
     if raw_mvt.is_empty() {
         return None;
     }
-    let mut encoder = GzEncoder::new(Vec::new(), GzCompression::fast());
-    encoder.write_all(&raw_mvt).ok()?;
-    encoder.finish().ok()
+    gzip_tile(&raw_mvt).ok()
+}
+
+// Archives are built once and served repeatedly. Moderate compression keeps the
+// wire format identical while limiting CPU spent on long deflate match searches.
+pub(crate) fn gzip_tile(raw: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), GzCompression::new(5));
+    encoder.write_all(raw)?;
+    encoder.finish()
 }
 
 /// What an archive says about itself and its tiles.

@@ -150,3 +150,37 @@ fn the_archive_holds_one_gzipped_mesh_tile_per_occupied_tile() {
     assert_eq!(stats.size_bytes, bytes.len() as u64);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn packed_city_block_preserves_mlt_and_beats_fast_gzip() {
+    use std::io::{Read, Write};
+    let mut cfg = MeshTilesConfig::new("block".to_owned(), "Test".to_owned());
+    cfg.zoom = cfg.min_zoom;
+    let block: Vec<_> = (0..128)
+        .map(|i| {
+            let mut house = gabled();
+            for point in &mut house.footprint.exterior {
+                point.lon += f64::from(i % 16) * 0.0012;
+                point.lat += f64::from(i / 16) * 0.0012;
+            }
+            house
+        })
+        .collect();
+    let tiles = encode_mesh_tiles(&block, &cfg).unwrap();
+    assert!(!tiles.is_empty());
+    let mut packed_bytes = 0;
+    let mut fast_bytes = 0;
+    for raw in tiles.values() {
+        let packed = gzip_tile(raw).unwrap();
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(packed.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(&decoded, raw);
+        let mut fast = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        fast.write_all(raw).unwrap();
+        fast_bytes += fast.finish().unwrap().len();
+        packed_bytes += packed.len();
+    }
+    assert!(packed_bytes < fast_bytes, "{packed_bytes} vs {fast_bytes}");
+}
