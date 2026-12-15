@@ -7,9 +7,9 @@ use std::path::Path;
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use earth3d_core::pack_catalog::GlobalPackCatalog;
 use earth3d_publish::{
-    download_and_verify_pack, load_region_list, mirror_catalog, plan_directory_uploads,
-    sync_to_store, write_catalog_bundle, write_coverage_markdown, write_remote_catalog_bundle,
-    write_store_catalog_bundle,
+    DownloadScope, download_pack_blocking, load_region_list, mirror_catalog,
+    plan_directory_uploads, sync_to_store, write_catalog_bundle, write_coverage_markdown,
+    write_remote_catalog_bundle, write_store_catalog_bundle,
 };
 
 use crate::cmd_publish::{print_plan, print_sync_report, store_client_from_env, store_config};
@@ -195,8 +195,15 @@ pub(crate) fn run_download_pack(
     catalog_url: &str,
     region_id: &str,
     out_dir: &Path,
+    scope: &str,
 ) -> Result<(), CliError> {
-    let manifest = download_and_verify_pack(catalog_url, region_id, out_dir)?;
+    let scope = match scope {
+        "vector" => DownloadScope::Vector,
+        "compact" => DownloadScope::Compact,
+        "full" => DownloadScope::Full,
+        _ => return Err(CliError::Arg(format!("unknown download scope {scope}"))),
+    };
+    let manifest = download_pack_blocking(catalog_url, region_id, out_dir, scope)?;
     println!(
         "verified offline pack '{}' ({} buildings, {} artifacts) -> {}",
         manifest.region_id,

@@ -16,6 +16,7 @@ serde_json.workspace = true
 sha2.workspace = true
 # Its errors print paths, which the error derive formats only with `std`.
 thiserror = { workspace = true, features = ["std"] }
+tempfile = "3"
 time.workspace = true
 ureq.workspace = true
 

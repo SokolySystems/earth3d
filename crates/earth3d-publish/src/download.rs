@@ -10,6 +10,9 @@ use sha2::{Digest, Sha256};
 
 use crate::error::PublishError;
 
+mod selection;
+pub use selection::DownloadScope;
+
 /// Downloads and cryptographically verifies a regional pack from `catalog_url` into `out_dir`.
 ///
 /// `catalog_url` may be an `https://` / `http://` S3/R2/Pages URL or a local filesystem path
@@ -23,6 +26,23 @@ pub fn download_and_verify_pack(
     catalog_url: &str,
     region_id: &str,
     out_dir: &Path,
+) -> Result<RegionManifest, PublishError> {
+    download_pack_blocking(catalog_url, region_id, out_dir, DownloadScope::Full)
+}
+
+/// Installs a full pack or the published MapLibre archives. Map selections retain
+/// attribution and source information and activate only after every selected digest
+/// verifies. Earlier immutable archives stay available for reuse.
+///
+/// # Errors
+///
+/// Returns [`PublishError`] for missing or inconsistent metadata, I/O failures or
+/// a size or SHA-256 mismatch.
+pub fn download_pack_blocking(
+    catalog_url: &str,
+    region_id: &str,
+    out_dir: &Path,
+    scope: DownloadScope,
 ) -> Result<RegionManifest, PublishError> {
     let catalog_bytes = fetch_bytes(catalog_url)?;
     let catalog: GlobalPackCatalog = serde_json::from_slice(&catalog_bytes)
@@ -49,11 +69,20 @@ pub fn download_and_verify_pack(
     })?;
 
     let root_base = resolve_catalog_root(catalog_url);
-    let manifest_url = resolve_url(&root_base, &urls.manifest);
+    let manifest_url = download_url(&root_base, &urls.manifest)?;
     let manifest_bytes = fetch_bytes(&manifest_url)?;
     let manifest: RegionManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|err| PublishError::Json(err.to_string()))?;
 
+    if manifest.region_id != region_id {
+        return Err(PublishError::Catalog {
+            url: manifest_url,
+            reason: format!("requested {region_id}, received {}", manifest.region_id),
+        });
+    }
+    if scope != DownloadScope::Full {
+        return selection::install_map_blocking(manifest, urls, &root_base, out_dir, scope);
+    }
     download_manifest_artifacts(&manifest, urls, &root_base, out_dir)?;
     write_atomic(&out_dir.join("manifest.json"), &manifest_bytes)?;
     Ok(manifest)
@@ -76,7 +105,7 @@ fn download_manifest_artifacts(
         } else {
             format!("{pack_prefix}/{}", art.path)
         };
-        let url = resolve_url(root_base, &rel);
+        let url = download_url(root_base, &rel)?;
         let bytes = fetch_bytes(&url)?;
         if (bytes.len() as u64) != art.size_bytes {
             return Err(PublishError::Integrity {
@@ -95,7 +124,7 @@ fn download_manifest_artifacts(
     }
 
     if let Some(trees_rel) = &urls.trees {
-        let url = resolve_url(root_base, trees_rel);
+        let url = download_url(root_base, trees_rel)?;
         if let Ok(bytes) = fetch_bytes(&url) {
             write_atomic(&out_dir.join("trees.json"), &bytes)?;
         }
@@ -103,32 +132,49 @@ fn download_manifest_artifacts(
     Ok(())
 }
 
+fn download_url(root: &str, location: &str) -> Result<String, PublishError> {
+    let url = resolve_url(root, location);
+    if (root.starts_with("https://") || root.starts_with("http://")) && url.starts_with("file://") {
+        return Err(PublishError::Catalog {
+            url: root.to_owned(),
+            reason: "a remote catalog cannot reference local files".into(),
+        });
+    }
+    Ok(url)
+}
+
 pub(crate) fn fetch_bytes(location: &str) -> Result<Vec<u8>, PublishError> {
+    let mut bytes = Vec::new();
+    open_source_blocking(location)?
+        .read_to_end(&mut bytes)
+        .map_err(|source| PublishError::Io {
+            path: PathBuf::from(location),
+            source,
+        })?;
+    Ok(bytes)
+}
+
+fn open_source_blocking(location: &str) -> Result<Box<dyn Read>, PublishError> {
     if location.starts_with("http://") || location.starts_with("https://") {
         let resp = ureq::get(location).call().map_err(|err| PublishError::R2 {
             url: location.to_string(),
             reason: err.to_string(),
         })?;
-        let mut reader = resp.into_reader();
-        let mut buf = Vec::new();
-        reader
-            .read_to_end(&mut buf)
-            .map_err(|source| PublishError::Io {
-                path: PathBuf::from(location),
-                source,
-            })?;
-        return Ok(buf);
+        return Ok(resp.into_reader());
     }
-    let clean = location.strip_prefix("file://").unwrap_or(location);
-    let path = Path::new(clean);
-    fs::read(path).map_err(|source| PublishError::Io {
+    let path = Path::new(location.strip_prefix("file://").unwrap_or(location));
+    let file = fs::File::open(path).map_err(|source| PublishError::Io {
         path: path.to_path_buf(),
         source,
-    })
+    })?;
+    Ok(Box::new(file))
 }
 
 pub(crate) fn resolve_catalog_root(catalog_url: &str) -> String {
     let trimmed = catalog_url.trim_end_matches('/');
+    if trimmed == "data/catalog.json" {
+        return ".".to_string();
+    }
     if let Some(prefix) = trimmed.strip_suffix("/data/catalog.json") {
         return prefix.to_string();
     }
@@ -186,80 +232,4 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::write_catalog_bundle;
-    use earth3d_core::{ArtifactKind, ArtifactRecord, NetworkStats, RegionStats, SourceProvenance};
-
-    #[test]
-    fn download_and_verify_pack_checks_sha256() {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let root = std::env::temp_dir().join(format!("earth3d_dl_test_{stamp}"));
-        let region_src = root.join("bucket").join("nyc-manhattan");
-        let bucket = root.join("bucket");
-        let dst = root.join("offline_cache");
-
-        fs::create_dir_all(&region_src).ok();
-        let payload = b"PMTiles-offline-test-payload";
-        fs::write(region_src.join("buildings.pmtiles"), payload).ok();
-        fs::write(region_src.join("trees.json"), b"[1,2]").ok();
-
-        let manifest = RegionManifest {
-            schema_version: 2,
-            region_id: "nyc-manhattan".to_string(),
-            created_utc: "2026-12-04T00:00:00Z".to_string(),
-            license: "CC0".to_string(),
-            attribution: "test".to_string(),
-            bounds: [-74.028, 40.692, -73.908, 40.880],
-            footprint: Vec::new(),
-            sources: vec![SourceProvenance {
-                source: "test".to_string(),
-                license: "CC0".to_string(),
-                reference: "local".to_string(),
-                feature_count: 1,
-            }],
-            artifacts: vec![ArtifactRecord {
-                kind: ArtifactKind::Pmtiles,
-                path: "buildings.pmtiles".to_string(),
-                size_bytes: payload.len() as u64,
-                sha256_hex: sha256_hex(payload),
-                ipfs_cid: None,
-            }],
-            stats: RegionStats {
-                building_count: 1,
-                building_part_count: 1,
-                airport_clipped_count: 0,
-                max_height_m: 100.0,
-                pmtiles_tile_count: 1,
-                tiles3d_glb_count: 0,
-                network: NetworkStats::default(),
-            },
-            vector_layers: Vec::new(),
-            build: None,
-            viewer: None,
-        };
-        if let Ok(bytes) = serde_json::to_vec_pretty(&manifest) {
-            fs::write(region_src.join("manifest.json"), bytes).ok();
-        }
-        assert!(write_catalog_bundle(&bucket, &bucket, ".", "").is_ok());
-
-        let cat_path = bucket.join("data/catalog.json");
-        let res = download_and_verify_pack(&cat_path.to_string_lossy(), "nyc-manhattan", &dst);
-        assert!(res.is_ok());
-        assert!(dst.join("buildings.pmtiles").is_file());
-        assert!(dst.join("trees.json").is_file());
-
-        // Corrupt artifact and verify integrity rejection.
-        fs::write(
-            region_src.join("buildings.pmtiles"),
-            b"CORRUPTED-offline-payload!!!",
-        )
-        .ok();
-        let bad = download_and_verify_pack(&cat_path.to_string_lossy(), "nyc-manhattan", &dst);
-        assert!(matches!(bad, Err(PublishError::Integrity { .. })));
-
-        drop(fs::remove_dir_all(&root));
-    }
-}
+mod tests;

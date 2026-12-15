@@ -83,6 +83,8 @@ earth3d inspect --tz dist/<slug>/buildings.3tz
    earth3d publish-catalog --r2-endpoint "$R2_ENDPOINT" --r2-bucket "$R2_BUCKET" --r2-prefix earth3d --base-url https://cdn.example.com/earth3d --out-dir catalog-out
    earth3d download-pack --catalog https://cdn.example.com/earth3d/data/catalog.json --region <slug> --out-dir ./offline_packs/<slug>
    ```
+   For a MapLibre client, add `--scope vector` to install only MVT or `--scope compact` to include MLT building meshes when the catalog offers them. These modes store archives by digest and switch the local manifest only after verification. Read the active filenames from `manifest.json`. Older archives remain available for reuse. Terrain and imagery require separate sources. The default `--scope full` requires all manifest artifacts, including research exports.
+
    For a self-hosted static site, `earth3d export-catalog --dist dist --out-dir site_out --base-url <site URL> --pack-prefix data` writes the same bundle from built directories.
 2. Open `photoreal-viewer.html?region=<slug>`; it reads bounds, imagery and camera presets from the region's `manifest.json`. Step through the generated presets and check console errors, roads, bridges, tunnel portals, and water shorelines.
 3. Promote the region's `ReadinessLevel` in `GLOBAL_COVERAGE_CATALOG` (e.g. `L2 -> L3` or `L3 -> L4`) ; the coverage tables and map regenerate from the catalog on the next site build.

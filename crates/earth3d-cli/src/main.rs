@@ -164,6 +164,9 @@ fn cmd_download_pack_def() -> Command {
         .about("Download and SHA-256 verify a regional pack from an S3/R2/Pages catalog.json")
         .arg(Arg::new("catalog").long("catalog").required(true))
         .arg(Arg::new("region").long("region").required(true))
+        .arg(Arg::new("scope").long("scope")
+            .value_parser(["full", "vector", "compact"]).default_value("full")
+            .help("full downloads all manifest artifacts, vector selects MVT, compact adds MLT when advertised"))
         .arg(Arg::new("out-dir").long("out-dir").required(true))
 }
 
@@ -229,6 +232,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
             opt_str(m, "catalog").unwrap_or_default(),
             opt_str(m, "region").unwrap_or_default(),
             &req_path(m, "out-dir")?,
+            opt_str(m, "scope").unwrap_or("full"),
         ),
         _ => Err(CliError::Arg("unknown subcommand".to_string())),
     }
