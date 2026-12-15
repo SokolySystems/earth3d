@@ -107,3 +107,22 @@ fn library_subscription_chooses_one_transport_and_read_chooses_one_archive() {
         .is_err()
     );
 }
+
+#[test]
+fn bare_earth_only_runs_with_the_offline_ground_builder() {
+    let mut args = vec!["build-region", "--out-dir", "unused"];
+    let opts = parse(&args).unwrap();
+    assert!(
+        !opts
+            .subcommand_matches("build-region")
+            .unwrap()
+            .get_flag("usgs-3dep")
+    );
+    args.push("--usgs-3dep");
+    assert_eq!(
+        parse(&args).unwrap_err().kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
+    );
+    args.push("--usgs-ground");
+    assert!(parse(&args).is_ok());
+}

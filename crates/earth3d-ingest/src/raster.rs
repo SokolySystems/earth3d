@@ -1,5 +1,7 @@
 //! Terrarium DEM elevation sampler and open-orthophoto roof colour sampler.
 
+pub mod three_dep;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

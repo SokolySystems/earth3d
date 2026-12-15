@@ -7,7 +7,7 @@ use earth3d_core::{
 };
 use earth3d_ingest::{
     HttpCache,
-    raster::{TERRARIUM_URL, ground_image_blocking},
+    raster::{TERRARIUM_URL, ground_image_blocking, three_dep},
 };
 use earth3d_pack::ground::{GroundLayer, build_ground_blocking};
 use std::ops::RangeInclusive;
@@ -115,19 +115,38 @@ fn append_layer_blocking(
     windows: &[Window],
     s: &Source,
 ) -> Result<(), CliError> {
+    let terrain = matches!(s.layer, GroundLayer::Terrain);
+    let mut detail = 0usize;
     let images = windows
         .iter()
         .copied()
         .flat_map(Window::tiles)
         .map(|xyz| {
-            ground_image_blocking(cache, &s.url, xyz, matches!(s.layer, GroundLayer::Terrain))
+            if terrain && args.usgs_3dep && xyz.0 >= 12 {
+                detail = detail.wrapping_add(1);
+                three_dep::tile_blocking(xyz)
+            } else {
+                ground_image_blocking(cache, &s.url, xyz, terrain)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut credit = s.credit.to_owned();
+    if detail > 0 {
+        credit.push_str(
+            ", USGS The National Map 3DEP 1/3 arc-second DEM, resampled to EGM96 at z12–13",
+        );
+        manifest.sources.push(SourceProvenance {
+            source: "usgs-3dep-13".into(),
+            license: "https://www.usgs.gov/faqs/are-usgs-reportspublications-copyrighted".into(),
+            reference: three_dep::ROOT.into(),
+            feature_count: detail,
+        });
+    }
     let stats = build_ground_blocking(
         s.layer,
         bounds,
         s.levels.clone(),
-        s.credit,
+        &credit,
         images,
         &args.out_dir.join(s.name),
     )?;
@@ -142,11 +161,11 @@ fn append_layer_blocking(
         source: s.name.into(),
         license: s.terms.into(),
         reference: s.url.clone(),
-        feature_count: stats.tile_count,
+        feature_count: stats.tile_count - detail,
     });
-    if !manifest.attribution.contains(s.credit) {
+    if !manifest.attribution.contains(&credit) {
         manifest.attribution.push_str(", ");
-        manifest.attribution.push_str(s.credit);
+        manifest.attribution.push_str(&credit);
     }
     Ok(())
 }

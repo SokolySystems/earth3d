@@ -125,6 +125,8 @@ pub struct RegionBuildArgs<'a> {
     pub building_meshes: bool,
     /// Include deployable offline elevation and orthophoto layers.
     pub usgs_ground: bool,
+    /// Reproject the high-detail DEM from USGS 3DEP during packaging.
+    pub usgs_3dep: bool,
     /// Local CityJSON / CityJSONSeq LoD2 files fused at their own source tier.
     pub cityjson: &'a [std::path::PathBuf],
     /// Local CityGML LoD2 files fused at their own source tier.
