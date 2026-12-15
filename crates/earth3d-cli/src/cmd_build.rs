@@ -4,6 +4,7 @@ mod city_model;
 mod filters;
 mod ground;
 mod lane_report;
+mod lights;
 mod manifest;
 mod overlays;
 mod roads;
@@ -169,12 +170,12 @@ pub fn run_build_region(args: &RegionBuildArgs<'_>) -> Result<(), CliError> {
     };
     let airport_clipped = apply_airport_clearance(&mut fused, &exclusions);
     println!("airport clearance removed/clipped {airport_clipped} encroaching footprints");
-
     let mut overlays = fetch_region_overlays(
         args.sources_csv,
         args.cache_dir,
         resolved_bbox,
         clip_ring.as_deref(),
+        &exclusions,
         &mut fused,
         &mut dataset.sources,
     )?;

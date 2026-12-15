@@ -11,7 +11,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
-use earth3d_core::{BuildingRecord, GeoBbox, VectorLayerInfo};
+use earth3d_core::{BuildingRecord, GeoBbox, LonLat, RoadClass, VectorLayerInfo};
 use flate2::Compression as GzCompression;
 use flate2::write::GzEncoder;
 use pmtiles::{Compression, PmTilesWriter, TileCoord, TileId, TileType};
@@ -102,7 +102,23 @@ pub fn build_pmtiles_archive_layers(
     cfg: &PmtilesBuildConfig,
     out_path: &Path,
 ) -> Result<PmtilesBuildStats, PackError> {
-    let (tiles, vector_layers) = encode_region_tiles(buildings, overlays, bounds, cfg);
+    build_pmtiles_archive_with_lights(buildings, overlays, &[], bounds, cfg, out_path)
+}
+
+/// Includes inferred curb lights in a visual point layer independent of surveyed roads.
+///
+/// # Errors
+///
+/// Returns [`PackError`] on archive encoding, writing or hashing failure.
+pub fn build_pmtiles_archive_with_lights(
+    buildings: &[BuildingRecord],
+    overlays: &VectorOverlays<'_>,
+    lights: &[(LonLat, RoadClass)],
+    bounds: GeoBbox,
+    cfg: &PmtilesBuildConfig,
+    out_path: &Path,
+) -> Result<PmtilesBuildStats, PackError> {
+    let (tiles, vector_layers) = encode_region_tiles(buildings, overlays, lights, bounds, cfg);
     let document = ArchiveDocument {
         title: &cfg.title,
         attribution: &cfg.attribution,
@@ -121,6 +137,7 @@ pub fn build_pmtiles_archive_layers(
 fn encode_region_tiles(
     buildings: &[BuildingRecord],
     overlays: &VectorOverlays<'_>,
+    lights: &[(LonLat, RoadClass)],
     bounds: GeoBbox,
     cfg: &PmtilesBuildConfig,
 ) -> (EncodedTiles, Vec<VectorLayerInfo>) {
@@ -130,7 +147,7 @@ fn encode_region_tiles(
         .enumerate()
         .filter_map(|(i, b)| project_building(b, (i as u64).wrapping_add(1)))
         .collect();
-    let features = project_overlays(overlays, cfg.max_zoom);
+    let features = project_overlays(overlays, lights, cfg.max_zoom);
 
     let mut tile_bins: BTreeMap<(u8, u32, u32), TileBin> = BTreeMap::new();
     for zoom in cfg.min_zoom..=cfg.max_zoom {

@@ -9,7 +9,7 @@ use earth3d_core::{BuildingRecord, GeoBbox, NetworkStats, ViewerHints, build_vie
 use earth3d_ingest::PortionKind;
 use earth3d_pack::{
     MeshTilesConfig, PmtilesBuildConfig, PmtilesBuildStats, TunnelWay, VectorOverlays,
-    build_mesh_archive, build_pmtiles_archive_layers,
+    build_mesh_archive, pmtiles_out::build_pmtiles_archive_with_lights,
 };
 
 use super::overlays::RegionOverlays;
@@ -100,8 +100,13 @@ pub(super) fn build_region_pmtiles(
         portals: &overlays.tunnels,
         trees: &overlays.trees,
     };
-    Ok(build_pmtiles_archive_layers(
-        fused, &layers, bbox, &cfg, out_path,
+    Ok(build_pmtiles_archive_with_lights(
+        fused,
+        &layers,
+        &overlays.lights,
+        bbox,
+        &cfg,
+        out_path,
     )?)
 }
 

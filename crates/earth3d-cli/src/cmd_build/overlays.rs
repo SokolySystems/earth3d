@@ -32,6 +32,7 @@ pub(super) struct RegionOverlays {
     pub waters: Vec<WaterPolygon>,
     pub trees: Vec<TreeTuple>,
     pub roads: Vec<RoadSegment>,
+    pub lights: Vec<(earth3d_core::LonLat, RoadClass)>,
     /// Bridge / tunnel portions of the transport network (for structure layers and presets).
     pub flagged: Vec<FlaggedPortion>,
     /// Registry imagery confirmed to serve full-resolution tiles over the region.
@@ -97,6 +98,7 @@ pub(super) fn fetch_region_overlays(
     cache_dir: &Path,
     bbox: GeoBbox,
     clip_ring: Option<&[(f64, f64)]>,
+    exclusions: &[ExclusionPolygon],
     fused: &mut Vec<BuildingRecord>,
     sources: &mut Vec<SourceProvenance>,
 ) -> Result<RegionOverlays, CliError> {
@@ -147,7 +149,15 @@ pub(super) fn fetch_region_overlays(
     let mut trees = trees.mapped;
     trees.append(&mut scattered);
     let imagery = verified_imagery_layers(cache_dir, bbox)?;
+    let lights = super::lights::infer(
+        &roads,
+        fused.iter().filter_map(|b| b.footprint.centroid()),
+        bbox,
+        clip_ring,
+        exclusions,
+    );
     Ok(RegionOverlays {
+        lights,
         bridges,
         tunnels,
         waters,

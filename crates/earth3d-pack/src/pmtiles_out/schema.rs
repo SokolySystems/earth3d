@@ -11,16 +11,18 @@ pub(super) enum OverlayLayer {
     Tunnels,
     TunnelPortals,
     Trees,
+    StreetLights,
 }
 
 impl OverlayLayer {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Water,
         Self::Roads,
         Self::Bridges,
         Self::Tunnels,
         Self::TunnelPortals,
         Self::Trees,
+        Self::StreetLights,
     ];
 
     pub(super) const fn name(self) -> &'static str {
@@ -31,6 +33,7 @@ impl OverlayLayer {
             Self::Tunnels => "tunnels",
             Self::TunnelPortals => "tunnel_portals",
             Self::Trees => "trees",
+            Self::StreetLights => "street_lights",
         }
     }
 
@@ -38,7 +41,7 @@ impl OverlayLayer {
         match self {
             Self::Water => VectorGeometry::Polygon,
             Self::Roads | Self::Bridges | Self::Tunnels => VectorGeometry::Line,
-            Self::TunnelPortals | Self::Trees => VectorGeometry::Point,
+            Self::TunnelPortals | Self::Trees | Self::StreetLights => VectorGeometry::Point,
         }
     }
 
@@ -53,6 +56,7 @@ impl OverlayLayer {
             Self::Tunnels => "Centrelines of tunnelled road and rail portions",
             Self::TunnelPortals => "Tunnel mouths",
             Self::Trees => "Tree instances",
+            Self::StreetLights => "Inferred curb lighting for visualization",
         }
     }
 
@@ -64,6 +68,7 @@ impl OverlayLayer {
             Self::Tunnels => TUNNEL_FIELDS,
             Self::TunnelPortals => PORTAL_FIELDS,
             Self::Trees => TREE_FIELDS,
+            Self::StreetLights => &[("class", S, "Road class driving lamp appearance")],
         }
     }
 }

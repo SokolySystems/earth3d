@@ -55,7 +55,7 @@ pub(super) fn resolve_clip_ring(arg: Option<&str>) -> Result<Option<Vec<(f64, f6
     Ok(Some(ring))
 }
 
-fn point_in_clip_ring(lon: f64, lat: f64, ring: &[(f64, f64)]) -> bool {
+pub(super) fn point_in_clip_ring(lon: f64, lat: f64, ring: &[(f64, f64)]) -> bool {
     let mut inside = false;
     let Some(&(mut px, mut py)) = ring.last() else {
         return true;

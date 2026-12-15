@@ -254,7 +254,11 @@ fn portal_attributes(portal: &TunnelPortalSpec) -> Vec<(String, AttributeValue)>
 
 /// Projects every overlay feature; `max_zoom` caps the per-class minimum zooms so a shallow
 /// archive still carries every feature at its deepest level.
-pub(super) fn project_overlays(overlays: &VectorOverlays<'_>, max_zoom: u8) -> Vec<OverlayFeature> {
+pub(super) fn project_overlays(
+    overlays: &VectorOverlays<'_>,
+    lights: &[(LonLat, RoadClass)],
+    max_zoom: u8,
+) -> Vec<OverlayFeature> {
     let mut builder = Builder {
         max_zoom,
         out: Vec::new(),
@@ -310,6 +314,14 @@ pub(super) fn project_overlays(overlays: &VectorOverlays<'_>, max_zoom: u8) -> V
             n("elev_m", tenth(elev_m as f32)),
         ];
         builder.push(OverlayLayer::Trees, TREE_MIN_ZOOM, shape, attrs);
+    }
+    for &(point, class) in lights {
+        builder.push(
+            OverlayLayer::StreetLights,
+            13,
+            Shape::Point(mercator(point)),
+            vec![s("class", tag(&class))],
+        );
     }
     builder.out
 }
