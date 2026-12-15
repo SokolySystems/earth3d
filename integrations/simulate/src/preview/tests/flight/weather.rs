@@ -178,7 +178,9 @@ fn airport_weather() {
         )
         .unwrap();
     view.set_celestial(&Phase::Cold.sky());
-    let day = capture(
+    let root_range = ranges::root_blocking(&region);
+    let ledger = ranges::Reads::watch(&view);
+    let mut day = capture(
         &mut view,
         &gpu,
         SceneWeather::default(),
@@ -193,6 +195,7 @@ fn airport_weather() {
         image::ColorType::Rgba8,
     )
     .unwrap();
+    day.data["ranges"] = ledger.finish(&view, root_range);
     assert_eq!(view.street_instances(), 0);
     view.set_celestial(&Phase::Night.sky());
     let results = paired(&mut view, &gpu, &rwy, &out);
@@ -207,8 +210,10 @@ fn airport_weather() {
     )
     .unwrap();
     assert_eq!(difference(&day.pixels, &baseline.pixels), 0);
-    assert_eq!(day.data["bytes"], baseline.data["bytes"]);
-    assert_eq!(day.data["reads"], baseline.data["reads"]);
+    assert_eq!(
+        day.data["ranges"]["payload"],
+        baseline.data["ranges"]["payload"]
+    );
     assert!(coverage["occluded"].as_u64().unwrap() > 0, "{coverage}");
     verify_lamps(&results);
 }
@@ -256,13 +261,15 @@ fn without_lamps(
         )
         .unwrap();
     base.set_celestial(&Phase::Cold.sky());
-    let frame = capture(
+    let ledger = ranges::Reads::watch(&base);
+    let mut frame = capture(
         &mut base,
         gpu,
         SceneWeather::default(),
         |ns| approach(rwy, ns),
         0,
     );
+    frame.data["ranges"] = ledger.finish(&base, ranges::root_blocking(region));
     assert_eq!(base.street_payload_bytes(), 0);
     assert!(base.scene.otw_depth_view().is_none());
     frame

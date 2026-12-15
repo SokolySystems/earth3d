@@ -64,7 +64,11 @@ impl HttpClient for Offline {
             })
             .await
             .map_err(SourceFetchError::temporary)?
-            .map(|(bytes, _reservation)| bytes)
+            .map(|(bytes, _reservation)| {
+                #[cfg(test)]
+                self.budget.record_range(url, range.offset, range.length);
+                bytes
+            })
             .map_err(|source| SourceFetchError::http_response(url, 416, source))
     }
 }

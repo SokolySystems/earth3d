@@ -2,19 +2,11 @@
 use super::*;
 use street_view::{View, installation};
 
-fn open_bytes_blocking(region: &Region) -> u64 {
-    let budget = ReadBudget::new(1, 512 << 10).unwrap();
-    let reader =
-        transport::reader_blocking(&region.map, &budget, earth3d_core::ArtifactKind::Pmtiles)
-            .unwrap();
-    127 + reader.get_header().root_length()
-}
-
 fn pair(view: &View, id: &str, gpu: &HostGpu, dir: &Path) -> Value {
     let mut region = installation(id);
-    let (scenery, mut ground) = benchmark_catalog(&region, None);
-    ground["header_and_root_bytes"] = json!(open_bytes_blocking(&region));
-    compare(view, gpu, dir, ground, |enabled| {
+    let (scenery, ground) = benchmark_catalog(&region, None);
+    let root = ranges::root_blocking(&region);
+    compare(view, gpu, dir, ground, root, |enabled| {
         region.set_otw_roads(enabled);
         region
             .preview(
@@ -61,9 +53,10 @@ fn departure(gpu: &HostGpu, dir: &Path, low: bool) -> Value {
             size: [1280, 720],
         }
     };
-    let root = open_bytes_blocking(&world.cities.as_ref().unwrap().first);
-    let ground = json!({"header_and_root_bytes":root,"decoded_bytes":world.ground.decoded_bytes,"airport_bytes":world.airport_bytes()});
-    compare(&view, gpu, dir, ground, |enabled| {
+    let root = ranges::root_blocking(&world.cities.as_ref().unwrap().first);
+    let ground =
+        json!({"decoded_bytes":world.ground.decoded_bytes,"airport_bytes":world.airport_bytes()});
+    compare(&view, gpu, dir, ground, root, |enabled| {
         world.cities.as_mut().unwrap().set_otw_roads(enabled);
         world
             .preview_with_budget(
@@ -102,13 +95,16 @@ fn compare(
     view: &View,
     gpu: &HostGpu,
     dir: &Path,
-    ground: Value,
+    mut ground: Value,
+    root: [u64; 2],
     mut create: impl FnMut(bool) -> Preview,
 ) -> Value {
+    ground["header_and_root_bytes"] = json!(127 + root[1]);
     let mut report = json!({"ground":ground,"size":view.size});
     let mut frames = vec![];
     for (mode, enabled) in [("bare", false), ("roads", true)] {
         let mut preview = create(enabled);
+        let ledger = ranges::Reads::watch(&preview);
         preview.set_weather(weather::conditions(90000., 0.));
         preview.set_celestial(&Phase::Cold.sky_at(view.lat, view.lon));
         let start = settle(view, &mut preview, gpu, &mut report[mode]);
@@ -142,6 +138,7 @@ fn compare(
             frames.push(pixels);
         }
         report[mode]["archive"] = summary(preview.read_stats());
+        report[mode]["ranges"] = ledger.finish(&preview, root);
     }
     report["changed"] = json!([
         difference(&frames[0], &frames[2]),
@@ -156,16 +153,7 @@ fn check(pair: &Value) {
     let a = &pair["bare"];
     let b = &pair["roads"];
     assert!(a["archive"]["reads"].as_u64().unwrap() > 0);
-    // Simultaneous cold misses can each open the archive before MapLibre
-    // caches it. Allow only complete header + root pairs in the difference.
-    let delta =
-        |key: &str| b["archive"][key].as_i64().unwrap() - a["archive"][key].as_i64().unwrap();
-    let reads = delta("reads");
-    assert_eq!(reads % 2, 0);
-    assert_eq!(
-        delta("bytes"),
-        reads / 2 * pair["ground"]["header_and_root_bytes"].as_i64().unwrap()
-    );
+    assert_eq!(a["ranges"]["payload"], b["ranges"]["payload"]);
     for scene in [a, b] {
         let last = scene["settle"].as_array().unwrap().last().unwrap();
         assert_eq!(last["reads"], 0);

@@ -134,6 +134,7 @@ fn night_departure() {
     region.set_otw_windows(true);
     region.set_otw_roads(true);
     let (ground, meta) = benchmark_catalog(&region, None);
+    let root = ranges::root_blocking(&region);
     let craft = Arc::new(UsdAircraftAsset::embedded_c172().unwrap());
     let mut report = json!({"ground":meta,"size":PARK.size});
     let mut reference = None;
@@ -151,7 +152,9 @@ fn night_departure() {
         let create = start.elapsed().as_micros();
         map.set_celestial(&Phase::Night.sky_at(PARK.lat, PARK.lon));
         map.set_weather(weather::conditions(90000., 0.));
+        let ledger = ranges::Reads::watch(&map);
         let frames = launch(&mut map, &gpu, mode);
+        let ranges = ledger.finish(&map, root);
         let ready = save(&map, &dir, mode);
         let resident = map.window_segments();
         let stats = map.read_stats();
@@ -169,7 +172,7 @@ fn night_departure() {
         let baseline = reference.get_or_insert_with(|| ready.clone());
         report[mode] = json!({"create_us":create,"frames":frames,"uploaded":uploaded,
             "paused":paused,"pause_drift":drift,"difference":difference(baseline,&ready),
-            "archive":summary(stats),"reserved":map.street_payload_bytes()});
+            "archive":summary(stats),"ranges":ranges,"reserved":map.street_payload_bytes()});
         if mode == "fast" {
             report["motion"] = json!(fly(&mut map, &gpu, &dir));
             report["after_motion"] = summary(map.read_stats());
@@ -185,5 +188,9 @@ fn night_departure() {
         assert!(report[mode]["pause_drift"].as_u64().unwrap() < 100);
         assert!(report[mode]["difference"].as_u64().unwrap() < 100);
         assert_eq!(report[mode]["uploaded"], report["default"]["uploaded"]);
+        assert_eq!(
+            report[mode]["ranges"]["payload"],
+            report["default"]["ranges"]["payload"]
+        );
     }
 }

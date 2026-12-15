@@ -25,6 +25,8 @@ pub struct ReadStats {
 }
 
 struct State {
+    #[cfg(test)]
+    ranges: std::sync::OnceLock<std::sync::mpsc::SyncSender<(String, u64, u64)>>,
     workers: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
     capacity: u32,
@@ -65,6 +67,8 @@ impl ReadBudget {
 
     fn create(max_reads: usize, capacity: u32) -> Self {
         Self(Arc::new(State {
+            #[cfg(test)]
+            ranges: Default::default(),
             workers: Arc::new(Semaphore::new(max_reads)),
             bytes: Arc::new(Semaphore::new(capacity as usize)),
             capacity,
@@ -148,6 +152,20 @@ impl Drop for Reservation {
             .active_bytes
             .fetch_sub(self.bytes.num_permits(), Relaxed);
         self.state.active_reads.fetch_sub(1, Relaxed);
+    }
+}
+
+#[cfg(test)]
+impl ReadBudget {
+    pub(crate) fn observe_ranges(&self, tx: std::sync::mpsc::SyncSender<(String, u64, u64)>) {
+        assert!(self.0.ranges.set(tx).is_ok());
+    }
+
+    pub(crate) fn record_range(&self, url: &str, offset: u64, length: u64) {
+        if let Some(tx) = self.0.ranges.get() {
+            // The observer checks both totals against completed disk reads.
+            tx.try_send((url.to_owned(), offset, length)).ok();
+        }
     }
 }
 
