@@ -4,7 +4,7 @@ use std::{net::TcpListener, sync::mpsc};
 const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 fn device() -> (Device, super::super::LinkStop) {
-    Device::new(rustls::ClientConfig::builder().crypto_provider().clone())
+    Device::new(crate::library::lan::test_provider())
 }
 
 #[test]

@@ -34,6 +34,16 @@ use range::Block;
 
 const NAME: &str = "earth3d.invalid";
 
+#[cfg(test)]
+pub(crate) fn test_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    #[allow(
+        deprecated,
+        reason = "use the LAN build's ring backend without global defaults"
+    )]
+    let ring = rustls::crypto::ring::default_provider();
+    std::sync::Arc::new(ring)
+}
+
 /// Errors stay local. Never serialize paths, keys, peer details or library errors.
 #[derive(Debug, thiserror::Error)]
 pub enum LanError {

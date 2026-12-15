@@ -1,7 +1,7 @@
 use super::*;
 use crate::library::{
     LocalMirror,
-    lan::{Conditions, Identity, Pair, Session},
+    lan::{Conditions, Identity, Pair, Session, test_provider as provider},
 };
 use std::{net::TcpListener, time::Duration};
 
@@ -13,15 +13,6 @@ const IDLE: Conditions = Conditions {
     idle: true,
 };
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    #[allow(
-        deprecated,
-        reason = "use the LAN build's ring backend without global defaults"
-    )]
-    let ring = rustls::crypto::ring::default_provider();
-    std::sync::Arc::new(ring)
-}
 
 fn paired(a: &Identity, b: &Identity) -> Pair {
     a.pair(b.certificate(), provider()).unwrap()
