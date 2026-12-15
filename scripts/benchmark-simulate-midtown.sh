@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# A signed nyc-midtown vector or compact subscription must already exist for app simulate.
+# The benchmark renders from local files on the host GPU. Cargo may fetch build dependencies.
+set -euo pipefail
+if [[ $# != 3 ]]; then
+    echo "Usage: $0 LIBRARY_ROOT TRUST_DIR NEW_OUTPUT_DIR" >&2
+    exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+export SIMULATE_EARTH3D_ROOT SIMULATE_EARTH3D_TRUST SIMULATE_VISUAL_OUT_DIR
+SIMULATE_EARTH3D_ROOT=$(cd "$1" && pwd)
+SIMULATE_EARTH3D_TRUST=$(cd "$2" && pwd)
+mkdir -- "$3"
+SIMULATE_VISUAL_OUT_DIR=$(cd "$3" && pwd)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/simulate}"
+cargo test --manifest-path "$root/integrations/simulate/Cargo.toml" --release --lib \
+    preview::tests::signed_midtown_changes_otw_pixels_without_rendering_sensor \
+    -- --ignored --exact
+cat "$SIMULATE_VISUAL_OUT_DIR/otw.json"
+echo

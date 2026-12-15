@@ -1,0 +1,49 @@
+[package]
+name = "earth3d-simulate"
+edition = "2024"
+version = "0.1.0"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Native Simulate OTW preview of a signed offline earth3d subscription"
+
+# Keep the simulator and its renderer out of the publisher and embedded build graphs.
+[workspace]
+
+[dependencies]
+earth3d-publish = { path = "../../crates/earth3d-publish" }
+sim-maplibre = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
+sim-scenery = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
+maplibre = { git = "https://github.com/luofang34/maplibre-rs-experimental", rev = "1f7b7ceec4346a5379522496f9fa42dfba456359", default-features = false, features = ["headless", "thread-safe-futures"] }
+async-trait = "0.1"
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt"] }
+wgpu = "30"
+
+[dev-dependencies]
+sim-core = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
+sim-geo = { git = "https://github.com/SokolySystems/Simulate", rev = "1e75aeac7622694ad76c4388ea1e6d5d952df064" }
+glam = "0.33"
+image = { version = "0.25", default-features = false, features = ["png"] }
+pollster = "0.4"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+unreachable = "forbid"
+exit = "forbid"
+mem_forget = "forbid"
+get_unwrap = "forbid"
+indexing_slicing = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+await_holding_lock = "deny"
+disallowed_types = "deny"
