@@ -5,7 +5,11 @@
 mod devices;
 #[cfg(feature = "lan")]
 pub use devices::LocalNetwork;
+mod updates;
+pub use updates::UpdatePoll;
 mod flight;
+#[cfg(test)]
+mod grid;
 pub use flight::GroundCheck;
 mod paint;
 pub use paint::DrawError;
@@ -39,6 +43,7 @@ impl Entry {
 }
 
 enum Request {
+    Updates(updates::Task),
     #[cfg(feature = "lan")]
     Review(String, bool),
     #[cfg(feature = "lan")]
@@ -61,6 +66,7 @@ pub struct PanelSnapshot {
     pub device_transfer: Option<Box<earth3d_publish::library::MirrorProgress>>,
     #[cfg(feature = "lan")]
     review: Option<devices::Review>,
+    delay: std::time::Duration,
     status: AppStorage,
     offers: Vec<RegionOffer>,
     coverage: Option<flight::Coverage>,
@@ -69,8 +75,8 @@ pub struct PanelSnapshot {
 
 impl PanelJob {
     /// Read local metadata and apply at most one explicit change. The optional
-    /// local index contains signed releases. Only Download, Install Route and
-    /// an explicit device download can use publisher access. Offline mode
+    /// local index contains signed releases. Downloads, route installs and
+    /// opted-in updates require separate publisher access. Offline mode
     /// declines all network work, including an outstanding invitation.
     ///
     /// # Errors
@@ -98,11 +104,13 @@ impl PanelJob {
         };
         #[cfg(feature = "lan")]
         let mut device_transfer = None;
+        let mut delay = updates::BACKOFF;
         let notice = self.change_blocking(
             &mut resources,
             library,
             index,
             access,
+            &mut delay,
             #[cfg(feature = "lan")]
             &mut device_transfer,
         );
@@ -115,6 +123,7 @@ impl PanelJob {
             review,
             #[cfg(feature = "lan")]
             device_transfer,
+            delay,
             status: resources.status_blocking()?,
             coverage,
             offers: library.catalog_blocking(index)?,
@@ -128,11 +137,13 @@ impl PanelJob {
         library: &Library,
         index: Option<&Path>,
         access: ResourceAccess<'_>,
+        delay: &mut std::time::Duration,
         #[cfg(feature = "lan")] device_transfer: &mut Option<
             Box<earth3d_publish::library::MirrorProgress>,
         >,
     ) -> Result<String, PublishError> {
         let (region, tier, download) = match self.0 {
+            Request::Updates(task) => return task.run_blocking(library, access, delay),
             #[cfg(feature = "lan")]
             Request::Review(..) => return Ok(String::new()),
             #[cfg(feature = "lan")]
@@ -190,6 +201,8 @@ impl PanelJob {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Control {
+    Follow(bool),
+    PauseActive,
     #[cfg(feature = "lan")]
     Device(devices::Action),
     Row(usize),
@@ -235,6 +248,7 @@ impl Hit {
 /// requests survive closing this view. No network work runs in the draw loop.
 #[derive(Default)]
 pub struct ResourcePanel {
+    updates: updates::Schedule,
     #[cfg(feature = "lan")]
     devices: devices::Devices,
     entries: Vec<(String, Entry)>,
@@ -277,6 +291,8 @@ impl ResourcePanel {
     /// host diagnostics. The on-screen message never contains paths or URLs.
     pub fn finish(&mut self, result: Result<PanelSnapshot, PublishError>) -> Option<PublishError> {
         self.busy = false;
+        let checking = self.updates.active.is_some();
+        self.updates.finish(&result);
         #[cfg(feature = "lan")]
         let result = {
             let mut result = result;
@@ -318,10 +334,27 @@ impl ResourcePanel {
             .keys()
             .position(|s| Some(s) == selected)
             .unwrap_or_default();
+        let draft = self.tier.filter(|tier| {
+            checking
+                && selected.is_some_and(|name| {
+                    rows.get(name)
+                        .is_some_and(|e| e.tiers.iter().any(|t| t.scope == *tier))
+                })
+        });
+        self.updates.reconcile(&rows);
         self.entries = rows.into_iter().collect();
         self.status = Some(status);
         self.choose(self.selected);
-        match snapshot.notice {
+        self.tier = draft.or(self.tier);
+        self.report(snapshot.notice, checking)
+    }
+
+    fn report(
+        &mut self,
+        notice: Result<String, PublishError>,
+        checking: bool,
+    ) -> Option<PublishError> {
+        match notice {
             Ok(text) => {
                 self.notice = if !text.is_empty() {
                     text
@@ -339,6 +372,12 @@ impl ResourcePanel {
                     PublishError::Release(msg) if msg.contains("quota exceeded") => {
                         "QUOTA EXCEEDED. SELECT A SMALLER LAYER SET"
                     }
+                    PublishError::Release(msg)
+                        if msg.contains("automatic update publisher changed") =>
+                    {
+                        "PUBLISHER CHANGED. STOP AND RESELECT AUTOMATIC UPDATES"
+                    }
+                    _ if checking => "AUTOMATIC UPDATE FAILED. RETRY IN FIVE MINUTES",
                     _ => "CHANGE FAILED. CHECK SOURCE AND RETRY",
                 }
                 .into();
@@ -369,6 +408,17 @@ impl ResourcePanel {
         self.hits.clear();
         self.notice.clear();
         match control {
+            Control::PauseActive => self.updates.pause_active(),
+            Control::Follow(on) => {
+                let (name, _) = self.entries.get(self.selected)?;
+                self.updates.reset(name);
+                let task = if on {
+                    updates::Task::Follow(name.clone(), self.tier?)
+                } else {
+                    updates::Task::Pause(name.clone())
+                };
+                return self.start(Request::Updates(task));
+            }
             #[cfg(feature = "lan")]
             Control::Device(action) => return self.click_device(action),
             Control::Reload => return self.reload(),

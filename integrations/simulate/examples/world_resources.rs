@@ -13,7 +13,7 @@ use earth3d_publish::{
 };
 use earth3d_simulate::{
     BaseEarth, ResourceAccess,
-    panel::{PanelJob, PanelSnapshot, ResourcePanel},
+    panel::{PanelJob, PanelSnapshot, ResourcePanel, UpdatePoll},
 };
 use sim_render::{DirectVectorDraw, FrameOutcome, Renderer};
 use std::{env, error::Error, path::PathBuf, sync::Arc, time::Duration};
@@ -226,13 +226,28 @@ impl App {
 }
 
 impl ApplicationHandler<Reply> for App {
-    #[cfg(feature = "lan")]
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        use winit::event_loop::ControlFlow;
+        events.set_control_flow(ControlFlow::Wait);
+        #[cfg(feature = "lan")]
         if let Some(policy) = &self.config.devices
             && let Some((window, _)) = &self.surface
         {
             self.watch
                 .tick(events, window, &mut self.ui, &self.runtime, policy);
+        }
+        if self.surface.is_none() || events.exiting() {
+            return;
+        }
+        match self.ui.poll_updates(std::time::Instant::now()) {
+            UpdatePoll::Idle => {}
+            UpdatePoll::Wake(at) => events.set_control_flow(ControlFlow::WaitUntil(at)),
+            UpdatePoll::Run(job) => {
+                self.dispatch(job);
+                if let Some((window, _)) = &self.surface {
+                    window.request_redraw();
+                }
+            }
         }
     }
 
@@ -280,6 +295,8 @@ fn main() -> Result<(), Failure> {
     }
     #[cfg(feature = "lan")]
     let watch = network::Watch::new(&mut ui, config.devices.as_ref());
+    let check = env::args().any(|arg| arg == "--check");
+    ui.set_update_access(!check && config.publisher.is_some() && config.limit > 0);
     let mut app = App {
         #[cfg(feature = "lan")]
         watch,
@@ -291,9 +308,10 @@ fn main() -> Result<(), Failure> {
         runtime: runtime.handle().clone(),
         worker: None,
         failure: None,
-        check: env::args().any(|arg| arg == "--check"),
+        check,
     };
     let outcome = events.run_app(&mut app);
+    app.ui.set_update_access(false);
     #[cfg(feature = "lan")]
     app.ui.set_local_network(None);
     runtime.shutdown_timeout(Duration::from_secs(5));
@@ -303,6 +321,8 @@ fn main() -> Result<(), Failure> {
         task.abort();
         return Err("world-resources worker did not stop within five seconds".into());
     }
+    app.ui
+        .flush_update_stop_blocking(&Library::new(&app.config.root, &app.config.trust))?;
     outcome?;
     app.failure.map_or(Ok(()), Err)
 }

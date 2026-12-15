@@ -178,7 +178,9 @@ SIMULATE_EARTH3D_ROOT=/path/to/library SIMULATE_EARTH3D_TRUST=/path/to/keys \
   cargo run --manifest-path integrations/simulate/Cargo.toml --example world_resources
 ```
 
-Set `SIMULATE_EARTH3D_INDEX` to a local directory of signed `<region>/release.json` files to list uninstalled regions. Pack sizes include reusable bytes. Set `SIMULATE_EARTH3D_PUBLISHER` to a publisher directory or HTTPS base to enable **Download**. Each click permits up to `SIMULATE_EARTH3D_TRANSFER_BYTES` archive bytes (default 64 MiB) plus release metadata. Retry a paused download to continue. A defined `SIMULATE_OFFLINE_SCENERY` disables publisher access.
+Set `SIMULATE_EARTH3D_INDEX` to a local directory of signed `<region>/release.json` files to list uninstalled regions. Pack sizes include reusable bytes. Set `SIMULATE_EARTH3D_PUBLISHER` to a publisher directory or HTTPS base to enable **Download**. Each manual download or automatic step permits up to `SIMULATE_EARTH3D_TRANSFER_BYTES` archive bytes (default 64 MiB) plus release metadata. Retry a paused manual download to continue. A defined `SIMULATE_OFFLINE_SCENERY` disables publisher access.
+
+Choose **Keep updated** to download the selected region and layer set and allow repeated steps while the panel runs. Use an absolute publisher directory or HTTPS base. The panel checks on opening and every six hours, resuming incomplete transfers between checks. The byte allowance resets each step. **Stop auto updates** works offline and keeps installed data. A manual layer request replaces the region’s automatic preference. Changing the publisher requires opting in again.
 
 Open **Coverage** to select a signed region outline, zoom in, then choose **Manage** to change layers. Supply a local GeoJSON LineString or Feature with `SIMULATE_EARTH3D_ROUTE` to check a flight. **Ground** and **Buildings** show separate centreline gaps. Cyan shows signed pack extents and amber marks gaps. Forecasts and buildings describe extents only.
 

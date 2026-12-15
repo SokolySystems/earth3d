@@ -3,6 +3,7 @@
 mod chart;
 #[cfg(feature = "lan")]
 mod devices;
+mod updates;
 
 use super::{Control, Entry, Hit, MapScope, PAGE, ResourcePanel};
 use indicate_instrument_scene::{
@@ -69,7 +70,7 @@ fn label(tier: MapScope) -> &'static str {
     }
 }
 
-fn title(region: &str, limit: usize) -> String {
+pub(super) fn title(region: &str, limit: usize) -> String {
     let name = region.to_ascii_uppercase().replace(['-', '_'], " ");
     if name.len() <= limit {
         return name;
@@ -300,7 +301,8 @@ impl Canvas<'_> {
                 "LOAD A SIGNED INDEX OR A SHARED LIBRARY",
             );
         };
-        self.text(452., 200., 16., WHITE, &title(id, 44))?;
+        self.text(452., 200., 16., WHITE, &title(id, 36))?;
+        self.update_control(panel, entry, online)?;
         let installed = entry
             .saved
             .as_ref()
@@ -342,47 +344,6 @@ impl Canvas<'_> {
             self.button([944., 552., 129., 36.], Control::Remove, KEY, "REMOVE")?;
         }
         self.actions(panel, entry, online)
-    }
-
-    fn actions(&mut self, panel: &ResourcePanel, entry: &Entry, online: bool) -> Draw {
-        let offered = entry.tiers.iter().any(|t| Some(t.scope) == panel.tier);
-        let pending = entry
-            .saved
-            .as_ref()
-            .is_some_and(|s| s.interest.pending && Some(s.interest.scope) == panel.tier);
-        if pending
-            && !offered
-            && let Some(scope) = panel.tier
-        {
-            self.text(
-                452.,
-                345.,
-                11.,
-                AMBER,
-                &format!("SAVED REQUEST   {}", label(scope)),
-            )?;
-        }
-        if offered || pending {
-            self.button(
-                [452., 552., 194., 36.],
-                Control::Local,
-                GO,
-                "USE LOCAL COPY",
-            )?;
-            if online {
-                self.button(
-                    [658., 552., 172., 36.],
-                    Control::Download,
-                    ACTIVE,
-                    if pending {
-                        "RETRY DOWNLOAD"
-                    } else {
-                        "DOWNLOAD"
-                    },
-                )?;
-            }
-        }
-        Ok(())
     }
 
     fn removal(&mut self, entry: &Entry) -> Draw {
@@ -476,6 +437,9 @@ impl Canvas<'_> {
             self.chart(panel, online)?;
         } else {
             self.details(panel, online)?;
+        }
+        if let Some((name, _)) = &panel.updates.active {
+            return self.active_update(name, panel.updates.pause.is_some());
         }
         let mode = if online {
             "DOWNLOADS ENABLED"

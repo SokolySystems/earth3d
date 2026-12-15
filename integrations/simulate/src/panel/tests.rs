@@ -192,9 +192,7 @@ pub(super) fn capture_blocking(vertices: &[sim_render::VectorVertex], name: &str
     gpu.check_device().unwrap();
 }
 
-#[test]
-#[ignore = "requires a signed NYC Midtown library and trust directory"]
-fn signed_index_download_pauses_and_resumes_without_replacing_the_existing_tier() {
+pub(super) fn midtown_index_blocking(root_out: &std::path::Path) -> (PathBuf, PathBuf) {
     use std::fs;
     let root = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_ROOT").unwrap());
     let keys = PathBuf::from(std::env::var_os("SIMULATE_EARTH3D_TRUST").unwrap());
@@ -213,8 +211,7 @@ fn signed_index_download_pauses_and_resumes_without_replacing_the_existing_tier(
     .unwrap();
     let doc: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
     let envelope = &doc["earth3d_release"]["envelope"];
-    let tmp = tempfile::tempdir().unwrap();
-    let index = tmp.path().join("publisher");
+    let index = root_out.join("publisher");
     let dir = index.join(region);
     fs::create_dir_all(&dir).unwrap();
     fs::write(
@@ -235,6 +232,15 @@ fn signed_index_download_pauses_and_resumes_without_replacing_the_existing_tier(
             .unwrap();
         fs::copy(source.join("objects").join(&art.path), dir.join(name)).unwrap();
     }
+    (keys, index)
+}
+
+#[test]
+#[ignore = "requires a signed NYC Midtown library and trust directory"]
+fn signed_index_download_pauses_and_resumes_without_replacing_the_existing_tier() {
+    let tmp = tempfile::tempdir().unwrap();
+    let region = "nyc-midtown";
+    let (keys, index) = midtown_index_blocking(tmp.path());
     let lib = Library::new(&tmp.path().join("download"), &keys);
     let mut ui = ResourcePanel::default();
     let job = ui.reload().unwrap();
