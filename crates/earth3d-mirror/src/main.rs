@@ -7,6 +7,7 @@ mod tests;
 mod trust;
 
 use clap::ArgMatches;
+use earth3d_publish::library::lan::DeviceRegistry as Registry;
 use earth3d_publish::{
     PublishError,
     library::{
@@ -17,22 +18,15 @@ use earth3d_publish::{
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitCode,
     sync::Arc,
 };
-use trust::Registry;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
     #[error("{0}")]
     Invalid(&'static str),
-    #[error("mirror state unavailable at {path}")]
-    State {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
     #[error("failed to communicate with local operator")]
     Console(#[source] io::Error),
     #[error(transparent)]
@@ -95,7 +89,7 @@ fn main() -> Result<ExitCode> {
         service::layers_blocking(args)?;
         return Ok(ExitCode::SUCCESS);
     }
-    if op != "forget"
+    if !matches!(op, "forget" | "direct")
         && (cli.get_flag("offline") || std::env::var_os("SIMULATE_OFFLINE_SCENERY").is_some())
     {
         return Err(Error::Invalid(
@@ -109,8 +103,13 @@ fn main() -> Result<ExitCode> {
         .ok_or(Error::Invalid("specify --state for this account"))?;
     let registry = Registry::open_blocking(&state, op == "pair")?;
     match op {
-        "pair" => registry.pair_blocking(args)?,
-        "forget" => registry.forget_blocking(text(args, "peer")?)?,
+        "pair" => trust::pair_blocking(&registry, args)?,
+        "forget" => {
+            let peer = text(args, "peer")?;
+            registry.forget_blocking(peer)?;
+            output_blocking(json!({"forgotten":peer}))?;
+        }
+        "prefer" | "direct" => trust::select_blocking(&registry, args, op == "prefer")?,
         "serve" => service::serve_blocking(args, &registry)?,
         "refresh" => service::refresh_blocking(args, &registry)?,
         _ => return Err(Error::Invalid("unknown command")),

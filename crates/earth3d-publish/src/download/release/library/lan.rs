@@ -9,6 +9,8 @@ pub use pairing::{
     OfferLimits,
 };
 mod range;
+mod registry;
+pub use registry::{DeviceRegistry, PreferredMirror};
 mod session;
 mod station;
 pub use station::Station;

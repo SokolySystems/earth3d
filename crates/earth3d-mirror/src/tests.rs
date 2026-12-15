@@ -55,11 +55,11 @@ fn peer_names_cannot_select_private_or_unrelated_files() {
     for invalid in ["", "../keys", "x/y", "a.b", "/other"] {
         assert!(matches!(
             registry.peer_blocking(invalid),
-            Err(Error::Invalid(_))
+            Err(LanError::Denied)
         ));
         assert!(matches!(
             registry.forget_blocking(invalid),
-            Err(Error::Invalid(_))
+            Err(LanError::Denied)
         ));
     }
 }

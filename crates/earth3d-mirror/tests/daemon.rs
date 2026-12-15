@@ -257,3 +257,172 @@ fn offline_mode_blocks_enrollment_before_creating_identity() {
     assert!(result.stdout.is_empty());
     assert!(!tmp.path().join("state-host").exists());
 }
+
+fn prefer(root: &Path, app: &str, address: &str) -> Command {
+    let mut cmd = command(root, "simulator", "prefer");
+    cmd.args(["--app", app, "--peer", "nas", "--connect", address]);
+    cmd
+}
+
+fn assert_invalid_preferences(root: &Path, addr: &str) {
+    assert!(
+        !prefer(root, "simulate", addr)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    for (app, target) in [
+        ("simulate", "192.0.2.42:443"),
+        ("../viewer", addr),
+        ("simulate", "127.0.0.1:0"),
+    ] {
+        assert!(
+            !prefer(root, app, target)
+                .arg("--allow-lan")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(
+        !prefer(root, "simulate", addr)
+            .args(["--offline", "--allow-lan"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn enrolled_station_needs_a_per_app_choice_and_forgetting_clears_it() {
+    use earth3d_publish::library::{LocalMirror, lan::DeviceRegistry};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    pair(root, "simulator");
+    let registry = DeviceRegistry::open_blocking(&root.join("state-simulator"), false).unwrap();
+    #[allow(
+        deprecated,
+        reason = "match the selected LAN ring backend without global TLS defaults"
+    )]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let client = |app| registry.preferred_blocking(app, provider.clone(), Duration::from_secs(2));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    listener.set_nonblocking(true).unwrap();
+    assert!(client("simulate").is_err());
+    assert_invalid_preferences(root, &addr);
+    for app in ["simulate", "flightbag"] {
+        assert!(
+            prefer(root, app, &addr)
+                .arg("--allow-lan")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(client("viewer").is_err());
+    let mut started = client("simulate").unwrap();
+    assert!(
+        command(root, "simulator", "direct")
+            .args(["--offline", "--app", "simulate"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(started.read_blocking(&"a".repeat(64), 0, &mut [0; 55]), 0);
+    assert!(started.cancelled());
+    assert!(client("simulate").is_err());
+    assert!(client("flightbag").is_ok());
+    assert!(
+        command(root, "simulator", "forget")
+            .args(["--peer", "nas", "--offline"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(client("flightbag").is_err());
+    assert!(
+        command(root, "host", "forget")
+            .args(["--peer", "simulator", "--offline"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    pair(root, "simulator");
+    assert!(client("flightbag").is_err());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn preferred_station_supplies_both_layers_after_client_restart() {
+    use earth3d_publish::{
+        download::release::MapScope,
+        library::{Library, lan::DeviceRegistry},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let size = maps::prepare(root, 1);
+    pair(root, "simulator");
+    pair(root, "viewer");
+    let mut server = Running::start(&mut serve(root, size));
+    let event = server.event();
+    let addr = event["listening"].as_str().unwrap();
+    assert!(
+        prefer(root, "simulator", addr)
+            .arg("--allow-lan")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let dir = root.join("simulator");
+    let base = root.join("origin");
+    let publisher = base.to_str().unwrap();
+    let library = || Library::new(&dir, &dir.join("keys"));
+    library()
+        .follow_blocking("simulator", "model-city", MapScope::Compact, publisher)
+        .unwrap();
+    let registry = DeviceRegistry::open_blocking(&root.join("state-simulator"), false).unwrap();
+    #[allow(
+        deprecated,
+        reason = "match the selected LAN ring backend without global TLS defaults"
+    )]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let mut mirror = registry
+        .preferred_blocking("simulator", provider, Duration::from_secs(3))
+        .unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let update = library()
+        .update_followed_with_mirror_blocking(
+            "simulator",
+            "model-city",
+            publisher,
+            size,
+            &cancel,
+            Some(&mut mirror),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(update.accepted_bytes, size);
+    assert_eq!(
+        (
+            update.mirror_hits,
+            update.publisher_bytes,
+            update.publisher_requests
+        ),
+        (2, 0, 0)
+    );
+    assert_eq!(server.event()["stopped"]["completed_bytes"], size);
+    server.success();
+    maps::verify(root, "simulator");
+}

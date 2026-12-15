@@ -96,7 +96,7 @@ pub(super) fn serve_blocking(args: &ArgMatches, registry: &Registry) -> Result<(
     let peers = names
         .iter()
         .map(|name| registry.peer_blocking(name))
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     let lib = library(args)?;
     let bytes = *arg::<u64>(args, "max-bytes")?;
     let grants = grants_blocking(&lib, args, bytes)?;

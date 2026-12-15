@@ -13,10 +13,10 @@ earth3d-core.workspace = true
 earth3d-publish = { workspace = true, features = ["lan"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde_json.workspace = true
-tempfile = "3"
 thiserror.workspace = true
 
 [dev-dependencies]
+tempfile = "3"
 earth3d-pack.workspace = true
 ring = "0.17"
 
