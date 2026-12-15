@@ -147,6 +147,13 @@ impl Ranges {
         })
     }
 
+    fn first_missing_size(&self) -> Option<u64> {
+        self.blocks
+            .iter()
+            .find(|block| block.origin == Origin::Publisher)
+            .map(|block| block.span.end - block.span.start)
+    }
+
     pub(super) fn fetch_blocking(
         &self,
         dir: &Path,
@@ -155,12 +162,10 @@ impl Ranges {
         transfer: &mut super::mirror::Transfer<'_>,
     ) -> Result<Option<u64>, PublishError> {
         if let Some(next) = self
-            .blocks
-            .iter()
-            .find(|block| block.origin == Origin::Publisher)
-            && next.span.end - next.span.start > transfer.remaining
+            .first_missing_size()
+            .filter(|&size| size > transfer.remaining)
         {
-            return Ok(Some(next.span.end - next.span.start));
+            return Ok(Some(next));
         }
         let mut output = writable_blocking(&self.partial, art.size_bytes)?;
         let mut pending = self.blocks.as_slice();
@@ -194,6 +199,7 @@ impl Ranges {
                 .span
                 .end;
             let mut input = if remote {
+                transfer.count_publisher_request();
                 open_blocking(url, start..end, art.size_bytes)?
             } else {
                 local_blocking(&self.base, start)?

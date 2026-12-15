@@ -151,10 +151,11 @@ fn linked_staging_cannot_modify_other_files() {
     }
 }
 
-fn serve_blocking(
+pub(super) fn serve_blocking(
     listener: std::net::TcpListener,
     release: Vec<u8>,
     data: Vec<u8>,
+    inject_faults: bool,
 ) -> Vec<Option<String>> {
     use std::io::{BufRead, BufReader, Write};
     let mut requests = Vec::new();
@@ -177,12 +178,12 @@ fn serve_blocking(
             requests.push(headers.into_iter().find(|h| h.starts_with("range:")));
             let start = BYTES as usize;
             let rest = data.len() - start;
-            match requests.len() {
+            match (inject_faults, requests.len()) {
                 // Interrupt the body between two signed boundaries.
-                1 => (&data[..start + 123], data.len()),
+                (true, 1) => (&data[..start + 123], data.len()),
                 // An origin ignoring Range may try to send the entire object.
-                2 => (&data[..0], data.len()),
-                3 => {
+                (true, 2) => (&data[..0], data.len()),
+                (true, 3) => {
                     status = "206 Partial Content";
                     extra = format!("Content-Range: bytes 0-{}/{LENGTH}\r\n", rest - 1);
                     (&data[..0], rest)
@@ -217,7 +218,7 @@ fn dropped_http_body_resumes_in_one_exact_range_and_rejects_bad_responses() {
     let bytes = fs::read(f.site.dist.join("buildings.pmtiles")).unwrap();
     let worker = std::thread::Builder::new()
         .name("test-range-publisher".into())
-        .spawn(move || serve_blocking(listener, release, bytes))
+        .spawn(move || serve_blocking(listener, release, bytes, true))
         .unwrap();
     let base = format!("http://{addr}");
     let sync = || {

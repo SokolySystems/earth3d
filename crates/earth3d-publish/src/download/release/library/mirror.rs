@@ -1,5 +1,7 @@
 //! A local mirror can supply payload bytes, never release metadata or permissions.
 
+use std::time::{Duration, Instant};
+
 use super::super::{ArtifactRecord, Usage, VerifiedMap, chunks::BYTES, digest};
 use super::{Library, LocalShare, MapScope, Progress, PublishError, Source};
 
@@ -35,6 +37,18 @@ pub struct MirrorProgress {
     pub accepted_bytes: u64,
     /// Unusable mirror bytes charged to the same download allowance.
     pub rejected_bytes: u64,
+    /// Block lookups, including misses, short responses and rejected data.
+    pub mirror_requests: u64,
+    /// Independently verified responses to mirror lookups.
+    pub mirror_hits: u64,
+    /// Archive reads opened at the publisher. Excludes release metadata.
+    pub publisher_requests: u64,
+    /// Bytes served by the publisher, excluding release metadata.
+    pub publisher_bytes: u64,
+    /// Combined wall time spent waiting on local mirror responses, in microseconds.
+    pub mirror_us: u128,
+    /// Whole step including planning, rehashing, metadata and activation, in microseconds.
+    pub elapsed_us: u128,
 }
 
 impl Library {
@@ -57,6 +71,7 @@ impl Library {
         limit: u64,
         mirror: &mut dyn LocalMirror,
     ) -> Result<MirrorProgress, PublishError> {
+        let started = Instant::now();
         let slot = self.slot_blocking(app, region)?;
         let _writer = self.writer_blocking()?;
         let update = self.prepare_blocking(app, region, scope, Source::Publisher(publisher))?;
@@ -64,6 +79,12 @@ impl Library {
         transfer.mirror = Some(mirror);
         let progress = self.apply_blocking(&slot, region, update, &mut transfer)?;
         Ok(MirrorProgress {
+            publisher_bytes: progress.transferred_bytes - transfer.accepted - transfer.rejected,
+            mirror_requests: transfer.requests,
+            mirror_hits: transfer.hits,
+            publisher_requests: transfer.publisher_requests,
+            mirror_us: transfer.wait.as_micros(),
+            elapsed_us: started.elapsed().as_micros(),
             progress,
             accepted_bytes: transfer.accepted,
             rejected_bytes: transfer.rejected,
@@ -77,6 +98,10 @@ pub(super) struct Transfer<'a> {
     eligible: bool,
     accepted: u64,
     rejected: u64,
+    requests: u64,
+    hits: u64,
+    publisher_requests: u64,
+    wait: Duration,
 }
 
 impl Transfer<'_> {
@@ -87,7 +112,15 @@ impl Transfer<'_> {
             eligible: false,
             accepted: 0,
             rejected: 0,
+            requests: 0,
+            hits: 0,
+            publisher_requests: 0,
+            wait: Duration::ZERO,
         }
+    }
+
+    pub fn count_publisher_request(&mut self) {
+        self.publisher_requests = self.publisher_requests.wrapping_add(1);
     }
 
     pub fn select(&mut self, map: &VerifiedMap, art: &ArtifactRecord) {
@@ -107,13 +140,17 @@ impl Transfer<'_> {
             return None;
         }
         let mut bytes = vec![0; length as usize];
+        let start = Instant::now();
         let n = self
             .mirror
             .as_mut()?
             .read_blocking(&art.sha256_hex, offset / BYTES, &mut bytes);
+        self.wait = self.wait.saturating_add(start.elapsed());
+        self.requests = self.requests.wrapping_add(1);
         let received = (n as u64).min(length);
         self.remaining -= received;
         if n == bytes.len() && digest(&bytes) == expected {
+            self.hits = self.hits.wrapping_add(1);
             self.accepted += received;
             return Some(bytes);
         }

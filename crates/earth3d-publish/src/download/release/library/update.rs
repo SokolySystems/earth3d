@@ -397,6 +397,7 @@ impl Update {
                 if transfer.remaining < local.size_bytes {
                     return Ok(Some(local.size_bytes));
                 }
+                transfer.count_publisher_request();
                 transfer.remaining -= local.size_bytes;
                 staging::stage_artifact_blocking(local, &url, objects)?
             };

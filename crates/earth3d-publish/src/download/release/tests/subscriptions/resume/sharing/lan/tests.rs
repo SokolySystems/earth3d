@@ -25,6 +25,13 @@ fn loopback_install_with_only_the_signed_release_at_origin() {
         assert_eq!(sent.unwrap(), limit);
         let progress = result.unwrap();
         assert_eq!(progress.accepted_bytes, limit);
+        assert_eq!((progress.mirror_requests, progress.mirror_hits), (1, 1));
+        assert_eq!(
+            (progress.publisher_requests, progress.publisher_bytes),
+            (0, 0)
+        );
+        assert!(progress.elapsed_us >= progress.mirror_us);
+        assert!(progress.mirror_us > 0);
         assert_eq!(progress.rejected_bytes, 0);
         assert_eq!(progress.progress.transferred_bytes, limit);
     }

@@ -163,6 +163,8 @@ fn independent_clients_transfer_verified_blocks_with_the_publisher_archive_absen
             .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES, &mut share)
             .unwrap();
         assert_eq!(first.progress.next_bytes, indexed.then_some(BYTES));
+        assert_eq!((first.mirror_requests, first.mirror_hits), (1, 1));
+        assert_eq!((first.publisher_requests, first.publisher_bytes), (0, 0));
         assert_eq!(first.accepted_bytes, total.min(BYTES));
         assert_eq!(first.rejected_bytes, 0);
         if indexed {
@@ -172,6 +174,8 @@ fn independent_clients_transfer_verified_blocks_with_the_publisher_archive_absen
                 .unwrap();
             assert_eq!(rest.progress.plan.reused_bytes, BYTES);
             assert_eq!(rest.progress.transferred_bytes, total - BYTES);
+            assert_eq!((rest.mirror_requests, rest.mirror_hits), (2, 2));
+            assert_eq!((rest.publisher_requests, rest.publisher_bytes), (0, 0));
             assert_eq!(rest.accepted_bytes, total - BYTES);
             assert_eq!(rest.progress.next_bytes, None);
         }
@@ -236,6 +240,11 @@ fn corrupt_mirror_charges_a_single_attempt_and_origin_resumes_without_exceeding_
     assert_eq!(rest.progress.plan.reused_bytes, BYTES);
     assert_eq!(rest.progress.transferred_bytes, LENGTH - BYTES + 13);
     assert_eq!(rest.rejected_bytes, 13);
+    assert_eq!((rest.mirror_requests, rest.mirror_hits), (1, 0));
+    assert_eq!(
+        (rest.publisher_requests, rest.publisher_bytes),
+        (1, LENGTH - BYTES)
+    );
     assert_eq!(dest.open_blocking(BAG, REGION).unwrap().verified().id(), id);
 }
 
@@ -275,6 +284,9 @@ fn missing_grants_and_untrusted_metadata_never_disclose_requests_to_the_mirror()
         .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES, &mut damaged)
         .unwrap();
     assert_eq!(plain.accepted_bytes, 0);
+    assert_eq!((plain.mirror_requests, plain.mirror_hits), (0, 0));
+    assert_eq!(plain.publisher_requests, 1);
+    assert_eq!(plain.publisher_bytes, plain.progress.transferred_bytes);
     assert_eq!(plain.progress.next_bytes, None);
     let f = authorized(false);
     let dest = receiver(&f);
@@ -284,4 +296,51 @@ fn missing_grants_and_untrusted_metadata_never_disclose_requests_to_the_mirror()
             .is_err()
     );
     assert!(damaged.requests.is_empty());
+}
+
+#[test]
+fn mirror_exhaustion_opens_one_matching_publisher_range_then_warm_install_needs_neither() {
+    use std::net::{TcpListener, TcpStream};
+    let f = authorized(true);
+    let (id, _) = install(&f);
+    let mut share = f
+        .library
+        .allow_local_share_blocking(SIM, REGION, &id, Pmtiles, BYTES)
+        .unwrap();
+    let dest = receiver(&f);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let release = fs::read(f.site.dist.join("release.json")).unwrap();
+    let bytes = fs::read(f.stored()).unwrap();
+    let worker = std::thread::Builder::new()
+        .name("mirror-fallback-publisher".into())
+        .spawn(move || super::super::tests::serve_blocking(listener, release, bytes, false))
+        .unwrap();
+    let mut sync = || {
+        dest.sync_with_mirror_blocking(
+            BAG,
+            REGION,
+            Vector,
+            &format!("http://{addr}"),
+            LENGTH,
+            &mut share,
+        )
+    };
+    let cold = sync().unwrap();
+    let warm = sync().unwrap();
+    drop(TcpStream::connect(addr).unwrap());
+    let reads = worker.join().unwrap();
+    assert_eq!(
+        reads,
+        [Some(format!("range: bytes={BYTES}-{}", LENGTH - 1))]
+    );
+    assert_eq!((cold.mirror_requests, cold.mirror_hits), (2, 1));
+    assert_eq!(cold.accepted_bytes, BYTES);
+    assert_eq!(cold.rejected_bytes, 0);
+    assert_eq!(cold.publisher_requests, reads.len() as u64);
+    assert_eq!(cold.publisher_bytes, LENGTH - BYTES);
+    assert_eq!(cold.progress.transferred_bytes, LENGTH);
+    assert_eq!(warm.progress.plan.reused_bytes, LENGTH);
+    assert_eq!((warm.mirror_requests, warm.publisher_requests), (0, 0));
+    assert_eq!(warm.progress.transferred_bytes, 0);
 }
