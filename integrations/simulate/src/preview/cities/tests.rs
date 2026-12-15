@@ -33,7 +33,7 @@ fn pack(x: u32, status: u16, name: &str) -> (Pack, Arc<AtomicUsize>) {
     });
     (
         Pack {
-            window,
+            windows: vec![(13, window)],
             loader,
             prefix: format!("https://sim.earth3d/{name}/"),
         },
@@ -43,7 +43,6 @@ fn pack(x: u32, status: u16, name: &str) -> (Pack, Arc<AtomicUsize>) {
 
 fn router(packs: Vec<Pack>) -> Router {
     Router {
-        zoom: 13,
         packs: packs.into(),
         catalog: CatalogTileLoader::new(Arc::new(CatalogScenery::new())),
     }
@@ -135,4 +134,35 @@ fn secondary_eye_promotes_an_in_view_payload_and_aged_work_gets_its_turn() {
     assert!(old.as_mut().poll(&mut cx).is_ready());
     assert!(next.as_mut().poll(&mut cx).is_pending());
     assert_eq!(c.last.promoted, 0);
+}
+
+#[test]
+fn adjacent_levels_only_serve_coordinates_inside_their_own_window() {
+    let (mut city, calls) = pack(2415, 200, "compact");
+    let bounds = earth3d_core::tile_bounds(14, 4831, 6154);
+    city.windows.push((
+        14,
+        Window::new(bounds, 14)
+            .unwrap()
+            .around(4831, 6154, 0)
+            .unwrap(),
+    ));
+    let route = router(vec![city]);
+    let get = |path: &str| pollster::block_on(route.fetch(&format!("{PREFIX}{path}")));
+    for path in ["13/2415/3077", "14/4831/6154"] {
+        let bytes = get(path).unwrap();
+        assert_eq!(
+            bytes,
+            format!("https://sim.earth3d/compact/{path}").as_bytes()
+        );
+    }
+    for path in [
+        "14/2415/3077",
+        "13/4831/6154",
+        "15/4831/6154",
+        "14/4830/6154",
+    ] {
+        assert!(get(path).unwrap_err().is_not_found());
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }

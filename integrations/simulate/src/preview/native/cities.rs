@@ -29,6 +29,26 @@ impl RouteCities {
         Ok(BuildingFormat::Mvt)
     }
 
+    // A variable source can request either level over any city. Mixed
+    // archives and tight read pools must retain one jointly serviceable level.
+    fn source_range(&self, format: BuildingFormat, zoom: u8, budget: &ReadBudget) -> (u8, u8) {
+        use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ZOOM};
+        let limit = u64::from(budget.capacity_bytes()).min(transport::MAX_RANGE);
+        if format == BuildingFormat::Mlt
+            && zoom == SKYLINE_ZOOM
+            && self.regions().all(|r| {
+                r.map.has_mesh_skyline()
+                    && r.mesh
+                        .as_ref()
+                        .is_some_and(|(_, p)| compatible_mesh(p, limit))
+            })
+        {
+            (zoom, DETAIL_ZOOM)
+        } else {
+            (zoom, zoom)
+        }
+    }
+
     /// Render the cities in one visual MapLibre world on the host device.
     /// Uncovered coordinates retain the shared ground. Windows and streets
     /// use the primary archive, without an additional tile stream.
@@ -85,7 +105,8 @@ impl RouteCities {
         let zoom = self
             .pinned_level(format, target, &options.budget, budget)
             .ok_or(PreviewError::Levels)?;
-        let mut style = self.style(&endpoints, layer, zoom, crate::preview::cities::TEMPLATE)?;
+        let range = self.source_range(format, zoom, &options.budget);
+        let mut style = self.style(&endpoints, layer, range, crate::preview::cities::TEMPLATE)?;
         lighting::configure(&mut style)?;
         let streets = self
             .regions()
@@ -96,7 +117,7 @@ impl RouteCities {
         let (controller, sender) = transport::pacing::Controller::new();
         let mut map = Mount {
             style,
-            loader: self.loader(&scenery, &options.budget, format, zoom, Some(&sender))?,
+            loader: self.loader(&scenery, &options.budget, format, range, Some(&sender))?,
             bounds: self.bounds,
             windows,
             streets,

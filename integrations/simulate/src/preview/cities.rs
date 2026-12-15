@@ -186,7 +186,7 @@ impl RouteCities {
         let zoom = self
             .level(format, target.max(13), &budget)
             .ok_or(PreviewError::Levels)?;
-        let loader = self.loader(scenery, &budget, format, zoom, None)?;
+        let loader = self.loader(scenery, &budget, format, (zoom, zoom), None)?;
         let lights = lamps::Plan {
             zoom: (target > 0).then_some(zoom),
             size,
@@ -200,7 +200,7 @@ impl RouteCities {
         } else {
             TEMPLATE
         };
-        let mut style = self.style(&endpoints, self.first.layer.clone(), zoom, template)?;
+        let mut style = self.style(&endpoints, self.first.layer.clone(), (zoom, zoom), template)?;
         roads::add(&mut style, self.regions(), lights.zoom)?;
         Ok(Exterior {
             loader,
@@ -214,12 +214,12 @@ impl RouteCities {
         &self,
         endpoints: &SceneryEndpoints,
         layer: Value,
-        zoom: u8,
+        (min, max): (u8, u8),
         template: &str,
     ) -> Result<Style, PreviewError> {
         let mut style = offline_style(endpoints)?;
         let source = json!({
-            "type":"vector","tiles":[template],"minzoom":zoom,"maxzoom":zoom,
+            "type":"vector","tiles":[template],"minzoom":min,"maxzoom":max,
             "bounds":self.bounds,"attribution":self.attribution(),
         });
         style.add_source("earth3d", serde_json::from_value(source)?)?;
@@ -232,15 +232,20 @@ impl RouteCities {
         scenery: &Arc<CatalogScenery>,
         budget: &ReadBudget,
         format: BuildingFormat,
-        zoom: u8,
+        (min, max): (u8, u8),
         sender: Option<&transport::pacing::Sender>,
     ) -> Result<SharedLoader, PreviewError> {
         let mut packs = Vec::new();
         for r in self.regions() {
             let [w, s, e, n] = r.map.verified().manifest().bounds;
-            let window = GeoBbox::new(w, s, e, n)
-                .and_then(|b| Window::new(b, zoom))
-                .ok_or(PreviewError::Levels)?;
+            let bounds = GeoBbox::new(w, s, e, n).ok_or(PreviewError::Levels)?;
+            let windows = (min..=max)
+                .map(|z| {
+                    Window::new(bounds, z)
+                        .map(|window| (z, window))
+                        .ok_or(PreviewError::Levels)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let archive = match format {
                 BuildingFormat::Mvt => &r.archive,
                 BuildingFormat::Mlt => &r.mesh.as_ref().ok_or(PreviewError::Levels)?.0,
@@ -254,14 +259,13 @@ impl RouteCities {
                 street_archive: None,
             };
             packs.push(Pack {
-                window,
+                windows,
                 prefix: format!("pmtiles://{archive}/"),
                 loader: SharedLoader::new(loader),
             });
         }
         Ok(SharedLoader::new(Router {
             packs: packs.into(),
-            zoom,
             catalog: CatalogTileLoader::new(scenery.clone()),
         }))
     }
@@ -271,7 +275,7 @@ pub(super) const TEMPLATE: &str = "https://sim.earth3d/cities/{z}/{x}/{y}";
 const PREFIX: &str = "https://sim.earth3d/cities/";
 
 struct Pack {
-    window: Window,
+    windows: Vec<(u8, Window)>,
     prefix: String,
     loader: SharedLoader,
 }
@@ -279,7 +283,6 @@ struct Pack {
 #[derive(Clone)]
 struct Router {
     packs: Arc<[Pack]>,
-    zoom: u8,
     catalog: CatalogTileLoader,
 }
 
@@ -300,19 +303,17 @@ impl HttpClient for Router {
             return self.catalog.fetch(url).await;
         };
         let missing = || SourceFetchError::not_found(url);
-        let (_, x, y) = coordinates(path)
-            .filter(|&(z, _, _)| z == self.zoom)
-            .ok_or_else(missing)?;
-        for pack in self
-            .packs
-            .iter()
-            .filter(|p| p.window.around(x, y, 0).is_some())
-        {
+        let (z, x, y) = coordinates(path).ok_or_else(missing)?;
+        for pack in self.packs.iter().filter(|p| {
+            p.windows
+                .iter()
+                .any(|(level, window)| *level == z && window.around(x, y, 0).is_some())
+        }) {
             // Only a sparse tile can yield ownership. Never hide a read error
             // or a budget rejection by retrying it against a different release.
             let tile = format!("{}{path}", pack.prefix);
             match transport::pacing::TILE
-                .scope((self.zoom, x, y), pack.loader.fetch(&tile))
+                .scope((z, x, y), pack.loader.fetch(&tile))
                 .await
             {
                 Err(e) if e.is_not_found() => continue,

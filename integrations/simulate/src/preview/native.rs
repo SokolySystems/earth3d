@@ -161,7 +161,7 @@ impl Region {
         let zoom = zoom.unwrap_or_else(|| mesh_zoom(profile));
         let source = json!({
             "type":"vector", "tiles":[regional::BUILDINGS],
-            "minzoom":zoom,"maxzoom":zoom,
+            "minzoom":zoom,"maxzoom":if self.map.has_mesh_skyline() {profile.max_zoom} else {zoom},
             "bounds":manifest.bounds,"attribution":manifest.attribution,
         });
         let mut style = offline_style(endpoints)?;
@@ -289,14 +289,21 @@ impl NativeScenery {
         self.format
     }
 
+    /// Source range MapLibre may use for the buildings of this view.
+    #[must_use]
+    pub fn building_zoom_range(&self) -> Option<(u8, u8)> {
+        let source = self.map.context().style.sources.get("earth3d")?;
+        match source {
+            maplibre::style::source::Source::Vector(v) => Some((v.minzoom?, v.maxzoom?)),
+            _ => None,
+        }
+    }
+
     /// Source level mounted for buildings, or None when coverage can select multiple levels.
     #[must_use]
     pub fn pinned_building_zoom(&self) -> Option<u8> {
-        let source = self.map.context().style.sources.get("earth3d")?;
-        match source {
-            maplibre::style::source::Source::Vector(v) if v.minzoom == v.maxzoom => v.minzoom,
-            _ => None,
-        }
+        let (min, max) = self.building_zoom_range()?;
+        (min == max).then_some(min)
     }
 
     /// Bind a trusted application-owned landmark. Passing None frees its buffers on

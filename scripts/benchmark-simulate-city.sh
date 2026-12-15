@@ -4,6 +4,8 @@
 # SIMULATE_CHECK_DRAPES=1 exercises desktop texture resizing with signed PMTiles imagery.
 # SIMULATE_CHECK_CITY_PACING=1 compares unpaced and budgeted streaming at the same zoom.
 # SIMULATE_NEAR_MESH_DETAIL=1 lets pacing reduce distant mesh coverage for smaller uploads.
+# With pacing enabled, SIMULATE_SKYLINE_REFERENCE points to a matching full z15
+# replay directory for comparison with a signed --mesh-skyline city.
 # SIMULATE_CITY_KBPS optionally caps the paced run's local tile payload in decimal kbit/s.
 # SF Downtown example pose '[37.786,-122.406,300,36,-13]'
 # NYC Midtown example pose '[40.746,-73.994,365,29.8,-12]'

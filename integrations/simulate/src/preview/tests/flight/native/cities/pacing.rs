@@ -181,6 +181,7 @@ pub(in super::super) fn region(
     for mode in ["base", "split", "paced"] {
         let mut map = create((mode != "base").then_some(LIMIT));
         result[mode]["zoom"] = json!(map.pinned_building_zoom());
+        result[mode]["source_zooms"] = json!(map.building_zoom_range());
         if mode == "split" {
             map.set_scenery_budget(None);
         }

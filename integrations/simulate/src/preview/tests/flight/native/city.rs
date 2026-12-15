@@ -244,6 +244,9 @@ fn city_replay() {
             vector = Some(night);
         }
     }
+    if let Some(path) = std::env::var_os("SIMULATE_SKYLINE_REFERENCE") {
+        compare_skyline(&mut report, &out, Path::new(&path));
+    }
     std::fs::write(
         out.join("city.json"),
         serde_json::to_vec_pretty(&report).unwrap(),
@@ -259,4 +262,37 @@ fn city_replay() {
             drapes::verify(&metrics["drapes"]);
         }
     }
+}
+
+// A matching camera catches missing distant blocks even when the paced
+// and unpaced renderers agree on the same incomplete source covering.
+fn compare_skyline(report: &mut Value, out: &Path, reference: &Path) {
+    let original: Value =
+        serde_json::from_slice(&std::fs::read(reference.join("city.json")).unwrap()).unwrap();
+    for key in ["region", "viewport", "pose", "tier", "adapter"] {
+        assert_eq!(original[key], report[key], "different {key}");
+    }
+    let old = &original["formats"]["Mlt"]["pacing"]["paced"];
+    let new = &report["formats"]["Mlt"]["pacing"]["paced"];
+    assert_eq!(old["zoom"], 15, "reference must pin complete z15 meshes");
+    assert_eq!(new["source_zooms"], json!([15, 16]));
+    let mut comparison = json!({"reference_release":original["release"]});
+    for phase in ["day", "night"] {
+        let name = format!("Mlt-paced-{phase}.png");
+        let read = |dir: &Path| {
+            let pixels = image::open(dir.join(&name)).unwrap().into_rgba8();
+            assert_eq!(pixels.dimensions(), (SIZE[0], SIZE[1]));
+            pixels
+        };
+        let delta = difference(&read(out), &read(reference));
+        let total = (SIZE[0] * SIZE[1]) as usize;
+        assert!(
+            delta * 100 < total,
+            "{phase}: {delta} changed pixels out of {total}"
+        );
+        comparison[phase] = json!({"changed_pixels":delta,"total_pixels":total,
+            "reference_bytes":old[phase]["bytes"],"reference_reads":old[phase]["reads"],
+            "reference_peak":old[phase]["peak"]});
+    }
+    report["skyline"] = comparison;
 }
