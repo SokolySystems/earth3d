@@ -55,6 +55,10 @@ pub struct PanelJob(Request, Option<std::sync::Arc<flight::Flight>>);
 
 /// Updated panel contents, ready to move from the I/O worker to the UI.
 pub struct PanelSnapshot {
+    /// Local counters for one completed or paused paired download. Archive
+    /// payload excludes announcement, pairing and signed metadata traffic.
+    #[cfg(feature = "lan")]
+    pub device_transfer: Option<Box<earth3d_publish::library::MirrorProgress>>,
     #[cfg(feature = "lan")]
     review: Option<devices::Review>,
     status: AppStorage,
@@ -92,7 +96,16 @@ impl PanelJob {
             }
             _ => None,
         };
-        let notice = self.change_blocking(&mut resources, library, index, access);
+        #[cfg(feature = "lan")]
+        let mut device_transfer = None;
+        let notice = self.change_blocking(
+            &mut resources,
+            library,
+            index,
+            access,
+            #[cfg(feature = "lan")]
+            &mut device_transfer,
+        );
         let coverage = flight
             .as_ref()
             .map(|f| f.audit_blocking(library, index, check))
@@ -100,6 +113,8 @@ impl PanelJob {
         Ok(PanelSnapshot {
             #[cfg(feature = "lan")]
             review,
+            #[cfg(feature = "lan")]
+            device_transfer,
             status: resources.status_blocking()?,
             coverage,
             offers: library.catalog_blocking(index)?,
@@ -113,12 +128,17 @@ impl PanelJob {
         library: &Library,
         index: Option<&Path>,
         access: ResourceAccess<'_>,
+        #[cfg(feature = "lan")] device_transfer: &mut Option<
+            Box<earth3d_publish::library::MirrorProgress>,
+        >,
     ) -> Result<String, PublishError> {
         let (region, tier, download) = match self.0 {
             #[cfg(feature = "lan")]
             Request::Review(..) => return Ok(String::new()),
             #[cfg(feature = "lan")]
-            Request::Device(task) => return task.run_blocking(resources, library, access),
+            Request::Device(task) => {
+                return task.run_blocking(resources, library, access, device_transfer);
+            }
             Request::CheckGround(..) => return Ok("LOCAL GROUND CHECK   NO DOWNLOAD".into()),
             Request::Inspect => {
                 return Ok(if self.1.is_some() {
@@ -260,6 +280,9 @@ impl ResourcePanel {
         #[cfg(feature = "lan")]
         let result = {
             let mut result = result;
+            if result.is_err() {
+                self.devices.review = None;
+            }
             self.devices
                 .finished(result.as_mut().ok().and_then(|s| s.review.take()));
             result

@@ -8,9 +8,11 @@ repository.workspace = true
 description = "Schema-v2 manifest verification, deterministic IPFS CID pinning, and Cloudflare R2 SigV4 upload"
 
 [features]
-lan = ["dep:rcgen", "dep:rustls", "dep:mio"]
+lan = ["dep:rcgen", "dep:rustls", "dep:mio", "dep:socket2", "dep:webpki"]
 
 [dependencies]
+socket2 = { version = "0.6", optional = true, features = ["all"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring"], optional = true }
 mio = {version = "1", optional = true, features = ["os-poll", "net"]}
 rcgen = { version = "0.14", default-features = false, features = ["ring"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }

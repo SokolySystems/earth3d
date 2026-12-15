@@ -2,6 +2,8 @@
 //! public certificates. Both owners must compare the same ordered fingerprint
 //! out of band before the archive endpoint becomes usable.
 
+mod discovery;
+pub use discovery::Nearby;
 mod inbox;
 mod stop;
 pub(super) use stop::Shared;
@@ -25,6 +27,12 @@ const MAGIC: &[u8; 8] = b"E3DPAIR1";
 pub enum LinkEvent {
     /// Give this temporary local endpoint to the intended recipient.
     Listening(SocketAddr),
+    /// The temporary invitation code and endpoint are visible on the selected LAN.
+    Visible(SocketAddr, String),
+    /// The local discovery listener is ready. No connection is initiated.
+    Searching,
+    /// One short-lived candidate. Authentication still requires both approvals.
+    Found(Nearby),
     /// Ask the owner to compare every group on the two screens.
     Compare(Approval),
     /// Sending is authorized for one verified archive.
@@ -108,6 +116,32 @@ impl Device {
         self,
         share: LocalShare<'_>,
         limits: OfferLimits,
+        emit: impl FnMut(LinkEvent),
+    ) -> Result<u64, LanError> {
+        self.invite_blocking(share, limits, false, emit)
+    }
+
+    /// Invite one peer and explicitly allow a temporary LAN announcement.
+    /// Reveals the IPv4 endpoint and an ephemeral public certificate to the
+    /// local network. Never enable this for an address-only invitation.
+    ///
+    /// # Errors
+    ///
+    /// Same as [Self::offer_blocking]. Fails if multicast is unavailable.
+    pub fn offer_visible_blocking(
+        self,
+        share: LocalShare<'_>,
+        limits: OfferLimits,
+        emit: impl FnMut(LinkEvent),
+    ) -> Result<u64, LanError> {
+        self.invite_blocking(share, limits, true, emit)
+    }
+
+    fn invite_blocking(
+        self,
+        share: LocalShare<'_>,
+        limits: OfferLimits,
+        visible: bool,
         mut emit: impl FnMut(LinkEvent),
     ) -> Result<u64, LanError> {
         let conditions = limits.conditions;
@@ -122,12 +156,17 @@ impl Device {
         }
         share.require_live_blocking()?;
         let mut inbox = Inbox::open_blocking(&self.shared, limits.address)?;
-        emit(LinkEvent::Listening(inbox.address()?));
-        let stream = inbox.accept_blocking(&self.shared, PROMPT)?;
+        let identity = Identity::generate()?;
+        let stream = if visible {
+            discovery::invite_blocking(&self.shared, &share, &identity, &mut inbox, &mut emit)?
+        } else {
+            emit(LinkEvent::Listening(inbox.address()?));
+            inbox.accept_blocking(&self.shared, PROMPT)?
+        };
         let peer = stream.peer_addr()?.ip();
         let mut hello = Channel::new(stream, HELLO)?;
         self.shared.watch_blocking(hello.stream())?;
-        let pair = self.compare_blocking(&mut hello, true, &mut emit)?;
+        let pair = self.compare_blocking(&mut hello, identity, true, None, &mut emit)?;
         let mut ready = pair.accept_blocking(hello)?;
         self.shared.check()?;
         share.require_live_blocking()?;
@@ -172,6 +211,16 @@ impl Device {
         self,
         address: SocketAddr,
         block_timeout: Duration,
+        emit: impl FnMut(LinkEvent),
+    ) -> Result<Joined, LanError> {
+        self.connect_blocking(address, None, block_timeout, emit)
+    }
+
+    fn connect_blocking(
+        self,
+        address: SocketAddr,
+        pin: Option<[u8; 32]>,
+        block_timeout: Duration,
         mut emit: impl FnMut(LinkEvent),
     ) -> Result<Joined, LanError> {
         channel::validate(address, block_timeout)?;
@@ -179,7 +228,8 @@ impl Device {
         let stream = std::net::TcpStream::connect_timeout(&address, HELLO)?;
         self.shared.watch_blocking(&stream)?;
         let mut hello = Channel::new(stream, HELLO)?;
-        let pair = self.compare_blocking(&mut hello, false, &mut emit)?;
+        let pair =
+            self.compare_blocking(&mut hello, Identity::generate()?, false, pin, &mut emit)?;
         let mut ready = pair.connect_blocking(hello)?;
         let mut sha = [0; 64];
         ready.read_exact(&mut sha)?;
@@ -199,10 +249,11 @@ impl Device {
     fn compare_blocking(
         &self,
         channel: &mut Channel,
+        identity: Identity,
         sender: bool,
+        pin: Option<[u8; 32]>,
         emit: &mut impl FnMut(LinkEvent),
     ) -> Result<Pair, LanError> {
-        let identity = Identity::generate()?;
         let local = identity.certificate();
         let len = u16::try_from(local.len()).map_err(|_| LanError::Denied)?;
         channel.write_all(MAGIC)?;
@@ -218,6 +269,9 @@ impl Device {
         }
         let mut peer = vec![0; n];
         channel.read_exact(&mut peer)?;
+        if pin.is_some_and(|expected| expected != <[u8; 32]>::from(Sha256::digest(&peer))) {
+            return Err(LanError::Denied);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         self.shared.prompt(tx.clone())?;
         let ordered = if sender {

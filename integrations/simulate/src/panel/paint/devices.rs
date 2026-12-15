@@ -159,11 +159,19 @@ impl Canvas<'_> {
             };
             self.key([554., 469., 506., 38.], Action::Network, color, message)?;
             if review.unmetered {
+                self.key([554., 544., 155., 42.], Action::Invite, GO, "DIRECT ONLY")?;
                 self.key(
-                    [554., 544., 248., 42.],
-                    Action::Invite,
-                    GO,
-                    "OPEN INVITATION",
+                    [719., 544., 176., 42.],
+                    Action::Advertise,
+                    KEY,
+                    "SHOW ON LAN",
+                )?;
+                self.text(
+                    554.,
+                    526.,
+                    11.,
+                    AMBER,
+                    "SHOW ON LAN BROADCASTS YOUR ADDRESS AND TEMPORARY ID.",
                 )?;
             }
         } else {
@@ -175,7 +183,7 @@ impl Canvas<'_> {
                 "REQUIRES AC POWER AND AN IDLE UNMETERED LAN",
             )?;
         }
-        self.key([812., 544., 248., 42.], Action::Back, KEY, "KEEP PRIVATE")
+        self.key([905., 544., 155., 42.], Action::Back, KEY, "KEEP PRIVATE")
     }
 
     fn unavailable(&mut self, reason: &str) -> Draw {
@@ -197,6 +205,7 @@ impl Canvas<'_> {
         let selected = panel
             .entries
             .get(panel.selected)
+            .filter(|(id, _)| id == &review.region)
             .and_then(|(_, e)| e.saved.as_ref());
         self.text(49., 269., 12., CYAN, "INSTALL SAVED LAYERS")?;
         let Some(saved) = selected else {
@@ -217,6 +226,24 @@ impl Canvas<'_> {
                 AMBER,
                 "DOWNLOADS PAUSED. A SIGNED PUBLISHER IS REQUIRED.",
             );
+        }
+        if let Some(results) = review.nearby.as_ref() {
+            return self.matches(results);
+        }
+        if panel
+            .devices
+            .host
+            .as_ref()
+            .is_some_and(|h| h.address.is_some())
+        {
+            self.key([817., 373., 245., 52.], Action::Find, ACTIVE, "FIND ON LAN")?;
+            self.text(
+                49.,
+                444.,
+                11.,
+                MUTED,
+                "FIND LISTENS FOR TEMPORARY INVITATIONS FOR 2 SECONDS. NO AUTOMATIC CONNECTION.",
+            )?;
         }
         self.text(
             49.,
@@ -253,6 +280,47 @@ impl Canvas<'_> {
         self.key([310., 539., 248., 42.], Action::Back, KEY, "CANCEL")
     }
 
+    fn matches(&mut self, results: &[crate::lan::Nearby]) -> Draw {
+        let prompt = if results.is_empty() {
+            "NO INVITATIONS FOUND. ASK THE SENDER TO CHOOSE SHOW ON LAN OR ENTER THE ADDRESS."
+        } else if !results.iter().any(crate::lan::Nearby::selectable) {
+            "INVITATIONS EXPIRED. CHOOSE SEARCH AGAIN FOR A FRESH LIST."
+        } else {
+            "SELECT THE ID SHOWN ON THE OTHER SCREEN. RESULTS EXPIRE IN 30 SECONDS."
+        };
+        self.text(49., 345., 12., AMBER, prompt)?;
+        for (i, candidate) in results.iter().enumerate() {
+            if !candidate.selectable() {
+                continue;
+            }
+            let x = 49. + (i % 2) as f32 * 516.;
+            let y = 367. + (i / 2) as f32 * 54.;
+            let caption = format!(
+                "PAIR   {}   /   {}",
+                candidate.code(),
+                candidate.address().ip()
+            );
+            self.key([x, y, 495., 44.], Action::Pair(i), ACTIVE, &caption)?;
+        }
+        self.text(
+            49.,
+            489.,
+            12.,
+            WHITE,
+            "PAIRING REVEALS YOUR IP. CONFIRM BOTH SCREENS BEFORE ANY DOWNLOAD.",
+        )?;
+        self.text(
+            49.,
+            513.,
+            12.,
+            MUTED,
+            "SIGNED METADATA AND MISSING BLOCKS COME FROM THE PUBLISHER.",
+        )?;
+        self.key([49., 539., 230., 42.], Action::Find, KEY, "SEARCH AGAIN")?;
+        self.key([293., 539., 230., 42.], Action::Clear, KEY, "ENTER ADDRESS")?;
+        self.key([537., 539., 230., 42.], Action::Back, KEY, "CANCEL")
+    }
+
     fn progress(&mut self, review: &Review, phase: &Phase) -> Draw {
         self.rect([26., 184., 1068., 420.], CARD)?;
         let summary = if review.receive {
@@ -279,29 +347,15 @@ impl Canvas<'_> {
     fn phase(&mut self, review: &Review, phase: &Phase) -> Draw {
         match phase {
             Phase::Starting => self.text(52., 306., 18., WHITE, "CHECKING DEVICE AND MAP"),
-            Phase::Waiting(addr) => {
-                self.text(
-                    52.,
-                    291.,
-                    16.,
-                    WHITE,
-                    "ENTER THIS ADDRESS ON THE RECEIVING DEVICE",
-                )?;
-                self.text(
-                    52.,
-                    366.,
-                    27.,
-                    GREEN,
-                    &format!("{}   PORT   {}", addr.ip(), addr.port()),
-                )?;
-                self.text(
-                    52.,
-                    463.,
-                    13.,
-                    MUTED,
-                    "INVITATION EXPIRES IN 90 SECONDS. NO MAP DATA SENT BEFORE CONFIRMATION.",
-                )
-            }
+            Phase::Searching(_) => self.text(
+                52.,
+                312.,
+                16.,
+                WHITE,
+                "LISTENING FOR INVITATIONS ON THIS LAN",
+            ),
+            Phase::Visible(addr, code) => self.waiting(*addr, Some(code)),
+            Phase::Waiting(addr) => self.waiting(*addr, None),
             Phase::Match(code) => {
                 self.text(
                     52.,
@@ -339,6 +393,55 @@ impl Canvas<'_> {
                 self.key([52., 510., 300., 52.], Action::Stop, KEY, "STOP SHARING")
             }
             Phase::Stopping => self.text(52., 312., 16., AMBER, "CLOSING LOCAL CONNECTION"),
+        }
+    }
+
+    fn waiting(&mut self, addr: std::net::SocketAddr, code: Option<&str>) -> Draw {
+        if let Some(code) = code {
+            self.text(
+                52.,
+                285.,
+                16.,
+                WHITE,
+                "ON THE RECEIVER CHOOSE FIND ON LAN AND SELECT THIS ID",
+            )?;
+            self.text(52., 354., 32., GREEN, code)?;
+            self.text(
+                52.,
+                419.,
+                13.,
+                MUTED,
+                &format!("LOCAL ADDRESS   {}   PORT   {}", addr.ip(), addr.port()),
+            )?;
+            self.text(
+                52.,
+                475.,
+                13.,
+                AMBER,
+                "VISIBLE FOR UP TO 90 SECONDS. BOTH OWNERS MUST CONFIRM BEFORE SHARING.",
+            )
+        } else {
+            self.text(
+                52.,
+                291.,
+                16.,
+                WHITE,
+                "ENTER THIS ADDRESS ON THE RECEIVING DEVICE",
+            )?;
+            self.text(
+                52.,
+                366.,
+                27.,
+                GREEN,
+                &format!("{}   PORT   {}", addr.ip(), addr.port()),
+            )?;
+            self.text(
+                52.,
+                463.,
+                13.,
+                MUTED,
+                "INVITATION EXPIRES IN 90 SECONDS. NO MAP DATA SENT BEFORE CONFIRMATION.",
+            )
         }
     }
 }

@@ -39,6 +39,8 @@ tokio = { version = "1", features = ["rt", "sync"] }
 wgpu = "30"
 
 [dev-dependencies]
+fast-mvt = { version = "0.8", default-features = false, features = ["writer"] }
+flate2 = "1"
 pmtiles-write = { package = "pmtiles", version = "0.19", default-features = false, features = ["write"] }
 ring = "0.17"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }

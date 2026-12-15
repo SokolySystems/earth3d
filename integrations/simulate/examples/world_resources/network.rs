@@ -11,16 +11,19 @@ pub(super) struct Policy {
 }
 
 impl Policy {
-    fn status_blocking(&self) -> Option<Ipv4Addr> {
-        if !cfg!(target_os = "macos") || !self.unmetered || !self.interface.starts_with("en") {
+    fn powered_blocking(&self) -> Option<bool> {
+        if !self.unmetered || !cfg!(target_os = "macos") {
             return None;
         }
         let power = std::process::Command::new("/usr/bin/pmset")
             .args(["-g", "batt"])
             .output()
             .ok()?;
-        if !power.status.success() || !String::from_utf8(power.stdout).ok()?.contains("'AC Power'")
-        {
+        Some(power.status.success() && String::from_utf8(power.stdout).ok()?.contains("'AC Power'"))
+    }
+
+    fn address_blocking(&self) -> Option<Ipv4Addr> {
+        if !cfg!(target_os = "macos") || !self.interface.starts_with("en") {
             return None;
         }
         let result = std::process::Command::new("/usr/sbin/ipconfig")
@@ -48,7 +51,7 @@ pub(super) struct Watch {
     network: LocalNetwork,
     next_sample: Instant,
     next_draw: Instant,
-    pending: Option<mpsc::Receiver<Option<Ipv4Addr>>>,
+    pending: Option<mpsc::Receiver<(Option<Ipv4Addr>, bool)>>,
 }
 
 impl Watch {
@@ -78,25 +81,29 @@ impl Watch {
 
     fn sample(&mut self, now: Instant, ui: &mut ResourcePanel, runtime: &Handle, policy: &Policy) {
         if let Some(rx) = &self.pending {
-            let address = match rx.try_recv() {
+            let (address, powered) = match rx.try_recv() {
                 Ok(value) => value,
-                Err(mpsc::TryRecvError::Disconnected) => None,
+                Err(mpsc::TryRecvError::Disconnected) => (None, false),
                 Err(mpsc::TryRecvError::Empty) if now < self.next_sample => return,
-                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Empty) => (None, false),
             };
             self.pending = None;
-            if self.network.address != address || !self.network.conditions.external_power {
+            if self.network.address != address || self.network.conditions.external_power != powered
+            {
                 self.next_draw = now;
             }
             self.network.address = address;
-            self.network.conditions.external_power = address.is_some();
+            self.network.conditions.external_power = powered;
             ui.set_local_network(Some(self.network.clone()));
         }
         if now >= self.next_sample {
             let (tx, rx) = mpsc::sync_channel(1);
             let policy = policy.clone();
+            let sharing = ui.reviewing_share();
             drop(runtime.spawn_blocking(move || {
-                tx.send(policy.status_blocking()).ok();
+                let address = policy.address_blocking();
+                let powered = sharing && policy.powered_blocking().unwrap_or(false);
+                tx.send((address, powered)).ok();
             }));
             self.pending = Some(rx);
             self.next_sample = now + Duration::from_secs(1);
@@ -112,7 +119,7 @@ impl Watch {
         policy: &Policy,
     ) {
         let now = Instant::now();
-        let review = policy.unmetered && ui.reviewing_share();
+        let review = (policy.unmetered && ui.reviewing_share()) || ui.reviewing_receive();
         if review {
             self.sample(now, ui, runtime, policy);
         } else {

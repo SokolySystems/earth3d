@@ -8,7 +8,7 @@ pub(super) use worker::Task;
 
 use super::{Library, PanelJob, PublishError, Request, ResourcePanel};
 use crate::{
-    lan::{Approval, Conditions, Device, LinkEvent, LinkStop},
+    lan::{Approval, Conditions, Device, LinkEvent, LinkStop, Nearby},
     resources::APP,
 };
 use earth3d_publish::library::ShareOptions;
@@ -45,6 +45,9 @@ pub(super) enum Action {
     Rate(u64),
     Minutes(u64),
     Invite,
+    Advertise,
+    Find,
+    Pair(usize),
     Receive(bool),
     Join,
     Approve,
@@ -62,6 +65,7 @@ pub(super) struct Review {
     pub unmetered: bool,
     pub receive: bool,
     pub endpoint: String,
+    pub nearby: Option<Vec<Nearby>>,
 }
 
 impl Review {
@@ -82,6 +86,7 @@ impl Review {
             unmetered: false,
             receive: false,
             endpoint: String::new(),
+            nearby: None,
         })
     }
 
@@ -98,6 +103,8 @@ impl Review {
 pub(super) enum Phase {
     Starting,
     Waiting(SocketAddr),
+    Visible(SocketAddr, String),
+    Searching(Vec<Nearby>),
     Match(Approval),
     Confirmed,
     Serving(u64),
@@ -114,6 +121,14 @@ impl Live {
     fn apply(&mut self, event: LinkEvent) {
         self.phase = match event {
             LinkEvent::Listening(addr) => Phase::Waiting(addr),
+            LinkEvent::Visible(addr, code) => Phase::Visible(addr, code),
+            LinkEvent::Searching => Phase::Searching(Vec::new()),
+            LinkEvent::Found(found) => {
+                if let Phase::Searching(list) = &mut self.phase {
+                    list.push(found);
+                }
+                return;
+            }
             LinkEvent::Compare(approval) => Phase::Match(approval),
             LinkEvent::Serving => Phase::Serving(0),
             LinkEvent::Sent(bytes) => Phase::Serving(bytes),
@@ -135,7 +150,19 @@ pub(super) struct Devices {
 
 impl Devices {
     pub(super) fn finished(&mut self, review: Option<Review>) {
-        self.live = None;
+        if let Some(mut live) = self.live.take()
+            && !matches!(live.phase, Phase::Stopping)
+            && self.host.is_some()
+            && let Some(review) = self.review.as_mut()
+        {
+            while let Ok(event) = live.events.try_recv() {
+                live.apply(event);
+            }
+            if let Phase::Searching(results) = live.phase {
+                review.nearby = Some(results);
+                return;
+            }
+        }
         self.review = review.filter(|_| self.host.is_some());
     }
 
@@ -144,6 +171,9 @@ impl Devices {
     }
 
     pub(super) fn poll(&mut self, online: bool) {
+        if !online && let Some(review) = self.review.as_mut() {
+            review.nearby = None;
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -192,6 +222,12 @@ impl ResourcePanel {
             .is_some_and(|r| !r.receive && r.options.as_ref().is_some_and(|o| !o.layers.is_empty()))
     }
 
+    /// The host may update its local receiving interface without opening sockets.
+    #[must_use]
+    pub fn reviewing_receive(&self) -> bool {
+        self.devices.review.as_ref().is_some_and(|r| r.receive)
+    }
+
     /// While true, request redraws for asynchronous device progress.
     #[must_use]
     pub fn device_active(&self) -> bool {
@@ -217,6 +253,7 @@ impl ResourcePanel {
         } else {
             review.endpoint.pop();
         }
+        review.nearby = None;
         self.hits.clear();
         true
     }
@@ -257,9 +294,13 @@ impl ResourcePanel {
                 review.receive = enabled;
                 review.unmetered = false;
                 review.endpoint.clear();
+                review.nearby = None;
             }
-            Action::Clear => review.endpoint.clear(),
-            Action::Invite | Action::Join => {
+            Action::Clear => {
+                review.endpoint.clear();
+                review.nearby = None;
+            }
+            Action::Invite | Action::Advertise | Action::Join | Action::Find | Action::Pair(_) => {
                 let host = self.devices.host.as_ref()?;
                 let (device, stop) = Device::new(host.provider.clone());
                 let (tx, events) = mpsc::sync_channel(8);

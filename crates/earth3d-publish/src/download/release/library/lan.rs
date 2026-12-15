@@ -4,7 +4,7 @@
 
 mod channel;
 mod pairing;
-pub use pairing::{Approval, Device, Joined, LinkEvent, LinkStop, OfferLimits};
+pub use pairing::{Approval, Device, Joined, LinkEvent, LinkStop, Nearby, OfferLimits};
 mod range;
 mod session;
 
