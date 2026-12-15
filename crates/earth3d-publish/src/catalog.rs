@@ -36,7 +36,7 @@ pub use remote::write_remote_catalog_bundle;
 pub use schema::CATALOG_JSON_SCHEMA;
 pub use store::write_store_catalog_bundle;
 pub use tilejson::region_tilejson;
-pub use verified::write_verified_catalog_bundle_blocking;
+pub use verified::{MapDocuments, write_verified_catalog_bundle_blocking};
 
 /// Files served beside a manifest: path relative to the region directory, and size in bytes.
 pub(crate) type PackFiles = BTreeMap<String, u64>;

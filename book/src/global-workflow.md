@@ -121,3 +121,21 @@ earth3d export-catalog --offline --trust-dir keys --dist site/data --out-dir sit
 ```
 
 A release can also come from an HTTPS URL. The default signed scope requires the vector archive. Compact requires both offline grants. Use a dedicated install directory per region. To reproduce an expired release in a separate directory, pass its exact `--pin <release_id>`. Pins still require an active key and the minimum trusted revision. Expiry controls new installs. Offline verification uses local trust and rechecks all selected bytes. An export without `--trust-dir` does not verify signatures.
+
+### Shared offline library
+
+Applications under one OS user can share a library. The CLI uses `~/Library/Application Support/earth3d` on macOS, `%LOCALAPPDATA%/earth3d` on Windows and `$XDG_DATA_HOME/earth3d` (default `~/.local/share/earth3d`) elsewhere. Override this with `library --root <directory>`. Supply independent region trust files in `keys/` under that root or pass `--trust-dir`. Keep private surveys, transient cache data and bundled assets outside the managed store. App names separate references. Access control relies on OS permissions.
+
+```bash
+earth3d library plan --app viewer --region example --scope compact --publisher dist
+earth3d library subscribe --app viewer --region example --scope compact --publisher dist
+earth3d library subscribe --app simulator --region example --scope vector --from-app viewer
+earth3d library refresh --app viewer --publisher dist
+earth3d library status
+earth3d library remove --app viewer --region example
+earth3d library purge
+```
+
+The publisher base contains `<region>/release.json` and its archives. A refresh checks saved selections at their existing detail levels. Only missing or damaged archives are transferred. A retry can reuse each completed archive. Local adoption with `--from-app` never contacts a publisher. Use `library quota --bytes <n>` to limit archive bytes across applications. Allow room for staging updates. The limit excludes control files and filesystem overhead. Removal drops one reference. Explicit purge unlinks only objects with no remaining references.
+
+For native clients, create `earth3d_publish::library::Library::new(root, trust_dir)`. Call `open_blocking(app, region)` on an I/O worker once per map revision and share the returned `OpenMap`. Mount `documents()` at a local virtual origin, resolve exact archive paths with `archive_for_path`, and fill caller-owned buffers with `read_range_blocking(kind, offset, buffer)`. Display the attribution from `verified().manifest()`. Keep the snapshot for in-flight reads when switching revisions. The CLI equivalents `library open` and `library read` reopen and verify a selection per invocation.

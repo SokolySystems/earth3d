@@ -14,31 +14,31 @@ use super::{
 };
 
 #[derive(Deserialize)]
-struct Installed {
-    earth3d_release: Receipt,
+pub(super) struct Installed {
+    pub(super) earth3d_release: Receipt,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
-    scope: MapScope,
-    envelope: Envelope,
+pub(super) struct Receipt {
+    pub(super) scope: MapScope,
+    pub(super) envelope: Envelope,
 }
 
 #[derive(Serialize)]
-struct Active<'a> {
+pub(super) struct Active<'a> {
     #[serde(flatten)]
-    manifest: &'a RegionManifest,
-    earth3d_release: &'a Receipt,
+    pub(super) manifest: &'a RegionManifest,
+    pub(super) earth3d_release: &'a Receipt,
 }
 
-enum Admission<'a> {
+pub(super) enum Admission<'a> {
     Update(Option<&'a str>),
     Installed,
 }
 
 impl Receipt {
-    fn verify_blocking(
+    pub(super) fn verify_blocking(
         &self,
         region: &str,
         trust: &Path,
@@ -70,14 +70,14 @@ impl Receipt {
     }
 }
 
-fn io(path: &Path, source: std::io::Error) -> PublishError {
+pub(super) fn io(path: &Path, source: std::io::Error) -> PublishError {
     PublishError::Io {
         path: path.to_owned(),
         source,
     }
 }
 
-fn fetch_release_blocking(location: &str) -> Result<Envelope, PublishError> {
+pub(super) fn fetch_release_blocking(location: &str) -> Result<Envelope, PublishError> {
     let mut bytes = Vec::new();
     open_source_blocking(location)?
         .take(MAX_METADATA_BYTES + 1)
@@ -89,7 +89,7 @@ fn fetch_release_blocking(location: &str) -> Result<Envelope, PublishError> {
     json(&bytes)
 }
 
-fn lock_blocking(dir: &Path) -> Result<File, PublishError> {
+pub(super) fn lock_blocking(dir: &Path) -> Result<File, PublishError> {
     fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
     let path = dir.join(LOCK);
     let file = File::options()
@@ -103,7 +103,10 @@ fn lock_blocking(dir: &Path) -> Result<File, PublishError> {
     Ok(file)
 }
 
-fn check_revision_blocking(dir: &Path, incoming: &VerifiedMap) -> Result<(), PublishError> {
+pub(super) fn check_revision_blocking(
+    dir: &Path,
+    incoming: &VerifiedMap,
+) -> Result<(), PublishError> {
     let path = dir.join("manifest.json");
     if !path.try_exists().map_err(|e| io(&path, e))? {
         return Ok(());
@@ -176,6 +179,26 @@ pub fn verify_installation_blocking(
     trust: &Path,
     region: &str,
 ) -> Result<VerifiedMap, PublishError> {
+    let verified = read_selection_blocking(dir, trust, region)?;
+    for art in &verified.manifest.artifacts {
+        staging::validate_destination_blocking(dir, &art.path)?;
+        super::archive::check_blocking(dir, art)?;
+        let (size, digest) = hash_file_sha256(&dir.join(&art.path))?;
+        if size != art.size_bytes || digest != art.sha256_hex {
+            return Err(reject(format!(
+                "installed artifact failed verification: {}",
+                art.path
+            )));
+        }
+    }
+    Ok(verified)
+}
+
+pub(super) fn read_selection_blocking(
+    dir: &Path,
+    trust: &Path,
+    region: &str,
+) -> Result<VerifiedMap, PublishError> {
     let bytes = read_blocking(&dir.join("manifest.json"))?;
     let active: Installed = json(&bytes)?;
     let receipt = active.earth3d_release;
@@ -188,17 +211,6 @@ pub fn verify_installation_blocking(
         return Err(reject(
             "installed manifest differs from the signed selection",
         ));
-    }
-    for art in &verified.manifest.artifacts {
-        staging::validate_destination_blocking(dir, &art.path)?;
-        super::archive::check_blocking(dir, art)?;
-        let (size, digest) = hash_file_sha256(&dir.join(&art.path))?;
-        if size != art.size_bytes || digest != art.sha256_hex {
-            return Err(reject(format!(
-                "installed artifact failed verification: {}",
-                art.path
-            )));
-        }
     }
     Ok(verified)
 }

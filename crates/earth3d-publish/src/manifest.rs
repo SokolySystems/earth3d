@@ -86,6 +86,13 @@ pub fn hash_file_sha256(path: &Path) -> Result<(u64, String), PublishError> {
         path: path.to_path_buf(),
         source,
     })?;
+    hash_reader_blocking(&mut file, path)
+}
+
+pub(crate) fn hash_reader_blocking(
+    file: &mut File,
+    path: &Path,
+) -> Result<(u64, String), PublishError> {
     let mut hasher = Sha256::new();
     let mut buf = [0_u8; 65_536];
     let mut total = 0_u64;

@@ -22,6 +22,7 @@ pub use cost::{
     CostEstimate, StoragePricing, UsageAssumptions, bounds_area_km2, estimate_monthly_cost,
     monthly_usd,
 };
+pub use download::release::library;
 pub use download::{DownloadScope, download_and_verify_pack, download_pack_blocking};
 pub use error::PublishError;
 pub use ipfs::{compute_or_pin_cid, verify_gateway_range};

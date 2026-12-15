@@ -63,3 +63,47 @@ fn every_region_of_the_repository_list_has_a_plan_row() {
         dispatch(&matches).expect("plan");
     }
 }
+
+#[test]
+fn library_subscription_chooses_one_transport_and_read_chooses_one_archive() {
+    let request = [
+        "library",
+        "subscribe",
+        "--app",
+        "viewer",
+        "--region",
+        "example",
+    ];
+    assert!(parse(&request).is_err());
+    assert!(parse(&[&request[..], &["--from-app", "simulator"]].concat()).is_ok());
+    assert!(
+        parse(
+            &[
+                &request[..],
+                &["--from-app", "simulator", "--publisher", "dist"]
+            ]
+            .concat()
+        )
+        .is_err()
+    );
+    let range = [
+        "library", "read", "--app", "viewer", "--region", "example", "--offset", "0", "--length",
+        "127",
+    ];
+    assert!(parse(&[&range[..], &["--path", "/data/example/buildings.pmtiles"]].concat()).is_ok());
+    assert!(
+        parse(
+            &[
+                &range[..],
+                &[
+                    "--format",
+                    "mvt",
+                    "--path",
+                    "/data/example/buildings.pmtiles"
+                ]
+            ]
+            .concat()
+        )
+        .is_err()
+    );
+}

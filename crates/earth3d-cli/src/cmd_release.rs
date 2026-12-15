@@ -47,7 +47,7 @@ pub(crate) fn commands() -> [Command; 3] {
     ]
 }
 
-fn output_blocking(value: &serde_json::Value) -> Result<(), CliError> {
+pub(crate) fn output_blocking(value: &serde_json::Value) -> Result<(), CliError> {
     writeln!(std::io::stdout().lock(), "{value}").map_err(|source| CliError::Io {
         path: "stdout".into(),
         source,

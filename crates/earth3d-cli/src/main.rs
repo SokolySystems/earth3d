@@ -6,6 +6,7 @@ mod cmd_city_models;
 mod cmd_cost;
 mod cmd_ingest;
 mod cmd_inspect;
+mod cmd_library;
 mod cmd_publish;
 mod cmd_regions;
 mod cmd_rehost;
@@ -59,6 +60,7 @@ fn build_cli() -> Command {
         .subcommand(cmd_city_models::cmd_scene_layer_estimate_def())
         .subcommand(cmd_download_pack_def())
         .subcommands(cmd_release::commands())
+        .subcommand(cmd_library::command())
 }
 
 fn cmd_ingest_def() -> Command {
@@ -230,6 +232,7 @@ fn dispatch(matches: &ArgMatches) -> Result<(), CliError> {
         Some(("regions-plan", m)) => cmd_regions::run_regions_plan(m),
         Some(("city-models-check", m)) => cmd_city_models::run_city_models_check(m),
         Some(("scene-layer-estimate", m)) => cmd_city_models::run_scene_layer_estimate(m),
+        Some(("library", m)) => cmd_library::run_blocking(m),
         Some(("sign-release", m)) => cmd_release::sign_blocking(m),
         Some(("install-release", m)) => cmd_release::install_blocking(m),
         Some(("verify-release", m)) => cmd_release::verify_blocking(m),

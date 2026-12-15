@@ -303,3 +303,5 @@ fn trusted_export_refuses_unsigned_neighbours_and_revocation_before_replacing_ca
     assert!(export().is_err());
     assert_eq!(before, fs::read(&catalog_path).unwrap());
 }
+
+mod subscriptions;

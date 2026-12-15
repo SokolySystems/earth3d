@@ -12,8 +12,20 @@ const MAX_DESCRIPTION: u64 = 1024 * 1024;
 
 pub(super) fn check_blocking(dir: &Path, art: &ArtifactRecord) -> Result<(), PublishError> {
     let path = dir.join(&art.path);
-    let io = |source| PublishError::Io {
+    let mut file = File::open(&path).map_err(|source| PublishError::Io {
         path: path.clone(),
+        source,
+    })?;
+    check_reader_blocking(&mut file, &path, art)
+}
+
+pub(super) fn check_reader_blocking(
+    file: &mut File,
+    path: &Path,
+    art: &ArtifactRecord,
+) -> Result<(), PublishError> {
+    let io = |source| PublishError::Io {
+        path: path.to_owned(),
         source,
     };
     let invalid = || reject(format!("unsupported PMTiles profile for {}", art.path));
@@ -23,7 +35,6 @@ pub(super) fn check_blocking(dir: &Path, art: &ArtifactRecord) -> Result<(), Pub
         ArtifactKind::MeshPmtiles => ([2, 2, 0], "mlt"),
         _ => return Err(invalid()),
     };
-    let mut file = File::open(&path).map_err(io)?;
     let mut header = [0; 127];
     file.read_exact(&mut header).map_err(io)?;
     if !header.starts_with(b"PMTiles\x03") || header.get(97..100) != Some(&encoding) {

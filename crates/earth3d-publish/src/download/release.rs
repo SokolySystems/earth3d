@@ -2,6 +2,7 @@
 
 mod archive;
 mod installation;
+pub mod library;
 mod policy;
 mod signature;
 
