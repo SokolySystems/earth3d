@@ -19,7 +19,7 @@ pub(super) fn configure(style: &mut Style) -> Result<(), serde_json::Error> {
     Ok(())
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct Buildings {
     sky: Option<([f64; 3], CelestialTwilight)>,
     last: Option<Light>,

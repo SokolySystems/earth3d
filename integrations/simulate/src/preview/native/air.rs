@@ -22,18 +22,36 @@ type Params = [f32; 20];
 #[derive(Clone, Default)]
 pub(super) struct Air {
     pub(super) weather: WeatherRenderFrame,
+    daylight: f32,
     inputs: Rc<Cell<[Option<Params>; 2]>>,
 }
 
 impl Air {
-    pub(super) fn update(
+    fn pair(
         &self,
+        eye: &ConformalFrameStamp,
+        right: Option<&ConformalFrameStamp>,
+    ) -> [Option<Params>; 2] {
+        [Some(eye), right]
+            .map(|view| view.and_then(|v| parameters(&self.weather, v, self.daylight)))
+    }
+
+    pub(super) fn unchanged(
+        &self,
+        eye: &ConformalFrameStamp,
+        right: Option<&ConformalFrameStamp>,
+    ) -> bool {
+        self.inputs.get() == self.pair(eye, right)
+    }
+
+    pub(super) fn update(
+        &mut self,
         eye: &ConformalFrameStamp,
         right: Option<&ConformalFrameStamp>,
         daylight: f32,
     ) -> bool {
-        let pair = [Some(eye), right]
-            .map(|view| view.and_then(|v| parameters(&self.weather, v, daylight)));
+        self.daylight = daylight;
+        let pair = self.pair(eye, right);
         self.inputs.set(pair);
         pair[0].is_some()
     }

@@ -21,3 +21,26 @@ fn only_visible_effects_request_depth() {
     frame.sim_time_s = 11.;
     assert_ne!(parameters(&frame, &eye, 0.), Some(wet));
 }
+
+#[test]
+fn only_shader_visible_weather_changes_invalidate_still_views() {
+    let eye = midtown_eye();
+    let mut air = Air {
+        weather: WeatherRenderFrame::CLEAR,
+        ..Air::default()
+    };
+    assert!(!air.update(&eye, Some(&eye), 0.2));
+    air.weather.sim_time_s = 1.;
+    assert!(air.unchanged(&eye, Some(&eye)));
+    air.weather.visibility_m = 350.;
+    assert!(!air.unchanged(&eye, Some(&eye)));
+    assert!(air.update(&eye, Some(&eye), 0.2));
+    air.weather.sim_time_s = 2.;
+    assert!(air.unchanged(&eye, Some(&eye)));
+    air.weather.precip_kind = 1;
+    air.weather.precip_rate_mm_h = 24.;
+    assert!(!air.unchanged(&eye, Some(&eye)));
+    assert!(air.update(&eye, Some(&eye), 0.2));
+    air.weather.sim_time_s = 3.;
+    assert!(!air.unchanged(&eye, Some(&eye)));
+}

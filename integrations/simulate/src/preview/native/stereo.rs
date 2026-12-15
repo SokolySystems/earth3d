@@ -38,6 +38,7 @@ impl NativeScenery {
         left: ConformalFrameStamp,
         right: Option<ConformalFrameStamp>,
     ) -> Result<(), MapAdapterError> {
+        self.still = None;
         let result = self.submit(timestamp, left, right);
         if (right.is_none() || result.is_err())
             && let Some(slot) = self.right.take()

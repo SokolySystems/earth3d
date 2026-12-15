@@ -3,6 +3,7 @@
 
 mod air;
 mod grounding;
+mod idle;
 mod landmark;
 pub use landmark::{Landmark, LandmarkBudget, LandmarkError, LandmarkSet, LandmarkStats};
 pub(super) mod lighting;
@@ -206,6 +207,7 @@ impl Region {
         drop(_context);
         Ok(NativeScenery {
             map,
+            still: None,
             workers,
             slot,
             size,
@@ -275,6 +277,7 @@ fn plugins(
 /// sensor, avionics or online imagery.
 pub struct NativeScenery {
     map: HeadlessMap,
+    still: Option<idle::Still>,
     workers: Handle,
     slot: ViewSlotId,
     size: PhysicalSize,
@@ -302,6 +305,7 @@ impl NativeScenery {
     /// Bind one prepared collection and enforce one landmark allocation across both eyes.
     /// Rebinding a different collection discards stale buffers on the next frame.
     pub fn set_landmarks(&mut self, sites: LandmarkSet, budget: LandmarkBudget) {
+        self.still = None;
         self.landmark.sites = sites;
         self.set_landmark_budget(budget);
     }
