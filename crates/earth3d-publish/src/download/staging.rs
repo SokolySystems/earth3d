@@ -80,7 +80,15 @@ pub(super) fn stage_artifact_blocking(
     url: &str,
     root: &Path,
 ) -> Result<TempPath, PublishError> {
-    let mut source = open_source_blocking(url)?.take(art.size_bytes.saturating_add(1));
+    stage_reader_blocking(art, open_source_blocking(url)?, root)
+}
+
+pub(super) fn stage_reader_blocking(
+    art: &ArtifactRecord,
+    source: impl Read,
+    root: &Path,
+) -> Result<TempPath, PublishError> {
+    let mut source = source.take(art.size_bytes.saturating_add(1));
     let mut file = NamedTempFile::new_in(root).map_err(|e| io_error(root, e))?;
     let size = io::copy(&mut source, &mut file).map_err(|e| io_error(&root.join(&art.path), e))?;
     let file = file.into_temp_path();

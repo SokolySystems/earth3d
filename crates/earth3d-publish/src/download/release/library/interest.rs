@@ -167,7 +167,14 @@ impl Library {
             }
         };
         let progress = update
-            .map(|u| self.apply_blocking(&slot, region, u, limit))
+            .map(|u| {
+                self.apply_blocking(
+                    &slot,
+                    region,
+                    u,
+                    &mut super::mirror::Transfer::publisher(limit),
+                )
+            })
             .transpose()?;
         Ok(Some(Refresh { scope, progress }))
     }

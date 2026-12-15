@@ -361,10 +361,10 @@ impl Report {
         }
         let objects = lib.objects();
         create_dir_blocking(&objects)?;
-        let mut remaining = limit;
+        let mut transfer = super::mirror::Transfer::publisher(limit);
         for update in &updates {
-            self.next_bytes = update.fetch_blocking(&objects, &mut remaining)?;
-            self.transferred_bytes = limit - remaining;
+            self.next_bytes = update.fetch_blocking(&objects, &mut transfer)?;
+            self.transferred_bytes = limit - transfer.remaining;
             if self.next_bytes.is_some() {
                 return Ok(());
             }

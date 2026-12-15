@@ -139,3 +139,149 @@ fn expired_signed_pin_can_be_read_but_never_shared() {
             .is_err()
     );
 }
+
+use crate::library::LocalMirror;
+
+fn receiver(f: &Shared) -> Library {
+    let root = f.site._temp.path();
+    Library::new(&root.join("receiver"), &root.join("keys"))
+}
+
+#[test]
+fn independent_clients_transfer_verified_blocks_with_the_publisher_archive_absent() {
+    for indexed in [false, true] {
+        let f = authorized(indexed);
+        let (id, sha) = install(&f);
+        let total = fs::metadata(f.stored()).unwrap().len();
+        let mut share = f
+            .library
+            .allow_local_share_blocking(SIM, REGION, &id, Pmtiles, total)
+            .unwrap();
+        fs::remove_file(f.site.dist.join("buildings.pmtiles")).unwrap();
+        let dest = receiver(&f);
+        let first = dest
+            .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES, &mut share)
+            .unwrap();
+        assert_eq!(first.progress.next_bytes, indexed.then_some(BYTES));
+        assert_eq!(first.accepted_bytes, total.min(BYTES));
+        assert_eq!(first.rejected_bytes, 0);
+        if indexed {
+            assert!(dest.open_blocking(BAG, REGION).is_err());
+            let rest = dest
+                .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, total - BYTES, &mut share)
+                .unwrap();
+            assert_eq!(rest.progress.plan.reused_bytes, BYTES);
+            assert_eq!(rest.progress.transferred_bytes, total - BYTES);
+            assert_eq!(rest.accepted_bytes, total - BYTES);
+            assert_eq!(rest.progress.next_bytes, None);
+        }
+        assert_eq!(share.remaining_bytes(), 0);
+        let map = dest.open_blocking(BAG, REGION).unwrap();
+        assert_eq!(map.verified().id(), id);
+        let mut bytes = vec![0; total as usize];
+        map.read_range_blocking(Pmtiles, 0, &mut bytes).unwrap();
+        assert_eq!(digest(&bytes), sha);
+        assert_eq!(
+            dest.sync_blocking(SIM, REGION, Vector, Source::Installed(BAG))
+                .unwrap()
+                .transfer_bytes,
+            0
+        );
+    }
+}
+
+struct Damaged {
+    requests: Vec<u64>,
+    received: usize,
+}
+
+impl LocalMirror for Damaged {
+    fn read_blocking(&mut self, _: &str, index: u64, dst: &mut [u8]) -> usize {
+        self.requests.push(index);
+        dst.fill(99);
+        self.received.min(dst.len())
+    }
+}
+
+#[test]
+fn corrupt_mirror_charges_a_single_attempt_and_origin_resumes_without_exceeding_cap() {
+    let f = authorized(true);
+    let (id, _) = install(&f);
+    let dest = receiver(&f);
+    let mut damaged = Damaged {
+        requests: vec![],
+        received: BYTES as usize,
+    };
+    let first = dest
+        .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES * 2, &mut damaged)
+        .unwrap();
+    assert_eq!(damaged.requests, [0]);
+    assert_eq!(first.progress.transferred_bytes, BYTES * 2);
+    assert_eq!(first.accepted_bytes, 0);
+    assert_eq!(first.rejected_bytes, BYTES);
+    assert_eq!(first.progress.next_bytes, Some(BYTES));
+    assert!(dest.open_blocking(BAG, REGION).is_err());
+    damaged.received = 13;
+    let rest = dest
+        .sync_with_mirror_blocking(
+            BAG,
+            REGION,
+            Vector,
+            &f.base,
+            LENGTH - BYTES + 13,
+            &mut damaged,
+        )
+        .unwrap();
+    assert_eq!(damaged.requests, [0, 1]);
+    assert_eq!(rest.progress.plan.reused_bytes, BYTES);
+    assert_eq!(rest.progress.transferred_bytes, LENGTH - BYTES + 13);
+    assert_eq!(rest.rejected_bytes, 13);
+    assert_eq!(dest.open_blocking(BAG, REGION).unwrap().verified().id(), id);
+}
+
+#[test]
+fn revoked_mirror_falls_back_only_for_missing_chunks() {
+    let f = authorized(true);
+    let (id, _) = install(&f);
+    let mut share = f
+        .library
+        .allow_local_share_blocking(SIM, REGION, &id, Pmtiles, LENGTH)
+        .unwrap();
+    let dest = receiver(&f);
+    let start = dest
+        .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES, &mut share)
+        .unwrap();
+    assert_eq!(start.accepted_bytes, BYTES);
+    share.revoke();
+    let end = dest
+        .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, LENGTH, &mut share)
+        .unwrap();
+    assert_eq!(end.accepted_bytes, 0);
+    assert_eq!(end.rejected_bytes, 0);
+    assert_eq!(end.progress.transferred_bytes, LENGTH - BYTES);
+    assert_eq!(share.remaining_bytes(), LENGTH - BYTES);
+    assert_eq!(dest.open_blocking(BAG, REGION).unwrap().verified().id(), id);
+}
+
+#[test]
+fn missing_grants_and_untrusted_metadata_never_disclose_requests_to_the_mirror() {
+    let f = Shared::new();
+    let dest = receiver(&f);
+    let mut damaged = Damaged {
+        requests: vec![],
+        received: 0,
+    };
+    let plain = dest
+        .sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES, &mut damaged)
+        .unwrap();
+    assert_eq!(plain.accepted_bytes, 0);
+    assert_eq!(plain.progress.next_bytes, None);
+    let f = authorized(false);
+    let dest = receiver(&f);
+    f.site.trust(&[], 1);
+    assert!(
+        dest.sync_with_mirror_blocking(BAG, REGION, Vector, &f.base, BYTES, &mut damaged)
+            .is_err()
+    );
+    assert!(damaged.requests.is_empty());
+}

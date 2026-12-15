@@ -24,6 +24,20 @@ struct Block {
     origin: Origin,
 }
 
+impl Block {
+    // A single publisher request can cover the remaining contiguous run.
+    fn run(&self, pending: &[Self], allowance: u64) -> usize {
+        pending
+            .iter()
+            .take_while(|b| {
+                b.origin == self.origin
+                    && (self.origin != Origin::Publisher
+                        || b.span.end - self.span.start <= allowance)
+            })
+            .count()
+    }
+}
+
 pub(super) struct Ranges {
     partial: PathBuf,
     base: PathBuf,
@@ -138,13 +152,13 @@ impl Ranges {
         dir: &Path,
         art: &ArtifactRecord,
         url: &str,
-        remaining: &mut u64,
+        transfer: &mut super::mirror::Transfer<'_>,
     ) -> Result<Option<u64>, PublishError> {
         if let Some(next) = self
             .blocks
             .iter()
             .find(|block| block.origin == Origin::Publisher)
-            && next.span.end - next.span.start > *remaining
+            && next.span.end - next.span.start > transfer.remaining
         {
             return Ok(Some(next.span.end - next.span.start));
         }
@@ -158,13 +172,18 @@ impl Ranges {
             }
             let remote = first.origin == Origin::Publisher;
             let start = first.span.start;
-            // One request per contiguous run, even across thousands of chunks.
-            let run = pending
-                .iter()
-                .take_while(|b| {
-                    b.origin == first.origin && (!remote || b.span.end - start <= *remaining)
-                })
-                .count();
+            if remote
+                && let Some(bytes) =
+                    transfer.try_blocking(art, start, first.span.end - start, &first.hash)
+            {
+                output
+                    .seek(SeekFrom::Start(start))
+                    .and_then(|_| output.write_all(&bytes))
+                    .map_err(|e| io(&self.partial, e))?;
+                pending = rest;
+                continue;
+            }
+            let run = first.run(pending, transfer.remaining);
             if run == 0 {
                 return Ok(Some(first.span.end - start));
             }
@@ -196,7 +215,7 @@ impl Ranges {
                 }
                 output.write_all(&buf).map_err(|e| io(&self.partial, e))?;
                 if remote {
-                    *remaining -= len;
+                    transfer.remaining -= len;
                 }
             }
             pending = rest;

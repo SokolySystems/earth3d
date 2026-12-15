@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::super::super::download_url;
 use super::super::{VerifiedMap, archive, hash_file_sha256};
+use super::mirror::Transfer;
 use super::ranges::Ranges;
 use super::{
     Library, MapScope, PublishError, create_dir_blocking, encode,
@@ -247,7 +248,7 @@ impl Library {
         let slot = self.slot_blocking(app, region)?;
         let _writer = self.writer_blocking()?;
         let update = self.prepare_blocking(app, region, scope, source)?;
-        self.apply_blocking(&slot, region, update, limit)
+        self.apply_blocking(&slot, region, update, &mut Transfer::publisher(limit))
     }
 
     pub(super) fn apply_blocking(
@@ -255,7 +256,7 @@ impl Library {
         slot: &Path,
         region: &str,
         update: Update,
-        limit: u64,
+        transfer: &mut Transfer<'_>,
     ) -> Result<Progress, PublishError> {
         if !update.plan.fits() {
             return Err(reject(format!(
@@ -271,20 +272,15 @@ impl Library {
         if update.publisher.is_some() && !update.complete() {
             super::interest::save_blocking(slot, update.receipt.scope)?;
         }
-        let mut remaining = limit;
-        let next_bytes = update.fetch_blocking(&objects, &mut remaining)?;
-        if next_bytes.is_some() {
-            return Ok(Progress {
-                plan: update.plan,
-                transferred_bytes: limit - remaining,
-                next_bytes,
-            });
+        let limit = transfer.remaining;
+        let next_bytes = update.fetch_blocking(&objects, transfer)?;
+        if next_bytes.is_none() {
+            update.activate_blocking(slot, region, &self.keys(region))?;
+            super::interest::clear_blocking(slot)?;
         }
-        update.activate_blocking(slot, region, &self.keys(region))?;
-        super::interest::clear_blocking(slot)?;
         Ok(Progress {
             plan: update.plan,
-            transferred_bytes: limit - remaining,
+            transferred_bytes: limit - transfer.remaining,
             next_bytes,
         })
     }
@@ -372,7 +368,7 @@ impl Update {
     pub(super) fn fetch_blocking(
         &self,
         objects: &Path,
-        remaining: &mut u64,
+        transfer: &mut Transfer<'_>,
     ) -> Result<Option<u64>, PublishError> {
         for (index, ranges) in &self.missing {
             let root = self
@@ -386,17 +382,24 @@ impl Update {
                 .zip(self.verified.manifest.artifacts.get(*index))
                 .ok_or_else(|| reject("missing planned archive"))?;
             let url = download_url(root, &source.path)?;
+            transfer.select(&self.verified, local);
             if let Some(ranges) = ranges {
-                if let Some(next) = ranges.fetch_blocking(objects, local, &url, remaining)? {
+                if let Some(next) = ranges.fetch_blocking(objects, local, &url, transfer)? {
                     return Ok(Some(next));
                 }
                 continue;
             }
-            if *remaining < local.size_bytes {
-                return Ok(Some(local.size_bytes));
-            }
-            let staged = staging::stage_artifact_blocking(local, &url, objects)?;
-            *remaining -= local.size_bytes;
+            let staged = if let Some(block) =
+                transfer.try_blocking(local, 0, local.size_bytes, &local.sha256_hex)
+            {
+                staging::stage_reader_blocking(local, block.as_slice(), objects)?
+            } else {
+                if transfer.remaining < local.size_bytes {
+                    return Ok(Some(local.size_bytes));
+                }
+                transfer.remaining -= local.size_bytes;
+                staging::stage_artifact_blocking(local, &url, objects)?
+            };
             staging::install_blocking(staged, &objects.join(&local.path))?;
             archive::check_blocking(objects, local)?;
         }

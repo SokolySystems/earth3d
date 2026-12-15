@@ -1,0 +1,124 @@
+//! A local mirror can supply payload bytes, never release metadata or permissions.
+
+use super::super::{ArtifactRecord, Usage, VerifiedMap, chunks::BYTES, digest};
+use super::{Library, LocalShare, MapScope, Progress, PublishError, Source};
+
+/// Optional host-provided, authenticated local transport. Keep reads bounded
+/// by the supplied buffer and a short deadline. Report all received payload
+/// bytes, including short responses, or zero on a miss or loss of consent.
+/// Never reenter the destination library's writer from this callback.
+pub trait LocalMirror {
+    /// Fill at most one block, identified only by archive digest and block number.
+    fn read_blocking(&mut self, sha256: &str, index: u64, dst: &mut [u8]) -> usize;
+}
+
+impl LocalMirror for LocalShare<'_> {
+    fn read_blocking(&mut self, sha256: &str, index: u64, dst: &mut [u8]) -> usize {
+        let Ok(bytes) = self.read_chunk_blocking(sha256, index) else {
+            return 0;
+        };
+        if bytes.len() != dst.len() {
+            return 0;
+        }
+        dst.copy_from_slice(&bytes);
+        bytes.len()
+    }
+}
+
+/// One installation step. Transferred bytes include rejected mirror data.
+/// Publisher payload equals total transferred minus both mirror counters.
+#[derive(Debug, serde::Serialize)]
+pub struct MirrorProgress {
+    /// Selection and transfer progress including any fallback.
+    pub progress: Progress,
+    /// Mirror bytes matching the independently verified release.
+    pub accepted_bytes: u64,
+    /// Unusable mirror bytes charged to the same download allowance.
+    pub rejected_bytes: u64,
+}
+
+impl Library {
+    /// Try an explicitly selected local mirror for eligible missing blocks
+    /// before the publisher. Metadata always comes from the publisher. A
+    /// failed block disables the mirror for the rest of this archive in this
+    /// step. Resume with the publisher alone if the mirror stays unreliable.
+    /// Regular offline adoption and refresh never consult this transport.
+    ///
+    /// # Errors
+    ///
+    /// Same as [Self::sync_limited_blocking]. Invalid mirror data can only
+    /// consume the bounded allowance, never activate an unverified object.
+    pub fn sync_with_mirror_blocking(
+        &self,
+        app: &str,
+        region: &str,
+        scope: MapScope,
+        publisher: &str,
+        limit: u64,
+        mirror: &mut dyn LocalMirror,
+    ) -> Result<MirrorProgress, PublishError> {
+        let slot = self.slot_blocking(app, region)?;
+        let _writer = self.writer_blocking()?;
+        let update = self.prepare_blocking(app, region, scope, Source::Publisher(publisher))?;
+        let mut transfer = Transfer::publisher(limit);
+        transfer.mirror = Some(mirror);
+        let progress = self.apply_blocking(&slot, region, update, &mut transfer)?;
+        Ok(MirrorProgress {
+            progress,
+            accepted_bytes: transfer.accepted,
+            rejected_bytes: transfer.rejected,
+        })
+    }
+}
+
+pub(super) struct Transfer<'a> {
+    pub remaining: u64,
+    mirror: Option<&'a mut dyn LocalMirror>,
+    eligible: bool,
+    accepted: u64,
+    rejected: u64,
+}
+
+impl Transfer<'_> {
+    pub fn publisher(remaining: u64) -> Self {
+        Self {
+            remaining,
+            mirror: None,
+            eligible: false,
+            accepted: 0,
+            rejected: 0,
+        }
+    }
+
+    pub fn select(&mut self, map: &VerifiedMap, art: &ArtifactRecord) {
+        self.eligible = self.mirror.is_some()
+            && art.kind != earth3d_core::ArtifactKind::Landmark
+            && map.allows(art.kind, Usage::PeerShare);
+    }
+
+    pub fn try_blocking(
+        &mut self,
+        art: &ArtifactRecord,
+        offset: u64,
+        length: u64,
+        expected: &str,
+    ) -> Option<Vec<u8>> {
+        if !self.eligible || length > self.remaining || length > BYTES {
+            return None;
+        }
+        let mut bytes = vec![0; length as usize];
+        let n = self
+            .mirror
+            .as_mut()?
+            .read_blocking(&art.sha256_hex, offset / BYTES, &mut bytes);
+        let received = (n as u64).min(length);
+        self.remaining -= received;
+        if n == bytes.len() && digest(&bytes) == expected {
+            self.accepted += received;
+            return Some(bytes);
+        }
+        self.eligible = false;
+        self.rejected += received;
+        None
+    }
+}

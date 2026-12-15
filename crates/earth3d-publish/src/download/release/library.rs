@@ -6,6 +6,7 @@
 
 mod catalog;
 mod interest;
+mod mirror;
 mod ranges;
 mod reader;
 pub mod route;
@@ -24,6 +25,7 @@ use super::{MapScope, Payload, PublishError, encode, json, read_blocking, reject
 pub use super::archive::ArchiveProfile;
 pub use catalog::{RegionOffer, TierOffer};
 pub use interest::{Interest, Refresh, RefreshSource};
+pub use mirror::{LocalMirror, MirrorProgress};
 pub use reader::{LandmarkData, OpenMap};
 pub use sharing::LocalShare;
 pub use storage::{AppStorage, RegionStorage, Storage, Usage};
