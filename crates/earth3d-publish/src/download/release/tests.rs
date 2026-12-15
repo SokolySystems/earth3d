@@ -369,6 +369,20 @@ fn trusted_export_refuses_unsigned_neighbours_and_revocation_before_replacing_ca
 mod subscriptions;
 
 #[test]
+fn archive_payload_cannot_escape_the_verified_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let art = archive(dir.path(), ArtifactKind::Pmtiles, "buildings.pmtiles");
+    let path = dir.path().join(&art.path);
+    let mut raw = fs::read(&path).unwrap();
+    for (start, length) in [(0_u64, 1_u64), (art.size_bytes, 1), (127, u64::MAX)] {
+        raw[56..64].copy_from_slice(&start.to_le_bytes());
+        raw[64..72].copy_from_slice(&length.to_le_bytes());
+        fs::write(&path, &raw).unwrap();
+        assert!(archive::check_blocking(dir.path(), &art).is_err());
+    }
+}
+
+#[test]
 fn bundled_map_pins_the_verified_installation_and_rechecks_keys_on_reopen() {
     let f = Site::new();
     let (_, key) = f.sign().unwrap();
@@ -386,6 +400,13 @@ fn bundled_map_pins_the_verified_installation_and_rechecks_keys_on_reopen() {
         .read_range_blocking(ArtifactKind::Pmtiles, 0, &mut bytes)
         .unwrap();
     assert_eq!(&bytes, b"PMTiles\x03");
+    let payload = pinned.tile_payload(ArtifactKind::Pmtiles).unwrap();
+    assert!(payload.start >= 127 && !payload.is_empty());
+    let mut magic = [0; 2];
+    pinned
+        .read_range_blocking(ArtifactKind::Pmtiles, payload.start, &mut magic)
+        .unwrap();
+    assert_eq!(magic, [0x1f, 0x8b]);
     fs::remove_file(&path).unwrap();
     fs::rename(f.dir.join("previous.pmtiles"), path).unwrap();
     assert!(open().is_ok());

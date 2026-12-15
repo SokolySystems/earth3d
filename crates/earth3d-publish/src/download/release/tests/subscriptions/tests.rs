@@ -219,6 +219,7 @@ fn virtual_maplibre_paths_bind_a_region_to_only_its_selected_bytes() {
     let path = mesh.strip_prefix('.').unwrap();
     assert_eq!(sim.archive_for_path(path), Some(ArtifactKind::MeshPmtiles));
     assert_eq!(bag.archive_for_path(path), None);
+    assert_eq!(bag.tile_payload(ArtifactKind::MeshPmtiles), None);
     assert_eq!(
         bag.archive_for_path(vector.strip_prefix('.').unwrap()),
         Some(ArtifactKind::Pmtiles)

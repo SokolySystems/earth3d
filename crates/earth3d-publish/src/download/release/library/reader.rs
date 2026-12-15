@@ -123,6 +123,16 @@ impl OpenMap {
             .and_then(|f| Some(f.description.as_ref()?.profile))
     }
 
+    /// Byte extent of compressed tiles in the verified file. Lets a reader
+    /// pace geometry without queuing directory lookups behind geometry.
+    #[must_use]
+    pub fn tile_payload(&self, kind: ArtifactKind) -> Option<std::ops::Range<u64>> {
+        self.files
+            .iter()
+            .find(|file| file.kind == kind)
+            .and_then(|file| Some(file.description.as_ref()?.payload.clone()))
+    }
+
     /// Does this installed archive advertise a vector layer at the selected source zoom?
     /// Metadata is covered by the archive digest. Individual tiles can still be empty.
     #[must_use]

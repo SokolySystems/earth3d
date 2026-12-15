@@ -27,6 +27,7 @@ pub struct ArchiveProfile {
 
 pub(super) struct Description {
     pub profile: ArchiveProfile,
+    pub payload: std::ops::Range<u64>,
     pub layers: Vec<Layer>,
 }
 
@@ -87,17 +88,20 @@ fn check_pmtiles_blocking(
         let bytes = header.get(range).ok_or_else(invalid)?;
         Ok::<_, PublishError>(u64::from_le_bytes(bytes.try_into().map_err(|_| invalid())?))
     };
-    let offset = field(24..32)?;
-    let length = field(32..40)?;
-    if offset < 127
-        || length > MAX_DESCRIPTION
-        || offset
-            .checked_add(length)
-            .is_none_or(|end| end > art.size_bytes)
-    {
+    let section = |start: u64, length: u64| {
+        let end = start.checked_add(length).ok_or_else(invalid)?;
+        if start < 127 || end > art.size_bytes {
+            return Err(invalid());
+        }
+        Ok(start..end)
+    };
+    let payload = section(field(56..64)?, field(64..72)?)?;
+    let description = section(field(24..32)?, field(32..40)?)?;
+    let length = description.end - description.start;
+    if length > MAX_DESCRIPTION {
         return Err(invalid());
     }
-    file.seek(SeekFrom::Start(offset)).map_err(io)?;
+    file.seek(SeekFrom::Start(description.start)).map_err(io)?;
     let mut decoded = Vec::new();
     GzDecoder::new(file.take(length))
         .take(MAX_DESCRIPTION + 1)
@@ -128,7 +132,11 @@ fn check_pmtiles_blocking(
         .flatten()
         .filter_map(|v| Layer::deserialize(v).ok())
         .collect();
-    Ok(Description { profile, layers })
+    Ok(Description {
+        profile,
+        layers,
+        payload,
+    })
 }
 
 // Terrain and surface masks share the PMTiles PNG type but have incompatible samples.
