@@ -15,7 +15,7 @@ use std::{
     },
     time::Duration,
 };
-pub use stream::CityStreaming;
+pub use stream::{CityStreaming, SkylineReserve};
 use tokio::sync::{mpsc, oneshot};
 
 /// Building payloads released ahead of a native scenery submission. Decoding
@@ -45,6 +45,8 @@ pub struct CityAdmission {
     pub promoted: usize,
     /// A tile needs more credit or is protecting an upcoming skyline read.
     pub rate_limited: bool,
+    /// A detail payload fits the current credit but is waiting for skyline coverage.
+    pub skyline_hold: bool,
     /// Estimated expanded payload for those requests.
     pub estimated_bytes: u64,
     /// Requests still in the bounded queue at the end of admission.
@@ -93,6 +95,7 @@ struct Request {
     yielded_to_coverage: bool,
     order: usize,
     priority: (u16, u64),
+    approach: stream::Approach,
     bytes: u64,
     offset: u64,
     archive: String,
@@ -200,6 +203,7 @@ impl<'a> Gate<'a> {
                 yielded_to_coverage: false,
                 order: 0,
                 priority: (0, 0),
+                approach: stream::Approach::default(),
             })
             .await
             .map_err(|_| closed())?;
@@ -213,7 +217,7 @@ pub(crate) struct Controller {
     queue: VecDeque<Request>,
     multilevel: bool,
     started: bool,
-    pub(crate) reserve_skyline: bool,
+    pub(crate) reserve_skyline: SkylineReserve,
     stream: stream::Stream,
     cache: cache::Cache,
     pub(crate) last: CityAdmission,
@@ -234,7 +238,7 @@ impl Controller {
                 queue: VecDeque::new(),
                 multilevel: false,
                 started: false,
-                reserve_skyline: false,
+                reserve_skyline: SkylineReserve::Off,
                 stream: stream::Stream::default(),
                 cache: cache::Cache::default(),
                 last: CityAdmission::default(),
@@ -315,7 +319,9 @@ impl Controller {
             .refill(now, self.queue.iter().map(|r| r.length).max().unwrap_or(0));
         if self.stream.policy.prioritize_view && self.queue.len() > 1 {
             let queue = self.queue.make_contiguous();
-            stream::prioritize(queue, now, eyes, self.multilevel);
+            let predict = self.multilevel && self.reserve_skyline == SkylineReserve::Approaching;
+            let rate = self.stream.policy.bytes_per_second.filter(|_| predict);
+            stream::prioritize(queue, now, eyes, self.multilevel, rate);
             if self.multilevel && !self.started && queue.iter().all(|r| now < r.fifo_at) {
                 self.stream.first_view(queue);
             }
@@ -376,13 +382,19 @@ impl Controller {
                 continue;
             }
             let hit = self.cache.hit(&request);
-            stats.rate_limited = hit.is_none()
-                && (!self.stream.fits(request.length)
-                    || (self.reserve_skyline
-                        && self.multilevel
-                        && self
-                            .stream
-                            .hold_for_skyline(&request, &self.queue, &self.cache, now)));
+            stats.rate_limited = hit.is_none() && !self.stream.fits(request.length);
+            stats.skyline_hold = !stats.rate_limited
+                && hit.is_none()
+                && self.multilevel
+                && self.reserve_skyline != SkylineReserve::Off
+                && self.stream.hold_for_skyline(
+                    &request,
+                    &self.queue,
+                    &self.cache,
+                    now,
+                    self.reserve_skyline,
+                );
+            stats.rate_limited |= stats.skyline_hold;
             let oversized = request.bytes > room;
             if prior > 0 && request.bytes > room.saturating_sub(prior) {
                 stats.spacing = true;

@@ -234,7 +234,7 @@ fn a_cached_skyline_needs_no_reserve_for_a_turn() {
     use crate::transport::pacing::TILE;
     let (controller, s) = Controller::new();
     let mut c = controller.with_levels(Some((15, 16)));
-    c.reserve_skyline = true;
+    c.reserve_skyline = crate::SkylineReserve::All;
     let (_dir, source, at) = open(&s, &["offline", "cache"]);
     let eye = crate::preview::tests::midtown_eye();
     let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.988, 40.755, 16);

@@ -157,10 +157,20 @@ impl NativeScenery {
     /// than one burst past its deadline. This can trade nearby facade detail
     /// for earlier skyline coverage. No extra requests or credit are issued.
     pub fn set_city_skyline_reserve(&mut self, enabled: bool) -> bool {
+        self.set_city_skyline_policy(if enabled {
+            crate::SkylineReserve::All
+        } else {
+            crate::SkylineReserve::Off
+        })
+    }
+
+    /// Select which queued skyline parents can reserve credit. Returns
+    /// false without a scheduler. Requires a rate limit and view priority.
+    pub fn set_city_skyline_policy(&mut self, policy: crate::SkylineReserve) -> bool {
         let Some(pacer) = self.pacer.as_mut() else {
             return false;
         };
-        pacer.reserve_skyline = enabled;
+        pacer.reserve_skyline = policy;
         self.still = None;
         true
     }

@@ -351,7 +351,7 @@ fn a_turn_leaves_one_burst_of_slack_for_an_earlier_skyline() {
         let (controller, s) = Controller::new();
         let mut c = controller.with_levels(Some((15, 16)));
         if enabled {
-            c.reserve_skyline = true;
+            c.reserve_skyline = SkylineReserve::All;
         }
         c.configure(CityStreaming {
             prioritize_view: true,
@@ -401,7 +401,7 @@ fn a_turn_leaves_one_burst_of_slack_for_an_earlier_skyline() {
 fn a_large_parent_cannot_freeze_detail_for_its_whole_wait_window() {
     let (controller, s) = Controller::new();
     let mut c = controller.with_levels(Some((15, 16)));
-    c.reserve_skyline = true;
+    c.reserve_skyline = SkylineReserve::All;
     c.configure(CityStreaming {
         prioritize_view: true,
         bytes_per_second: std::num::NonZeroU64::new(100),

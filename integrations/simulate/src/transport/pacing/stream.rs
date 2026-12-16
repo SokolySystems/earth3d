@@ -1,7 +1,9 @@
 //! One compressed-byte allowance for the whole route, shared by both eyes.
+mod motion;
 use super::{Request, cache::Cache};
 use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ZOOM};
 use glam::{DMat4, DVec2};
+pub(super) use motion::Approach;
 use sim_geo::Geodetic;
 use sim_maplibre::{ConformalFrameStamp, clip_from_anchor_enu, local_enu_from_geodetic};
 use std::{collections::VecDeque, num::NonZeroU64, time::Duration};
@@ -26,6 +28,20 @@ pub struct CityStreaming {
     /// visible coverage at a coarser zoom. When a read is rate limited,
     /// one visible cache hit can use spare upload space per submission.
     pub prioritize_view: bool,
+}
+
+/// How view-prioritized routes protect queued skyline reads during turns.
+/// No mode requests extra tiles or increases the configured transfer rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkylineReserve {
+    /// Spend available credit on visible detail first.
+    #[default]
+    Off,
+    /// Protect parents closing on either eye within their transfer time,
+    /// looking at most one second ahead.
+    Approaching,
+    /// Protect every eligible parent nearing its FIFO deadline.
+    All,
 }
 
 // Fixed point preserves fractional bytes for low rates and high frame rates.
@@ -130,6 +146,7 @@ impl Stream {
         queue: &VecDeque<Request>,
         cache: &Cache,
         now: Duration,
+        reserve: SkylineReserve,
     ) -> bool {
         let Some(rate) = self.policy.bytes_per_second else {
             return false;
@@ -151,6 +168,7 @@ impl Stream {
                 || !matches!(r.tile, Some((SKYLINE_ZOOM, _, _)))
                 || r.fifo_at >= request.fifo_at
                 || until_due > Duration::from_secs(1)
+                || (reserve == SkylineReserve::Approaching && !r.approach.arriving)
                 || r.archive != request.archive
             {
                 return false;
@@ -175,13 +193,26 @@ struct Eye<'a> {
 impl Eye<'_> {
     // This is a sorting hint at mean sea level. Height and terrain uncertainty
     // must never cause us to reject a tile the renderer considers necessary.
-    fn score(&self, center: &Geodetic, width_rad: f64, level: Option<u8>) -> Option<(u16, u64)> {
+    fn score(
+        &self,
+        center: &Geodetic,
+        width_rad: f64,
+        level: Option<u8>,
+        gap: Option<&mut f64>,
+    ) -> Option<(u16, u64)> {
         let offset = local_enu_from_geodetic(self.frame, center, 0.)?;
         let half = width_rad * self.frame.render_body.radius_meters * 0.5;
         let clip = self.projection * offset.extend(1.);
         let f = self.frame.external_view.frustum;
         let distance = offset.length() as u64;
         let radius = half * 1.5;
+        // Measure the gap in tile widths against the same conservative
+        // planes used for visibility. Share the projection with scoring.
+        if let Some(gap) = gap {
+            let x = (clip.x.abs() - clip.w) / (self.projection.row(0).truncate().length() + 1.);
+            let y = (clip.y.abs() - clip.w) / (self.projection.row(1).truncate().length() + 1.);
+            *gap = (x.max(y).max(f.near - clip.w).max(clip.w - f.far) - radius) / (2. * half);
+        }
         if clip.w + radius < f.near || clip.w - radius > f.far {
             return None;
         }
@@ -244,7 +275,13 @@ fn samples(frame: &ConformalFrameStamp, p: DMat4) -> [Option<DVec2>; 63] {
     })
 }
 
-pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>, multilevel: bool) {
+pub(super) fn prioritize(
+    queue: &mut [Request],
+    now: Duration,
+    eyes: Eyes<'_>,
+    multilevel: bool,
+    predict: Option<NonZeroU64>,
+) {
     let eyes = eyes.map(|frame| {
         frame.map(|frame| {
             let projection = clip_from_anchor_enu(frame);
@@ -264,11 +301,26 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>, m
             let lat = (b.max_lat + b.min_lat) * 0.5;
             let center = Geodetic::from_degrees(lat, (b.max_lon + b.min_lon) * 0.5, 0.);
             let width_rad = (b.max_lon - b.min_lon).to_radians() * lat.to_radians().cos();
-            eyes.iter()
-                .flatten()
-                .filter_map(|e| e.score(&center, width_rad, multilevel.then_some(z)))
+            let rate = predict.filter(|_| z == SKYLINE_ZOOM);
+            let mut gaps = [0.; 2];
+            let priority = eyes
+                .iter()
+                .zip(&mut gaps)
+                .filter_map(|(eye, gap)| {
+                    eye.as_ref()?.score(
+                        &center,
+                        width_rad,
+                        multilevel.then_some(z),
+                        rate.map(|_| gap),
+                    )
+                })
                 .min()
-                .unwrap_or((u16::MAX, 0))
+                .unwrap_or((u16::MAX, 0));
+            if let Some(rate) = rate {
+                let horizon = (request.length as f64 / rate.get() as f64).min(1.);
+                request.approach.observe(now, gaps, horizon);
+            }
+            priority
         } else {
             (u16::MAX, 0)
         };

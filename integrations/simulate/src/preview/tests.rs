@@ -90,10 +90,14 @@ fn absent_subscription_fails_before_creating_a_map() {
 }
 
 pub(crate) fn midtown_eye() -> ConformalFrameStamp {
+    midtown_heading(29.8)
+}
+
+pub(crate) fn midtown_heading(degrees: f64) -> ConformalFrameStamp {
     let (lat, lon) = (40.746_f64, -73.994_f64);
     let undulation = egm96_undulation_m(lat.to_radians(), lon.to_radians());
     let geo = Geodetic::from_degrees(lat, lon, 245.0 + undulation);
-    let vehicle = VehicleState::level_flight(&geo, 29.8_f64.to_radians(), 55.0);
+    let vehicle = VehicleState::level_flight(&geo, degrees.to_radians(), 55.0);
     conformal_stamp_from_vehicle(
         SimInstant::START,
         &vehicle,
