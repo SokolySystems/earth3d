@@ -16,6 +16,10 @@
 # resident target. Visible scenery and terrain growth take priority.
 # SIMULATE_FIRST_LAP_RESERVE_MIB releases host memory at the second lap
 # to test recovery with a fixed SIMULATE_MESH_RESIDENT_MIB target.
+# SIMULATE_MESH_TRACE=1 also writes maplibre.json with per-frame CPU stages
+# and GPU pass timestamps when the device supports them. Trace runs add overhead.
+# SIMULATE_SCENERY_TARGET_US enables redraw pacing from measured submission
+# plus GPU wait per mono view or stereo pair. Unset leaves device pacing alone.
 # SIMULATE_MESH_LAPS repeats the 480-frame circuit on the same map (default 1).
 # SIMULATE_MESH_RESIDENT_MIB enables adaptive drapes at a logical scene budget.
 # Slow runs can hold the final pose for catch-up. The timing summary excludes

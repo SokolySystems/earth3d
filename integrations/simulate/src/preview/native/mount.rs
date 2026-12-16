@@ -51,7 +51,8 @@ impl Mount {
             .map_err(|source| MapAdapterError::Assemble { source })?;
         map.set_atmosphere(true);
         map.set_available_memory(tier.available_memory_bytes());
-        map.set_drape_budget(tier.otw_drape_budget());
+        let redraws = tier.otw_drape_budget();
+        map.set_drape_budget(redraws);
         supply_catalog_dem_synchronously(&mut map, &scenery)?;
         supply_catalog_ortho_synchronously(&mut map, &scenery, allocation::ORTHO)?;
         let slot = map.register_view_slot(ViewSlotConfig {
@@ -64,6 +65,7 @@ impl Mount {
             still: None,
             pacer: None,
             drapes,
+            feedback: timing::Feedback::new(redraws),
             workers,
             slot,
             size,

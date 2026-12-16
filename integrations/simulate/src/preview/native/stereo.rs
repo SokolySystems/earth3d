@@ -77,10 +77,12 @@ impl NativeScenery {
         self.still = None;
         let result = self.submit(timestamp, left, right);
         if result.is_ok() {
+            let stats = self.map.last_frame_stats();
+            self.feedback.submitted(stats.host_frame, timestamp);
             let landmarks = self.landmark_stats();
             self.landmark
                 .allocation
-                .finish(self.map.context(), landmarks, self.pacer.as_mut());
+                .finish(stats.upload_bytes, landmarks, self.pacer.as_mut());
         }
         if (right.is_none() || result.is_err())
             && let Some(slot) = self.right.take()
@@ -96,14 +98,9 @@ impl NativeScenery {
         left: ConformalFrameStamp,
         right: Option<ConformalFrameStamp>,
     ) -> Result<(), MapAdapterError> {
-        if right.is_some_and(|r| {
-            r.instant != left.instant
-                || r.render_body != left.render_body
-                || r.physics_ellipsoid != left.physics_ellipsoid
-        }) {
-            return Err(MapAdapterError::InvalidPose {
-                detail: "stereo eyes require the same simulation instant and body",
-            });
+        validate_pair(&left, right.as_ref())?;
+        if let Some(redraws) = self.feedback.changed_budget() {
+            self.map.set_drape_budget(redraws);
         }
         let _context = self.workers.enter();
         let budget = self.landmark.allocation.budget();
@@ -117,8 +114,9 @@ impl NativeScenery {
                 [Some(&left), right.as_ref()],
             );
         }
+        let reduced = self.scenery_pace() == SceneryPace::Reduced;
         self.drapes
-            .apply(&mut self.map, timestamp, budget, last, shared);
+            .apply(&mut self.map, timestamp, budget, last, shared, reduced);
         let anchor = left.external_view.anchor.position;
         let daylight = self
             .lighting
@@ -167,4 +165,20 @@ impl NativeScenery {
             })
             .map_err(|source| MapAdapterError::MultiView { source })
     }
+}
+
+fn validate_pair(
+    left: &ConformalFrameStamp,
+    right: Option<&ConformalFrameStamp>,
+) -> Result<(), MapAdapterError> {
+    if right.is_some_and(|r| {
+        r.instant != left.instant
+            || r.render_body != left.render_body
+            || r.physics_ellipsoid != left.physics_ellipsoid
+    }) {
+        return Err(MapAdapterError::InvalidPose {
+            detail: "stereo eyes require the same simulation instant and body",
+        });
+    }
+    Ok(())
 }

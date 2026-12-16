@@ -16,7 +16,9 @@ mod regional;
 mod skyline;
 mod stereo;
 mod streets;
+mod timing;
 use earth3d_maplibre as windows;
+pub use timing::SceneryPace;
 
 use super::*;
 use earth3d_publish::library::ArchiveProfile;
@@ -272,6 +274,7 @@ pub struct NativeScenery {
     still: Option<idle::Still>,
     pacer: Option<transport::pacing::Controller>,
     drapes: allocation::Drapes,
+    feedback: timing::Feedback,
     workers: Handle,
     slot: ViewSlotId,
     size: PhysicalSize,

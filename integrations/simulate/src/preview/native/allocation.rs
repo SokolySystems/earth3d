@@ -226,7 +226,7 @@ impl Allocation {
 
     pub(super) fn finish(
         &self,
-        ctx: &MapContext,
+        suffix: u64,
         landmarks: LandmarkStats,
         pacer: Option<&mut crate::transport::pacing::Controller>,
     ) {
@@ -235,7 +235,6 @@ impl Allocation {
             tracker.last = None;
             return;
         };
-        let suffix = ctx.last_frame_stats().upload_bytes;
         let late = suffix
             .saturating_sub(landmarks.upload_bytes)
             .saturating_sub(stats.terrain_warmup_bytes);

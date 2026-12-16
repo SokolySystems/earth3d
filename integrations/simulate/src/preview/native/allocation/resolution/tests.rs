@@ -57,3 +57,35 @@ fn spare_room_and_independent_memory_cancel_the_pressure_sample() {
     }
     assert_eq!(d.edge, 2048);
 }
+
+#[test]
+fn timing_and_memory_share_one_tier_and_recovery_respects_both() {
+    let mut d = Drapes::new(2048);
+    let ms = Duration::from_millis;
+    d.select(ms(0), Some((700, 800, 0)), false);
+    d.select(ms(1), Some((700, 800, 0)), true);
+    assert_eq!(d.edge, 1024);
+    assert_eq!(d.larger.len(), 1);
+    d.select(ms(2), Some((1000, 400, 0)), true);
+    d.select(ms(2002), Some((1000, 400, 0)), true);
+    assert_eq!(d.edge, 1024);
+    d.select(ms(2003), Some((899, 400, 0)), false);
+    d.select(ms(4003), Some((899, 400, 0)), false);
+    assert_eq!(d.edge, 1024);
+    d.select(ms(4004), Some((900, 400, 0)), false);
+    d.select(ms(5004), Some((900, 400, 0)), false);
+    assert_eq!(d.edge, 2048);
+}
+
+#[test]
+fn timing_cap_works_independently_and_releases_without_a_residency_target() {
+    let mut d = Drapes::new(2048);
+    for i in 0..12 {
+        d.select(Duration::from_secs(i), None, true);
+        assert_eq!(d.edge, 1024);
+        assert_eq!(d.larger.len(), 1);
+    }
+    d.select(Duration::from_secs(12), None, false);
+    assert_eq!(d.edge, 2048);
+    assert!(d.larger.is_empty());
+}

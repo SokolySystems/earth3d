@@ -11,16 +11,21 @@ use sim_maplibre::{conformal_stamp_from_vehicle, symmetric_frustum};
 use sim_scenery::{ImageryRaster, TerrariumTile, TileId};
 
 fn host() -> HostGpu {
+    host_for_trace(false)
+}
+
+fn host_for_trace(trace: bool) -> HostGpu {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions::default())
             .await
             .expect("a real GPU");
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .unwrap();
+        let mut descriptor = wgpu::DeviceDescriptor::default();
+        if trace {
+            descriptor.required_features |= adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        }
+        let (device, queue) = adapter.request_device(&descriptor).await.unwrap();
         HostGpu {
             instance,
             adapter,

@@ -14,6 +14,7 @@ pub(super) struct Delivery {
     delivered: u64,
     cache_limit: u32,
     shared: bool,
+    target: Option<Duration>,
     rows: Vec<Value>,
 }
 
@@ -52,6 +53,9 @@ impl Delivery {
             limit,
             end,
             delivered: 0,
+            target: std::env::var("SIMULATE_SCENERY_TARGET_US")
+                .ok()
+                .map(|v| Duration::from_micros(v.parse::<NonZeroU64>().unwrap().get())),
             shared: std::env::var("SIMULATE_SHARED_RESIDENCY").is_ok_and(|v| v == "1"),
             cache_limit: std::env::var("SIMULATE_CITY_CACHE_BYTES")
                 .map(|v| v.parse().unwrap())
@@ -69,6 +73,7 @@ impl Delivery {
     }
 
     pub fn configure(&self, map: &mut NativeScenery) {
+        map.set_scenery_time_budget(self.target);
         if self.shared {
             assert!(map.set_shared_residency(self.cache_limit));
         } else {
@@ -89,7 +94,19 @@ impl Delivery {
         }
     }
 
-    pub fn observe(&mut self, i: u64, map: &NativeScenery, us: u128) {
+    pub fn observe(
+        &mut self,
+        i: u64,
+        map: &mut NativeScenery,
+        submit: Duration,
+        elapsed: Duration,
+    ) {
+        let frame = map.frame_stats();
+        let pace = map.scenery_pace();
+        if self.target.is_some() {
+            assert!(map.report_scenery_time(frame.host_frame, elapsed));
+            assert!(!map.report_scenery_time(frame.host_frame, elapsed));
+        }
         let a = map.city_admission().unwrap();
         self.delivered = self.delivered.saturating_add(a.released_bytes);
         let allowed = u128::from(self.rate.get()) * u128::from(i + 15) / 60;
@@ -103,7 +120,7 @@ impl Delivery {
             .upload_bytes
             .saturating_sub(stats.budget.late_upload_reserve);
         assert!(a.estimated_bytes <= room || (a.oversized && a.released == 1));
-        assert_eq!(map.frame_stats().upload_bytes, stats.upload_bytes);
+        assert_eq!(frame.upload_bytes, stats.upload_bytes);
         assert!(a.cache_bytes <= u64::from(self.cache_limit));
         assert!(a.reused <= a.released);
         let graphics = stats
@@ -148,13 +165,37 @@ impl Delivery {
             "released":a.released_bytes,"waiting":a.waiting,"limited":a.rate_limited,
             "promoted":a.promoted,"cancelled":a.cancelled,"upload":stats.upload_bytes,
             "overage":stats.upload_overage,"resident":stats.resident_bytes,
-            "render_wait_us":us,"drape_edge":stats.pools.drape_edge,
+            "submit_us":submit.as_micros(), "poll_us":(elapsed-submit).as_micros(),
+            "stages_us":frame.cpu().as_micros(),"gpu_last_us":frame.gpu.map(|d|d.as_micros()),
+            "draws":frame.draws,"redraws":frame.drape_redraws,"prefetch":frame.prefetch_drapes,
+            "pace":format!("{pace:?}"),"host_frame":frame.host_frame,
+            "render_wait_us":elapsed.as_micros(),"drape_edge":stats.pools.drape_edge,
             "imagery":stats.pools.imagery,"resident_overage":stats.resident_overage
         }));
     }
 
+    pub fn export_trace(&self, map: &mut NativeScenery, out: &std::path::Path, enabled: bool) {
+        let Some(trace) = map.take_frame_trace() else {
+            assert!(!enabled);
+            return;
+        };
+        assert!(enabled);
+        assert_eq!(trace.frames.len(), self.rows.len());
+        for (frame, row) in trace.frames.iter().zip(&self.rows) {
+            assert_eq!(frame.frame, row["host_frame"].as_u64().unwrap());
+        }
+        assert!(map.take_frame_trace().unwrap().frames.is_empty());
+        map.set_frame_trace_capacity(0);
+        assert!(map.take_frame_trace().is_none());
+        std::fs::write(
+            out.join("maplibre.json"),
+            serde_json::to_vec(&trace).unwrap(),
+        )
+        .unwrap();
+    }
+
     pub fn report(&self) -> Value {
-        json!({"bytes_per_second":self.rate,"flight_frames":self.flight_frames,
+        json!({"target_us":self.target.map(|d|d.as_micros()),"bytes_per_second":self.rate,"flight_frames":self.flight_frames,
             "resident_limit":self.limit.resident_bytes,"adaptive_drapes":self.limit.adaptive_drapes,
             "shared":self.shared,"cache_limit":self.cache_limit,"delivered":self.delivered,"frames":self.rows})
     }

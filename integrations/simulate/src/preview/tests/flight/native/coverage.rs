@@ -217,15 +217,17 @@ fn fly(
         } else {
             map.render(time, left).unwrap();
         }
+        let submit = start.elapsed();
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        let us = start.elapsed().as_micros();
+        let elapsed = start.elapsed();
+        let us = elapsed.as_micros();
         if i < delivery.flight_frames {
             times.push(us);
             max_upload = max_upload.max(map.frame_stats().upload_bytes);
         }
-        delivery.observe(i, map, us);
+        delivery.observe(i, map, submit, elapsed);
         let world = map.draw_world();
         let frame = audit::finish(world).unwrap();
         assert_eq!(frame.targets.len(), histories.len());
@@ -289,7 +291,8 @@ fn mesh_flight() {
     .unwrap();
     let (scene, _) = benchmark_ground(&region);
     let db = Archive::read_blocking(&region, &scene);
-    let gpu = host();
+    let trace = std::env::var("SIMULATE_MESH_TRACE").is_ok_and(|v| v == "1");
+    let gpu = host_for_trace(trace);
     let workers = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -321,11 +324,15 @@ fn mesh_flight() {
     assert_eq!(map.format(), BuildingFormat::Mlt);
     assert_eq!(map.building_zoom_range(), Some((15, 16)));
     delivery.configure(&mut map);
+    if trace {
+        map.set_frame_trace_capacity(delivery.end() as usize);
+    }
     let stereo = !std::env::var("SIMULATE_MESH_STEREO").is_ok_and(|v| v == "0");
     let phase = if stereo { Phase::Night } else { Phase::Cold };
     map.set_daylight(&phase.sky_at(base.0[0], base.0[1]))
         .unwrap();
     let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo, &mut delivery);
+    delivery.export_trace(&mut map, &out, trace);
     let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
         "delivery":delivery.report(),"buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(|h| h.report(delivery.flight_frames)).collect::<Vec<_>>()});
     std::fs::write(
