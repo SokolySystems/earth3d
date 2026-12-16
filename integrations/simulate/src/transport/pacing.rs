@@ -75,6 +75,7 @@ struct Request {
     tile: Option<(u8, u32, u32)>,
     length: u64,
     fifo_at: Duration,
+    yielded_to_coverage: bool,
     order: usize,
     priority: (u16, u64),
     bytes: u64,
@@ -157,6 +158,7 @@ impl Gate<'_> {
                 tile: TILE.try_with(|t| *t).ok(),
                 length: range.length,
                 fifo_at: Duration::ZERO,
+                yielded_to_coverage: false,
                 order: 0,
                 priority: (0, 0),
             })
@@ -298,6 +300,16 @@ impl Controller {
                 && self.queue.iter().any(|other| other.order < request.order)
             {
                 stats.promoted = stats.promoted.wrapping_add(1);
+            }
+            // Charge the exception only when bytes actually leave the queue.
+            // Credit stalls, recovery frames and cancellations cost no turn.
+            if self.stream.policy.prioritize_view
+                && self.multilevel
+                && now < request.fifo_at
+                && let Some(head) = self.queue.front_mut()
+                && now >= head.fifo_at
+            {
+                head.yielded_to_coverage = true;
             }
             self.stream.spend(request.length);
             stats.released_bytes = stats.released_bytes.saturating_add(request.length);

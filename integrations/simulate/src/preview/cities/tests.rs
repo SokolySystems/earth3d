@@ -217,3 +217,91 @@ fn adjacent_levels_only_serve_coordinates_inside_their_own_window() {
     }
     assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn overscan_cannot_cut_in_front_of_aged_detail() {
+    check_aged_detail(false);
+}
+
+#[test]
+fn aged_detail_yields_to_one_visible_coarser_read_only_on_admission() {
+    check_aged_detail(true);
+}
+
+fn check_aged_detail(visible: bool) {
+    use crate::{
+        CityStreaming, SceneryBudget,
+        transport::pacing::{Controller, TILE},
+    };
+    use maplibre::io::source_client::ByteRange;
+    use std::task::{Context, Poll, Waker};
+    let mut cx = Context::from_waker(Waker::noop());
+    let budget = SceneryBudget {
+        resident_bytes: u64::MAX,
+        reserved_bytes: 0,
+        upload_bytes: 384,
+        late_upload_reserve: 64,
+        adaptive_drapes: false,
+    };
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
+    c.configure(CityStreaming {
+        prioritize_view: true,
+        bytes_per_second: std::num::NonZeroU64::new(4),
+    });
+    let eye = crate::preview::tests::midtown_eye();
+    let step = |c: &mut Controller, ms, overage| {
+        c.advance(
+            Some(budget),
+            overage,
+            Duration::from_millis(ms),
+            [None, Some(&eye)],
+        );
+    };
+    let gate = s.gate(BuildingFormat::Mlt, 100..200);
+    let read = |lon, lat, z, offset, length| {
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
+        Box::pin(TILE.scope((z, x, y), gate.wait(ByteRange { offset, length })))
+    };
+    step(&mut c, 0, 0);
+    let mut detail = read(-73.988, 40.755, 16, 100, 4);
+    assert!(detail.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 0, 0);
+
+    if !visible {
+        let mut away = read(-74.1, 40.6, 15, 104, 4);
+        assert!(away.as_mut().poll(&mut cx).is_pending());
+        step(&mut c, 1000, 0);
+        assert!(matches!(detail.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+        assert!(away.as_mut().poll(&mut cx).is_pending());
+        return;
+    }
+
+    // The detail now fits and has aged out of view sorting. A cancelled
+    // coarse read must not use the single chance to protect the skyline.
+    let mut cancelled = read(-73.988, 40.755, 15, 104, 6);
+    assert!(cancelled.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 1000, 0);
+    assert!(c.last.rate_limited);
+    assert_eq!(c.last.released, 0);
+    drop(cancelled);
+    let mut parent = read(-73.988, 40.755, 15, 110, 5);
+    assert!(parent.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 1000, 1);
+    assert!(c.last.recovery);
+    assert_eq!(c.last.cancelled, 1);
+    step(&mut c, 1000, 0);
+    assert!(matches!(parent.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+    assert!(detail.as_mut().poll(&mut cx).is_pending());
+    assert_eq!((c.last.promoted, c.last.released_bytes), (1, 5));
+
+    let mut more = read(-73.982, 40.761, 15, 115, 4);
+    assert!(more.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 1500, 0);
+    step(&mut c, 2000, 0);
+    assert!(matches!(detail.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+    assert!(more.as_mut().poll(&mut cx).is_pending());
+    assert_eq!((c.last.promoted, c.last.released_bytes), (0, 4));
+    step(&mut c, 3000, 0);
+    assert!(matches!(more.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+}

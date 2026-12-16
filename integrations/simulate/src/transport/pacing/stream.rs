@@ -17,6 +17,8 @@ pub struct CityStreaming {
     /// use screen coverage and restore arrival priority after one second.
     /// Multi-level sources favor visible parents and sample ground coverage.
     /// Their priority window scales with queued bytes from one to eight seconds.
+    /// At the head of the queue, an aged detail may yield once to new
+    /// visible coverage at a coarser zoom.
     pub prioritize_view: bool,
 }
 
@@ -186,4 +188,26 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>, m
         };
     }
     queue.sort_unstable_by_key(|r| (r.priority, r.order));
+    if multilevel {
+        prefer_coverage(queue, now);
+    }
+}
+
+// During a turn, detail from the departing view can age into a whole
+// FIFO burst just as the next skyline enters the frustum. Let the best
+// fresh coarse request through once, then pay the oldest request in full.
+fn prefer_coverage(queue: &mut [Request], now: Duration) {
+    let Some(head) = queue.first() else { return };
+    let Some((level, _, _)) = head.tile else {
+        return;
+    };
+    if head.yielded_to_coverage || now < head.fifo_at {
+        return;
+    }
+    let candidate = queue.iter().position(|r| {
+        now < r.fifo_at && r.priority.0 != u16::MAX && r.tile.is_some_and(|(z, _, _)| z < level)
+    });
+    if let Some(prefix) = candidate.and_then(|index| queue.get_mut(..=index)) {
+        prefix.rotate_right(1);
+    }
 }
