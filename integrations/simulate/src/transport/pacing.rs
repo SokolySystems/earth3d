@@ -41,7 +41,7 @@ pub struct CityAdmission {
     pub cancelled: usize,
     /// Requests released ahead of older queued work.
     pub promoted: usize,
-    /// An intact tile is waiting for more compressed-byte credit.
+    /// A tile needs more credit or is protecting an upcoming skyline read.
     pub rate_limited: bool,
     /// Estimated expanded payload for those requests.
     pub estimated_bytes: u64,
@@ -211,6 +211,7 @@ pub(crate) struct Controller {
     queue: VecDeque<Request>,
     multilevel: bool,
     started: bool,
+    pub(crate) reserve_skyline: bool,
     stream: stream::Stream,
     cache: cache::Cache,
     pub(crate) last: CityAdmission,
@@ -231,6 +232,7 @@ impl Controller {
                 queue: VecDeque::new(),
                 multilevel: false,
                 started: false,
+                reserve_skyline: false,
                 stream: stream::Stream::default(),
                 cache: cache::Cache::default(),
                 last: CityAdmission::default(),
@@ -372,7 +374,13 @@ impl Controller {
                 continue;
             }
             let hit = self.cache.hit(&request);
-            stats.rate_limited = hit.is_none() && !self.stream.fits(request.length);
+            stats.rate_limited = hit.is_none()
+                && (!self.stream.fits(request.length)
+                    || (self.reserve_skyline
+                        && self.multilevel
+                        && self
+                            .stream
+                            .hold_for_skyline(&request, &self.queue, &self.cache, now)));
             let oversized = request.bytes > room;
             if prior > 0 && request.bytes > room.saturating_sub(prior) {
                 stats.spacing = true;

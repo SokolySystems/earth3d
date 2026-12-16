@@ -6,7 +6,7 @@ fn poll<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
-fn limit() -> Option<SceneryBudget> {
+pub(super) fn limit() -> Option<SceneryBudget> {
     Some(SceneryBudget {
         resident_bytes: u64::MAX,
         reserved_bytes: 0,
@@ -334,4 +334,102 @@ fn no_neighbour_is_pulled_into_an_earlier_frame() {
         }))
     ));
     assert_eq!((c.last.released_bytes, c.last.waiting), (4, 0));
+}
+
+#[test]
+fn a_turn_leaves_one_burst_of_slack_for_an_earlier_skyline() {
+    let eye = crate::preview::tests::midtown_eye();
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.988, 40.755, 16);
+    let (u, v) = earth3d_core::lon_lat_to_tile_xy(-74.1, 40.6, 15);
+    for (archive, length, cancel, enabled) in [
+        ("mesh", 51, false, false),
+        ("mesh", 50, false, true),
+        ("mesh", 51, false, true),
+        ("mesh", 51, true, true),
+        ("neighbor", 51, false, true),
+    ] {
+        let (controller, s) = Controller::new();
+        let mut c = controller.with_levels(Some((15, 16)));
+        if enabled {
+            c.reserve_skyline = true;
+        }
+        c.configure(CityStreaming {
+            prioritize_view: true,
+            bytes_per_second: std::num::NonZeroU64::new(100),
+        });
+        let step = |c: &mut Controller, ms| {
+            c.advance(None, 0, Duration::from_millis(ms), [None, Some(&eye)]);
+        };
+        let gate = s.gate(BuildingFormat::Mlt, 100..300);
+        step(&mut c, 0);
+        let mut parent = Box::pin(TILE.scope((15, u, v), gate.admit(payload(100), "mesh", 0)));
+        assert!(poll(parent.as_mut()).is_pending());
+        step(&mut c, 0);
+        let range = ByteRange {
+            offset: 200,
+            length,
+        };
+        let mut detail = Box::pin(TILE.scope((16, x, y), gate.admit(range, archive, 0)));
+        assert!(poll(detail.as_mut()).is_pending());
+        // At 500 ms, 75 B are available and another 50 B will accrue before
+        // FIFO. Spending 50 B puts the 100 B parent exactly one burst behind.
+        step(&mut c, 500);
+        if !enabled || length == 50 || archive == "neighbor" {
+            assert!(matches!(poll(detail.as_mut()), Poll::Ready(Ok(_))));
+            assert_eq!(c.last.released_bytes, length);
+            continue;
+        }
+        assert!(c.last.rate_limited && poll(detail.as_mut()).is_pending());
+        assert_eq!(c.last.released_bytes, 0);
+        if cancel {
+            drop(parent);
+            step(&mut c, 500);
+            assert_eq!(c.last.cancelled, 1);
+        } else {
+            step(&mut c, 1000);
+            assert!(matches!(poll(parent.as_mut()), Poll::Ready(Ok(_))));
+            assert_eq!(c.last.released_bytes, 100);
+            assert!(poll(detail.as_mut()).is_pending());
+            step(&mut c, 1510);
+        }
+        assert!(matches!(poll(detail.as_mut()), Poll::Ready(Ok(_))));
+        assert_eq!(c.last.released_bytes, 51);
+    }
+}
+
+#[test]
+fn a_large_parent_cannot_freeze_detail_for_its_whole_wait_window() {
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
+    c.reserve_skyline = true;
+    c.configure(CityStreaming {
+        prioritize_view: true,
+        bytes_per_second: std::num::NonZeroU64::new(100),
+    });
+    let eye = crate::preview::tests::midtown_eye();
+    let step = |c: &mut Controller, ms| {
+        c.advance(None, 0, Duration::from_millis(ms), [Some(&eye), None]);
+    };
+    let gate = s.gate(BuildingFormat::Mlt, 100..600);
+    let read = |z, lon, lat, offset, length| {
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
+        Box::pin(TILE.scope((z, x, y), gate.wait(ByteRange { offset, length })))
+    };
+    step(&mut c, 0);
+    let mut parent = read(15, -74.1, 40.6, 100, 250);
+    assert!(poll(parent.as_mut()).is_pending());
+    step(&mut c, 0);
+    // The parent enters FIFO at 2.5 s. Until the final second the entire
+    // balance is available for an in-view child.
+    let mut detail = read(16, -73.988, 40.755, 350, 75);
+    assert!(poll(detail.as_mut()).is_pending());
+    step(&mut c, 500);
+    assert!(matches!(poll(detail.as_mut()), Poll::Ready(Ok(()))));
+    let mut next = read(16, -73.982, 40.761, 425, 100);
+    assert!(poll(next.as_mut()).is_pending());
+    step(&mut c, 1500);
+    assert!(c.last.rate_limited && poll(next.as_mut()).is_pending());
+    drop(parent);
+    step(&mut c, 1500);
+    assert!(matches!(poll(next.as_mut()), Poll::Ready(Ok(()))));
 }

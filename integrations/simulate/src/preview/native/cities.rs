@@ -149,6 +149,22 @@ impl NativeScenery {
         true
     }
 
+    /// Protect queued skyline reads during turns on a rate-limited route
+    /// with view priority. Off by default. Returns false without a scheduler.
+    ///
+    /// In the last second before an offscreen parent enters FIFO order,
+    /// delay newer detail from its archive if it would push the parent more
+    /// than one burst past its deadline. This can trade nearby facade detail
+    /// for earlier skyline coverage. No extra requests or credit are issued.
+    pub fn set_city_skyline_reserve(&mut self, enabled: bool) -> bool {
+        let Some(pacer) = self.pacer.as_mut() else {
+            return false;
+        };
+        pacer.reserve_skyline = enabled;
+        self.still = None;
+        true
+    }
+
     /// Opt into a flight-local CPU cache of compressed building and street
     /// tiles. Only signed layers with the cache grant participate. Both eyes
     /// and all regions share the payload limit and at most 256 entries.

@@ -116,8 +116,11 @@ impl History {
         }));
     }
 
-    fn coverage(&self, frames: u64) -> Option<f64> {
+    // Use the same eligible anchors for both means so a coarse fallback
+    // cannot hide an entire flight spent waiting for detail.
+    fn coverage(&self, frames: u64) -> Option<(f64, f64)> {
         let mut sum = 0.;
+        let mut detail = 0.;
         let mut samples = 0_u64;
         for row in self.rows.iter().take(frames as usize) {
             let count = |key: &str| row[key].as_u64().unwrap();
@@ -125,10 +128,11 @@ impl History {
             let total = drawn + count("waiting") + count("missing");
             if total > 0 {
                 sum += drawn as f64 / total as f64;
+                detail += count("children") as f64 / total as f64;
                 samples = samples.wrapping_add(1);
             }
         }
-        (samples > 0).then(|| sum / samples as f64)
+        (samples > 0).then(|| (sum / samples as f64, detail / samples as f64))
     }
 
     fn report(&self, flight_frames: u64) -> Value {
@@ -141,11 +145,14 @@ impl History {
             .position(|row| {
                 row["parents"].as_u64().unwrap() + row["children"].as_u64().unwrap() > 0
             });
+        let (visible, detail) = self
+            .coverage(flight_frames)
+            .expect("flight never saw the signed city");
         json!({"up":self.upgrades,"down":self.downgrades,"mixed":self.mixed,"gaps":self.gaps,
             "first_visible_frame":first,
-            "initial_hold_coverage":self.coverage(HOLD.min(flight_frames)),
-            "first_lap_coverage":self.coverage(FRAMES.min(flight_frames)),
-            "flight_mean_anchor_coverage":self.coverage(flight_frames).expect("flight never saw the signed city"),
+            "initial_hold_coverage":self.coverage(HOLD.min(flight_frames)).map(|(mean, _)| mean),
+            "first_lap_coverage":self.coverage(FRAMES.min(flight_frames)).map(|(mean, _)| mean),
+            "flight_mean_anchor_coverage":visible, "flight_mean_detail_coverage":detail,
             "frames":self.rows})
     }
 

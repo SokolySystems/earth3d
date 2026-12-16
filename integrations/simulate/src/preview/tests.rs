@@ -89,7 +89,7 @@ fn absent_subscription_fails_before_creating_a_map() {
     ));
 }
 
-pub(super) fn midtown_eye() -> ConformalFrameStamp {
+pub(crate) fn midtown_eye() -> ConformalFrameStamp {
     let (lat, lon) = (40.746_f64, -73.994_f64);
     let undulation = egm96_undulation_m(lat.to_radians(), lon.to_radians());
     let geo = Geodetic::from_degrees(lat, lon, 245.0 + undulation);

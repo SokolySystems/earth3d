@@ -14,6 +14,7 @@ pub(super) struct Delivery {
     delivered: u64,
     cache_limit: u32,
     shared: bool,
+    reserve_skyline: bool,
     target: Option<Duration>,
     rows: Vec<Value>,
 }
@@ -56,6 +57,7 @@ impl Delivery {
             target: std::env::var("SIMULATE_SCENERY_TARGET_US")
                 .ok()
                 .map(|v| Duration::from_micros(v.parse::<NonZeroU64>().unwrap().get())),
+            reserve_skyline: std::env::var("SIMULATE_SKYLINE_RESERVE").is_ok_and(|v| v == "1"),
             shared: std::env::var("SIMULATE_SHARED_RESIDENCY").is_ok_and(|v| v == "1"),
             cache_limit: std::env::var("SIMULATE_CITY_CACHE_BYTES")
                 .map(|v| v.parse().unwrap())
@@ -79,6 +81,7 @@ impl Delivery {
         } else {
             assert!(map.set_city_cache_bytes(self.cache_limit));
         }
+        assert!(map.set_city_skyline_reserve(self.reserve_skyline));
         assert!(map.set_city_streaming(CityStreaming {
             prioritize_view: true,
             bytes_per_second: Some(self.rate)
@@ -197,6 +200,6 @@ impl Delivery {
     pub fn report(&self) -> Value {
         json!({"target_us":self.target.map(|d|d.as_micros()),"bytes_per_second":self.rate,"flight_frames":self.flight_frames,
             "resident_limit":self.limit.resident_bytes,"adaptive_drapes":self.limit.adaptive_drapes,
-            "shared":self.shared,"cache_limit":self.cache_limit,"delivered":self.delivered,"frames":self.rows})
+            "reserve_skyline":self.reserve_skyline, "shared":self.shared,"cache_limit":self.cache_limit,"delivered":self.delivered,"frames":self.rows})
     }
 }

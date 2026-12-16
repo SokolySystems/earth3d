@@ -228,3 +228,44 @@ fn headers_and_payloads_larger_than_the_cache_bypass_storage() {
     assert_eq!(c.last.cache_bytes, 0);
     assert_eq!(c.last.metadata_bytes, 16);
 }
+
+#[test]
+fn a_cached_skyline_needs_no_reserve_for_a_turn() {
+    use crate::transport::pacing::TILE;
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
+    c.reserve_skyline = true;
+    let (_dir, source, at) = open(&s, &["offline", "cache"]);
+    let eye = crate::preview::tests::midtown_eye();
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.988, 40.755, 16);
+    let (u, v) = earth3d_core::lon_lat_to_tile_xy(-74.1, 40.6, 15);
+    c.resize_cache(128);
+    step(&mut c);
+    runtime().block_on(async {
+        let bytes = read(&mut c, &source, at, 64).await;
+        c.configure(crate::CityStreaming {
+            prioritize_view: true,
+            bytes_per_second: std::num::NonZeroU64::new(64),
+        });
+        let read_range =
+            |offset, length| source.fetch_range(&source.archive, ByteRange { offset, length });
+        let mut parent = Box::pin(TILE.scope((15, u, v), read_range(at, 64)));
+        assert!(poll(parent.as_mut()).is_pending());
+        // Use the normal recovery frame to keep a cache hit queued while
+        // the finer read enters view.
+        c.advance(
+            super::super::tests::limit(),
+            1,
+            Duration::ZERO,
+            [Some(&eye), None],
+        );
+        assert!(c.last.recovery);
+        let mut detail = Box::pin(TILE.scope((16, x, y), read_range(at + 64, 33)));
+        assert!(poll(detail.as_mut()).is_pending());
+        c.advance(None, 0, Duration::from_millis(500), [Some(&eye), None]);
+        assert_eq!((c.last.released_bytes, c.last.reused_bytes), (33, 64));
+        assert_eq!(parent.await.unwrap(), bytes);
+        assert_eq!(detail.await.unwrap().len(), 33);
+        assert_eq!(source.budget.stats().reads, 2);
+    });
+}

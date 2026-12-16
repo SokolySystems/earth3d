@@ -87,6 +87,13 @@ impl Cache {
         })
     }
 
+    // Checking future bandwidth demand must not move an entry in the LRU.
+    pub(super) fn ready(&self, request: &Request) -> bool {
+        self.position(request)
+            .and_then(|index| self.entries.get(index))
+            .is_some_and(|entry| entry.slot.data().is_some())
+    }
+
     pub(super) fn hit(&mut self, request: &Request) -> Option<Arc<Slot>> {
         let index = self.position(request)?;
         self.entries.get(index)?.slot.data()?;

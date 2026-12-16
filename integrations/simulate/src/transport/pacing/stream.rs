@@ -1,10 +1,10 @@
 //! One compressed-byte allowance for the whole route, shared by both eyes.
-use super::Request;
-use earth3d_core::vector_layer::SKYLINE_ZOOM;
+use super::{Request, cache::Cache};
+use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ZOOM};
 use glam::{DMat4, DVec2};
 use sim_geo::Geodetic;
 use sim_maplibre::{ConformalFrameStamp, clip_from_anchor_enu, local_enu_from_geodetic};
-use std::{num::NonZeroU64, time::Duration};
+use std::{collections::VecDeque, num::NonZeroU64, time::Duration};
 
 /// Optional scheduling for native route archives. Applies to buildings and
 /// lighting in the same payload. Headers, directories and ground bypass it.
@@ -110,6 +110,46 @@ impl Stream {
         if let Some(prefix) = candidate.and_then(|i| queue.get_mut(..=i)) {
             prefix.rotate_right(1);
         }
+    }
+
+    // In a turn, parents can briefly leave both eyes. A burst of fine
+    // reads can drain their credit just before they return to view. Leave
+    // one burst of slack so nearby detail still makes progress. Protect
+    // only the largest shortfall, never the sum of all offscreen requests.
+    pub(super) fn hold_for_skyline(
+        &self,
+        request: &Request,
+        queue: &VecDeque<Request>,
+        cache: &Cache,
+        now: Duration,
+    ) -> bool {
+        let Some(rate) = self.policy.bytes_per_second else {
+            return false;
+        };
+        if !self.policy.prioritize_view
+            || now >= request.fifo_at
+            || request.priority.0 == u16::MAX
+            || !matches!(request.tile, Some((DETAIL_ZOOM, _, _)))
+        {
+            return false;
+        }
+        let rate = u128::from(rate.get());
+        let residual = self
+            .credit
+            .saturating_sub(u128::from(request.length) * UNIT);
+        queue.iter().any(|r| {
+            let until_due = r.fifo_at.saturating_sub(now);
+            if r.priority.0 != u16::MAX
+                || !matches!(r.tile, Some((SKYLINE_ZOOM, _, _)))
+                || r.fifo_at >= request.fifo_at
+                || until_due > Duration::from_secs(1)
+                || r.archive != request.archive
+            {
+                return false;
+            }
+            let available = residual + rate * (until_due.as_nanos() + UNIT / 4);
+            available < u128::from(r.length) * UNIT && !r.ready.is_closed() && !cache.ready(r)
+        })
     }
 
     pub fn spend(&mut self, bytes: u64) {

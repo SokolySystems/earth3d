@@ -36,7 +36,7 @@ pub use native::{
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Failures opening a signed local vector subscription or creating its view.
 #[derive(Debug, thiserror::Error)]
