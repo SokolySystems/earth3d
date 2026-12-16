@@ -118,7 +118,9 @@ try {
   });
   await page.route("**/*", serve);
   await page.addInitScript(installFrameTimer);
-  await page.goto(origin + "/?tileset=/data/helsinki-port/3dtiles/tileset.json&mesh=off");
+  const url = origin + "/?tileset=/data/helsinki-port/3dtiles/tileset.json";
+  const lighting = page.getByRole("combobox", { name: "Lighting" });
+  const mesh = page.getByRole("button", { name: "Photomesh" });
   const stats = page.locator("#stats-text");
   async function stage(name, text) {
     await page.waitForFunction((s) => {
@@ -131,9 +133,22 @@ try {
     report.stages[name] = { status, ...timing };
     pngs[name] = (await page.screenshot({ path: join(output, name + ".png") })).toString("base64");
   }
-  await stage("disabled", "generated fallback");
+  // The user's preference can be on while the daylight layer is paused.
+  await page.goto(url + "&lighting=night");
+  await stage("coldNight", "generated fallback");
+  assert.equal(await lighting.inputValue(), "night");
+  assert(await mesh.isDisabled());
   assert.equal(report.rootRequests, 0);
-  await page.getByRole("button", { name: "Photomesh" }).click();
+  await page.goto(url + "&mesh=off");
+  await stage("disabled", "generated fallback");
+  await lighting.selectOption("dusk");
+  await stage("dusk", "generated fallback");
+  assert(await mesh.isDisabled());
+  await lighting.selectOption("day");
+  await stage("stillOff", "generated fallback");
+  assert.equal(await mesh.getAttribute("aria-pressed"), "false");
+  assert.equal(report.rootRequests, 0);
+  await mesh.click();
   await stage("missing", "1 failed");
   outage = "east";
   await page.getByRole("button", { name: "Retry mesh" }).click();
@@ -141,10 +156,18 @@ try {
   outage = "none";
   await page.getByRole("button", { name: "Retry mesh" }).click();
   await stage("full", detailed ? "16 tiles" : "2 tiles");
-  await page.getByRole("button", { name: "Photomesh" }).click();
+  await mesh.click();
   await stage("off", "generated fallback");
-  await page.getByRole("button", { name: "Photomesh" }).click();
+  await mesh.click();
   await stage("restore", detailed ? "16 tiles" : "2 tiles");
+  const requests = report.requests.length;
+  await lighting.selectOption("night");
+  await stage("night", "generated fallback");
+  assert(await mesh.isDisabled());
+  await lighting.selectOption("day");
+  await stage("morning", detailed ? "16 tiles" : "2 tiles");
+  assert.equal(await mesh.getAttribute("aria-pressed"), "true");
+  assert.equal(report.requests.length, requests);
   assert.deepEqual(errors, []);
   assert.equal(report.rootRequests, 2);
   assert.equal(terrainReads.size, elevation.size);
@@ -153,6 +176,7 @@ try {
     const attempts = report.requests.filter(([path]) => url.endsWith(path));
     assert.deepEqual(attempts.map(([, status]) => status), eastern(url) ? [503, 200] : [200]);
   }
+  await page.goto("about:blank");
   // The HUD and animated water must not count as evidence of building replacement.
   report.pixels = await page.evaluate(async (pngs) => {
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -175,6 +199,18 @@ try {
       }
       return changed;
     };
+    function lighting(name, [x, y, w, h]) {
+      let signal = 0, warm = 0;
+      for (let row = y; row < y + h; row++) {
+        for (let col = x; col < x + w; col++) {
+          const p = 4 * (960 * row + col);
+          const r = frames[name][p], g = frames[name][p+1], b = frames[name][p+2];
+          signal += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          if (r > 105 && r > b + 32 && g > b + 12) warm++;
+        }
+      }
+      return { signal: signal / (w * h), warm };
+    }
     const west = [230, 280, 265, 145], east = [505, 155, 93, 46];
     return Object.fromEntries(Object.entries({ west, east }).map(([key, box]) => [key, {
       area: box[2] * box[3],
@@ -183,6 +219,9 @@ try {
       boot: count("disabled", "missing", ...box),
       drift: count("missing", "off", ...box),
       restored: count("full", "restore", ...box),
+      morning: count("full", "morning", ...box),
+      night: count("night", "coldNight", ...box),
+      lighting: ["disabled", "dusk", "night"].map((name) => lighting(name, box)),
     }]));
   }, pngs);
   console.log(report.pixels);
@@ -192,11 +231,26 @@ try {
     assert(region.boot < 0.02 * region.area);
     assert(region.drift < 0.02 * region.area);
     assert(region.restored < 0.02 * region.area);
+    assert(region.morning < 0.02 * region.area);
+    assert(region.night < 0.02 * region.area);
+    const [day, dusk, night] = region.lighting;
+    assert(day.signal > dusk.signal && dusk.signal > night.signal);
+    assert(night.warm > 0.01 * region.area);
   }
   assert(west.first > 0.5 * west.area && west.retry < 0.02 * west.area);
   assert(east.first < 0.2 * east.area && east.retry > 0.5 * east.area);
 
-  writeFileSync(join(output, "survey.json"), JSON.stringify(report, null, 2));
+  const mixed = structuredClone(report);
+  // Without compatible generated terrain, pausing the mesh would remove the ground.
+  source.generated_fallback = false;
+  await page.goto(url + "&lighting=night");
+  await stage("meshOnly", detailed ? "16 tiles" : "2 tiles");
+  assert.equal(await lighting.count(), 0);
+  assert.equal(await mesh.count(), 0);
+  assert.deepEqual(errors, []);
+  mixed.meshOnly = report.stages.meshOnly;
+  await page.context().close();
+  writeFileSync(join(output, "survey.json"), JSON.stringify(mixed, null, 2));
 } finally {
   await browser.close();
 }

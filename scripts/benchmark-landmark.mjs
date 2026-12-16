@@ -102,6 +102,7 @@ async function city(page, site) {
   manifest.viewer.imagery = [];
   const base = manifest.viewer.city_model;
   const requests = [];
+  let unlit = false;
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -112,7 +113,11 @@ async function city(page, site) {
     if (url.origin !== origin) return route.fallback();
     if (path === "/") return route.fulfill({ body: viewer, contentType: "text/html" });
     if (path === region + "manifest.json") return route.fulfill({ json: manifest });
-    if (/^\/(tiles|baked)\/tileset\.json$/.test(path)) return route.fulfill({ path: join(root, path) });
+    if (/^\/(tiles|baked)\/tileset\.json$/.test(path)) {
+      const doc = JSON.parse(readFileSync(join(root, path)));
+      if (unlit) delete doc.root.extras;
+      return route.fulfill({ json: doc });
+    }
     if (/^\/(tiles|baked)\//.test(path)) requests.push(path);
     if (path.startsWith(region + "3dtiles/") && !path.includes("..")) {
       return route.fulfill({ path: join(site, path) });
@@ -124,11 +129,12 @@ async function city(page, site) {
   const near = "24.96015,60.16643,60";
   for (const [name, profile, camera] of [
     ["coarse", "tiles", "24.947,60.165,105"], ["baseline", null, near],
-    ["fine", "tiles", near], ["baked", "baked", near],
+    ["unlit", "tiles", near], ["fine", "tiles", near], ["baked", "baked", near],
   ]) {
     const prefix = "/" + profile + "/";
-    manifest.viewer.city_model = profile
-      ? [...base, { role: "landmark", tileset: prefix + "tileset.json", error_scale: 4 }] : base;
+    const hint = { role: "landmark", tileset: prefix + "tileset.json", error_scale: 4 };
+    unlit = name === "unlit";
+    manifest.viewer.city_model = profile ? [...base, hint] : base;
     const shown = profile ? "City model: 1 tile " : "City model: 0 tiles ";
     requests.length = 0;
     await page.goto(origin + "/?tileset=" + region + "3dtiles/tileset.json&mesh=off&camera=" +
@@ -149,7 +155,46 @@ async function city(page, site) {
     assert(!status.includes("failed"));
     report.city[name] = { requests: requests.slice(), ...timing };
     await page.screenshot({ path: join(root, "city-" + name + ".png") });
+    await page.getByRole("combobox", { name: "Lighting" }).selectOption("night");
+    report.city[name].night = await page.evaluate(() => window.measureCity());
+    assert.deepEqual(requests, report.city[name].requests);
+    assert((await page.locator("#stats-text").textContent()).includes(shown));
+    await page.screenshot({ path: join(root, "night-" + name + ".png") });
   }
+  await page.goto("about:blank");
+  // Crop to the wheel in the near view, excluding the HUD and moving water.
+  const shots = ["city-unlit", "city-fine", "night-unlit", "night-fine", "night-baked"];
+  const images = Object.fromEntries(shots.map((name) => [name, readFileSync(join(root, name + ".png"), "base64")]));
+  report.emission = await page.evaluate(async (images) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 380;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    async function sample(name) {
+      const image = new Image();
+      image.src = "data:image/png;base64," + images[name];
+      await image.decode();
+      ctx.drawImage(image, -550, -215);
+      return ctx.getImageData(0, 0, 400, 380).data;
+    }
+    async function changed(first, second) {
+      const a = await sample(first), b = await sample(second);
+      let n = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.abs(a[i] - b[i]) > 32 || Math.abs(a[i+1] - b[i+1]) > 32 || Math.abs(a[i+2] - b[i+2]) > 32) n++;
+      }
+      return n;
+    }
+    return {
+      day: await changed("city-unlit", "city-fine"),
+      night: await changed("night-unlit", "night-fine"),
+      baked: await changed("night-baked", "night-fine"),
+    };
+  }, images);
+  console.log("Landmark lighting", report.emission);
+  assert(report.emission.day < 500);
+  assert(report.emission.night > 5000);
+  assert(report.emission.baked < report.emission.night / 10);
 }
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -194,6 +239,7 @@ try {
   assert(report.assets["tiles/fine.glb"].gzip < report.assets["sources/fine.glb"].gzip);
   if (process.argv[3]) await city(page, resolve(process.argv[3]));
   assert.deepEqual(errors, []);
+  await page.context().close();
   writeFileSync(join(root, "measurements.json"), JSON.stringify(report, null, 2));
 } finally {
   await browser.close();

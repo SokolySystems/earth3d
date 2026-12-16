@@ -46,6 +46,7 @@
       gap: 6px;
       margin-bottom: 8px;
     }
+    .presets select,
     .presets button {
       appearance: none;
       border: 1px solid rgba(255, 255, 255, 0.18);
@@ -58,7 +59,9 @@
       cursor: pointer;
       transition: background 0.15s ease, border-color 0.15s ease;
     }
-    .presets button:hover {
+    .presets select { appearance: auto; color-scheme: dark; }
+    .presets button:disabled { opacity: 0.56; cursor: default; }
+    .presets button:enabled:hover {
       background: rgba(59, 130, 246, 0.42);
       border-color: rgba(147, 197, 253, 0.6);
     }
@@ -311,6 +314,12 @@
 
     const SUN_DIR = new THREE.Vector3(-0.62, 0.68, 0.39).normalize();
 
+    // Shared uniforms let late-arriving tiles use the current lighting without
+    // rebuilding materials or generating new reflection maps on each switch.
+    const uSky = { value: new THREE.Vector3() };
+    const uHorizon = { value: new THREE.Vector3() };
+    const uDay = { value: 1 };
+    const uRooms = { value: 0 };
     const skyGeo = new THREE.SphereGeometry(30000, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -318,6 +327,7 @@
       fog: false,
       uniforms: {
         uSunDir: { value: SUN_DIR },
+        uSky, uHorizon, uDay,
       },
       vertexShader: `
         varying vec3 vDir;
@@ -328,14 +338,13 @@
       `,
       fragmentShader: `
         varying vec3 vDir;
-        uniform vec3 uSunDir;
+        uniform vec3 uSunDir, uSky, uHorizon;
+        uniform float uDay;
         void main() {
           float h = clamp(vDir.y, 0.0, 1.0);
-          vec3 horizon = vec3(0.78, 0.85, 0.92);
-          vec3 zenith  = vec3(0.28, 0.50, 0.78);
-          vec3 col = mix(horizon, zenith, pow(h, 0.55));
+          vec3 col = mix(uHorizon, uSky, pow(h, 0.55));
           float sunAmt = max(dot(normalize(vDir), normalize(uSunDir)), 0.0);
-          col += vec3(1.0, 0.92, 0.76) * pow(sunAmt, 42.0) * 0.28;
+          col += vec3(1.0, 0.92, 0.76) * pow(sunAmt, 42.0) * 0.28 * uDay;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -386,6 +395,47 @@
     const fillLight = new THREE.DirectionalLight(0xc9d6e4, 0.15);
     fillLight.position.set(1600, 1200, -1400);
     scene.add(fillLight);
+
+    const lighting = {
+      day:   { sky: [0.28, 0.50, 0.78], horizon: [0.78, 0.85, 0.92], fog: 0xc4d3e2,
+               sun: 0xfff1dc, height: 0.68, direct: 3, ambient: 1, rooms: 0 },
+      dusk:  { sky: [0.14, 0.20, 0.37], horizon: [0.88, 0.55, 0.40], fog: 0xad7d76,
+               sun: 0xffac70, height: 0.10, direct: 0.87, ambient: 0.28, rooms: 0.46 },
+      night: { sky: [0.012, 0.024, 0.065], horizon: [0.11, 0.15, 0.23], fog: 0x182339,
+               sun: 0x8fbaff, height: 0.68, direct: 0.21, ambient: 0.12, rooms: 1 },
+    };
+
+    function setupLighting() {
+      // A mesh-only pack cannot fall back to generated geometry at night.
+      const menu = document.createElement("select");
+      menu.setAttribute("aria-label", "Lighting");
+      for (const id of Object.keys(lighting)) {
+        menu.add(new Option(id[0].toUpperCase() + id.slice(1), id));
+      }
+      const initial = params.get("lighting");
+      if (!wholeSceneMesh) {
+        if (Object.hasOwn(lighting, initial)) menu.value = initial;
+        document.getElementById("presets").append(menu);
+      }
+      function apply() {
+        const mode = lighting[menu.value];
+        uSky.value.fromArray(mode.sky);
+        uHorizon.value.fromArray(mode.horizon);
+        uDay.value = mode.ambient;
+        uRooms.value = mode.rooms;
+        scene.fog.color.setHex(mode.fog);
+        scene.environmentIntensity = 0.38 * mode.ambient;
+        hemiLight.intensity = 0.42 * mode.ambient;
+        fillLight.intensity = 0.15 * mode.ambient;
+        sunLight.color.setHex(mode.sun);
+        sunLight.intensity = mode.direct;
+        SUN_DIR.set(-0.62, mode.height, 0.39).normalize();
+        lastShadowKey = "";
+        survey?.setDaylight(menu.value === "day");
+      }
+      menu.addEventListener("change", apply);
+      apply();
+    }
 
     const SUN_DISTANCE = 3000;
     let lastShadowKey = "";
@@ -578,6 +628,8 @@
       bindOcclusion(shader);
       shader.uniforms.uTime = uSharedTime;
       shader.uniforms.uSunDir = { value: SUN_DIR };
+      shader.uniforms.uDay = uDay;
+      shader.uniforms.uHorizon = uHorizon;
       shader.uniforms.uTunnelCutA = uTunnelCutA;
       shader.uniforms.uTunnelCutB = uTunnelCutB;
       shader.uniforms.uTunnelCutCount = uTunnelCutCount;
@@ -620,7 +672,8 @@
           "#include <common>",
           `#include <common>
            uniform float uTime;
-           uniform vec3 uSunDir;
+           uniform vec3 uSunDir, uHorizon;
+           uniform float uDay;
            varying vec3 vWorldPos;
            float waterHash(vec2 p) {
              return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -677,11 +730,11 @@
           "#include <dithering_fragment>",
           `vec3 viewDirW = normalize(cameraPosition - vWorldPos);
            float fresnelW = pow(1.0 - clamp(dot(worldWaveNorm, viewDirW), 0.0, 1.0), 3.6);
-           vec3 skyReflect = vec3(0.38, 0.54, 0.72);
+           vec3 skyReflect = mix(uHorizon * 0.58, vec3(0.38, 0.54, 0.72), uDay);
            gl_FragColor.rgb = mix(gl_FragColor.rgb, skyReflect, fresnelW * 0.58);
            vec3 halfVecW = normalize(viewDirW + normalize(uSunDir));
            float sunGlint = pow(max(dot(worldWaveNorm, halfVecW), 0.0), 96.0);
-           gl_FragColor.rgb += vec3(0.95, 0.90, 0.80) * sunGlint * 0.28;
+           gl_FragColor.rgb += vec3(0.95, 0.90, 0.80) * sunGlint * 0.28 * uDay;
            #include <dithering_fragment>`
         );
     };
@@ -780,6 +833,8 @@
     });
     cityMaterial.onBeforeCompile = (shader) => {
       bindOcclusion(shader);
+      shader.uniforms.uDay = uDay;
+      shader.uniforms.uRooms = uRooms;
       shader.uniforms.uRoofAerialTex = uRoofAerialTex;
       shader.uniforms.uAerialBounds = uRoofAerialBounds;
       shader.uniforms.uHasAerial = uHasAerial;
@@ -824,6 +879,7 @@
         .replace(
           "#include <common>",
           `#include <common>
+           uniform float uDay, uRooms;
            uniform sampler2D uRoofAerialTex;
            uniform vec4 uAerialBounds;
            uniform float uHasAerial;
@@ -1039,9 +1095,22 @@
              float fres = 0.04 + 0.96 * pow(1.0 - clamp(abs(dot(viewDir, vWorldNormal)), 0.0, 1.0), 5.0);
              float skyT = smoothstep(-0.15, 0.45, reflDir.y + (rnd2 - 0.5) * 0.25);
              vec3 skyRefl = mix(vec3(0.22, 0.22, 0.21), vec3(0.50, 0.62, 0.78), skyT);
-             skyRefl *= 0.82 + 0.36 * rnd2;
+             skyRefl *= (0.82 + 0.36 * rnd2) * uDay;
              glassRefl = skyRefl * mix(0.30, 0.90, fres) * glassMask * (1.0 - 0.6 * lit) * (podium ? 0.65 : 1.0)
                * (0.85 + 0.3 * bldH2) * stackTone;
+             if (uRooms > 0.0) {
+               // Aggregate panes into rooms before fading to the expected lit fraction.
+               // Keep the filtered pane area so spandrels and coping stay dark.
+               vec2 room = floor(vec2(cu * 0.5, cv));
+               float occupancy = podium ? 0.42 : mix(0.14, 0.36, bldH);
+               float roll = hash12(room + vec2(73.0 * bldH, 31.0 * bldH2));
+               float mean = smoothstep(0.35, 1.25, max(fwX * 0.5, fwY));
+               float power = mix(1.0 - step(occupancy, roll), occupancy, mean);
+               float blue = (s < 1.5 || s == 3.0) ? 0.67 : 0.14;
+               float tint = mix(step(1.0 - blue, hash12(room.yx + 9.4 + bldH)), blue, mean);
+               vec3 lamp = mix(vec3(0.94, 0.50, 0.19), vec3(0.46, 0.62, 0.80), tint);
+               glassRefl += lamp * power * uRooms * paneM * (1.0 - muntin) * (1.0 - coping);
+             }
              facadeRelief = mix(0.10, -0.10, winM) * aaFade * (s < 1.5 ? 0.5 : 1.0);
              // Street-level contact darkening, neutral so it never reads as a blue puddle
              diffuseColor.rgb *= mix(0.80, 1.0, smoothstep(0.0, 3.0, hAG));
@@ -3502,8 +3571,15 @@
       retry.hidden = true;
       retry.textContent = "Retry mesh";
       document.getElementById("presets").append(toggle, retry);
+      // Keep the user's choice separate from the daylight-only photographic layer.
+      let requested = params.get("mesh") !== "off";
       survey = {
-        top, target, shadow, retry, enabled: params.get("mesh") !== "off", dirty: false,
+        top, target, shadow, retry, enabled: false, dirty: true,
+        setDaylight(day) {
+          toggle.disabled = !day;
+          toggle.title = day ? "" : "Daylight photography is paused until Day is selected";
+          setEnabled(day && requested);
+        },
         ink: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false }),
         rect: { value: new THREE.Vector4(x, z, 1/w, -1/h) },
         coverage: { value: target.texture }, active: { value: false },
@@ -3518,7 +3594,10 @@
         }
         updateStatusLine();
       }
-      toggle.onclick = () => setEnabled(!survey.enabled);
+      toggle.onclick = () => {
+        requested = !requested;
+        setEnabled(requested);
+      };
       retry.onclick = () => {
         for (const layer of cityModelLayers) {
           if (layer.role !== "mesh" || !layer.failed) continue;
@@ -3533,7 +3612,6 @@
         }
         updateStatusLine();
       };
-      setEnabled(survey.enabled);
     }
 
     function bindSurvey(shader) {
@@ -3798,7 +3876,45 @@
       });
     }
 
-    function styleCityModelTile(model, role) {
+    // pack-landmark stores linear RGB in either material factors or COLOR_0.
+    // Match the same quantized palette in both layouts without duplicating geometry.
+    function landmarkLights(pairs) {
+      if (!Array.isArray(pairs) || !pairs.length || pairs.length > 8) return null;
+      const keys = new Float32Array(24).fill(-1);
+      const lamps = new Float32Array(24);
+      const seen = new Set();
+      const rgb = (v) => Array.isArray(v) && v.length === 3 &&
+        v.every((c) => Number.isInteger(c) && c >= 0 && c <= 255);
+      for (const [i, pair] of pairs.entries()) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(rgb)) return null;
+        const [base, lamp] = pair;
+        if (seen.has(base.join())) return null;
+        seen.add(base.join());
+        keys.set(base, i * 3);
+        lamps.set(lamp.map((c) => c / 255), i * 3);
+      }
+      return (shader) => {
+        bindSurvey(shader);
+        shader.uniforms.uRooms = uRooms;
+        shader.uniforms.uSiteKeys = { value: keys };
+        shader.uniforms.uSiteLamps = { value: lamps };
+        shader.fragmentShader = `uniform float uRooms;
+          uniform vec3 uSiteKeys[8], uSiteLamps[8];
+          ` + shader.fragmentShader.replace("#include <emissivemap_fragment>", `
+            #include <emissivemap_fragment>
+            if (uRooms > 0.0) {
+              vec3 key = floor(diffuseColor.rgb * 255.0 + 0.5);
+              for (int i = 0; i < 8; i++) {
+                if (all(equal(key, uSiteKeys[i]))) {
+                  totalEmissiveRadiance += uSiteLamps[i] * uRooms;
+                  break;
+                }
+              }
+            }`);
+      };
+    }
+
+    function styleCityModelTile(model, role, lights) {
       model.traverse((obj) => {
         if (!obj.isMesh) return;
         // A photomesh has its light baked in; lighting or shadowing it again would double both
@@ -3806,12 +3922,7 @@
         obj.castShadow = lit;
         obj.receiveShadow = lit;
         if (role === "buildings") obj.layers.enable(OCCLUDER_LAYER);
-        if (role === "landmark" && survey) {
-          obj.customDepthMaterial = survey.shadow;
-          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
-            if (mat) mat.onBeforeCompile = bindSurvey;
-          }
-        }
+        if (role === "landmark" && survey) obj.customDepthMaterial = survey.shadow;
         if (role === "mesh" && obj.material) {
           obj.material = Array.isArray(obj.material) ? obj.material.map(photographMaterial) : photographMaterial(obj.material);
           // Exporters ship helper surfaces (collision floors) as fully transparent meshes;
@@ -3825,6 +3936,12 @@
         }
         for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
           if (!mat) continue;
+          if (role === "landmark") {
+            // Do not relight photos or add a second emission to authored PBR lighting.
+            if (lights && mat.isMeshStandardMaterial && !mat.map && !mat.userData.sharedMap &&
+                !mat.emissiveMap && mat.emissive.r === 0 && mat.emissive.g === 0 && mat.emissive.b === 0) mat.onBeforeCompile = lights;
+            else if (survey) mat.onBeforeCompile = bindSurvey;
+          }
           if (mat.userData.sharedMap) {
             mat.map = mat.userData.sharedMap;
             mat.needsUpdate = true;
@@ -3957,7 +4074,10 @@
         tiles.group.matrixWorldNeedsUpdate = true;
         const layer = { tiles, role, settled: false, failed: 0, failedTiles: new WeakSet() };
         tiles.addEventListener("tile-download-start", (ev) => layer.failedTiles.delete(ev.tile));
-        tiles.addEventListener("load-model", (ev) => styleCityModelTile(ev.scene, role));
+        tiles.addEventListener("load-model", (ev) => {
+          const palette = role === "landmark" && tiles.root?.extras?.earth3d_night_palette;
+          styleCityModelTile(ev.scene, role, palette && landmarkLights(palette));
+        });
         tiles.addEventListener("tiles-load-start", () => { layer.settled = false; });
         tiles.addEventListener("tiles-load-end", () => { layer.settled = true; updateStatusLine(); });
         tiles.addEventListener("load-error", (ev) => {
@@ -4037,6 +4157,7 @@
       }
       applyRegionConfig(cfg);
       setupCityModelLayers(cfg, manifestUrl);
+      setupLighting();
       // Leaves first: the landing view depends on how many building tiles the region has
       allLeaves = [];
       if (tileset?.root) collectTileLeaves(tileset.root, tilesetAbsUrl, null, allLeaves);

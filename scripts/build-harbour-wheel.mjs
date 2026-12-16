@@ -67,7 +67,13 @@ function author(name) {
     { stdio: "inherit" });
   return output;
 }
-const args = ["pack-landmark", "--origin", "24.95945,60.16715,19",
+const nightPalette = [
+  [[222, 232, 242], [32, 104, 204]],
+  [[5, 74, 145], [5, 62, 230]],
+  [[5, 23, 43], [247, 146, 38]],
+  [[26, 66, 107], [247, 146, 38]],
+];
+const args = ["pack-landmark", "--night-palette", JSON.stringify(nightPalette), "--origin", "24.95945,60.16715,19",
   "--error-m", "2", "--coarse", author("coarse"), "--fine", author("fine")];
 for (const [dir, flags] of [["tiles", ["--instances"]], ["baked", []]]) {
   execFileSync("target/release/earth3d", [...args, ...flags, "--out-dir", join(root, dir)], { stdio: "inherit" });

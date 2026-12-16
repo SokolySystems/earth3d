@@ -33,6 +33,12 @@ pub(crate) fn command() -> Command {
                 .action(clap::ArgAction::SetTrue)
                 .help("Use EXT_mesh_gpu_instancing for repeated parts (up to 64 prototypes)"),
         )
+        .arg(
+            Arg::new("night-palette")
+                .long("night-palette")
+                .value_name("JSON")
+                .help("1–8 unique [base, emission] pairs of linear RGB8 triples, up to 1024 bytes"),
+        )
         .arg(required("coarse").value_name("GLB"))
         .arg(required("fine").value_name("GLB"))
         .arg(required("out-dir").help("New directory for tileset.json and both GLBs"))
@@ -126,6 +132,24 @@ fn save_blocking(directory: &Path, files: [(&str, Vec<u8>); 3]) -> Result<(), Cl
     Ok(())
 }
 
+fn night_palette(input: &str) -> Result<Vec<[[u8; 3]; 2]>, CliError> {
+    let invalid = || {
+        CliError::Arg(
+            "expected 1–8 unique linear RGB8 keys in --night-palette, e.g. [[[5,23,43],[247,146,38]]]"
+                .into(),
+        )
+    };
+    if input.len() > 1024 {
+        return Err(invalid());
+    }
+    let pairs: Vec<[[u8; 3]; 2]> = serde_json::from_str(input).map_err(|_| invalid())?;
+    let mut seen = std::collections::BTreeSet::new();
+    if !(1..=8).contains(&pairs.len()) || !pairs.iter().all(|[base, _]| seen.insert(*base)) {
+        return Err(invalid());
+    }
+    Ok(pairs)
+}
+
 pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
     let origin = opt_str(m, "origin")
         .unwrap_or_default()
@@ -143,19 +167,31 @@ pub(crate) fn run_blocking(m: &ArgMatches) -> Result<(), CliError> {
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|e| e.is_finite() && *e > 0.0)
         .ok_or_else(|| CliError::Arg("expected positive finite --error-m".into()))?;
+    let palette = opt_str(m, "night-palette").map(night_palette).transpose()?;
     let instances = m.get_flag("instances");
     let coarse = load_blocking(&req_path(m, "coarse")?, instances)?;
     let fine = load_blocking(&req_path(m, "fine")?, instances)?;
     let volume = json!({"sphere":sphere(&coarse,&fine,error)?});
+    let mut root = serde_json::Map::new();
+    root.insert(
+        "transform".into(),
+        json!(enu_to_ecef_matrix(lon, lat, height)),
+    );
+    root.insert("boundingVolume".into(), volume.clone());
+    root.insert("geometricError".into(), json!(error));
+    root.insert("refine".into(), json!("REPLACE"));
+    root.insert("content".into(), json!({"uri":"coarse.glb"}));
+    root.insert(
+        "children".into(),
+        json!([{"boundingVolume":volume,"geometricError":0,"content":{"uri":"fine.glb"}}]),
+    );
+    if let Some(pairs) = palette {
+        root.insert("extras".into(), json!({"earth3d_night_palette":pairs}));
+    }
     let tileset = json!({
         "asset":{"version":"1.1","gltfUpAxis":"Y"},
         "geometricError":error,
-        "root":{
-            "transform":enu_to_ecef_matrix(lon,lat,height),
-            "boundingVolume":volume,"geometricError":error,"refine":"REPLACE",
-            "content":{"uri":"coarse.glb"},
-            "children":[{"boundingVolume":volume,"geometricError":0,"content":{"uri":"fine.glb"}}]
-        }
+        "root":root
     });
     save_blocking(
         &req_path(m, "out-dir")?,

@@ -104,6 +104,8 @@ fn cli_places_both_lods_in_one_frame_without_overwriting_an_install() {
                 "--fine",
                 fine.to_str().unwrap(),
                 "--instances",
+                "--night-palette",
+                "[[[255,255,255],[8,50,220]]]",
                 "--error-m",
                 error,
                 "--out-dir",
@@ -117,6 +119,10 @@ fn cli_places_both_lods_in_one_frame_without_overwriting_an_install() {
     run("1").unwrap();
     let tile: Value = serde_json::from_slice(&fs::read(out.join("tileset.json")).unwrap()).unwrap();
     let parent = &tile["root"];
+    assert_eq!(
+        parent["extras"]["earth3d_night_palette"],
+        json!([[[255, 255, 255], [8, 50, 220]]])
+    );
     assert_eq!(parent["refine"], "REPLACE");
     assert_eq!(parent["transform"][12], 6378139.0);
     assert_eq!(parent["boundingVolume"]["sphere"][1], -1.0);
@@ -175,4 +181,20 @@ fn disallows_external_resources_invalid_ranges_and_material_loss() {
             import::parse(Path::new("unsupported.glb"), &glb.to_vec().unwrap(), false).is_err()
         );
     }
+}
+
+#[test]
+fn reject_ambiguous_or_unbounded_night_palettes() {
+    for bad in [
+        "[]",
+        "[[[0,0,1],[0,0,0]],[[0,0,1],[255,0,0]]]",
+        "[[[1,0,2],[256,0,0]]]",
+        "[[[1,2],[2,3,4]]]",
+    ] {
+        assert!(night_palette(bad).is_err(), "{bad}");
+    }
+    let mut pairs: Vec<_> = (0..8).map(|i| [[i, 1, 2], [5, 6, 7]]).collect();
+    assert_eq!(night_palette(&json!(pairs).to_string()).unwrap(), pairs);
+    pairs.push([[8, 1, 2], [5, 6, 7]]);
+    assert!(night_palette(&json!(pairs).to_string()).is_err());
 }
