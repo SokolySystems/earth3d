@@ -82,6 +82,7 @@ impl Pyramid {
         for key in streets.keys() {
             groups.entry(*key).or_default();
         }
+        let mut skyline = (detail == MeshDetail::Skyline).then(|| delivery::Skyline::new(budget));
         let mut refine = false;
         for (key @ (zoom, x, y), meshes) in groups {
             let fail = |reason| PackError::MeshTile { x, y, reason };
@@ -99,7 +100,7 @@ impl Pyramid {
                 streets.remove(&key).unwrap_or_default(),
                 cfg,
                 self.owners.as_mut(),
-                limit.filter(|_| detail == MeshDetail::Skyline),
+                skyline.as_mut(),
             )?;
             if let Some(limit) = limit
                 && (data.len() > limit.gzip_bytes

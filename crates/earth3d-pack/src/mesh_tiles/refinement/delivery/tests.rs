@@ -84,3 +84,43 @@ fn smaller_parent_preserves_every_field_and_charges_lamps_to_both_limits() {
         packed
     );
 }
+
+#[test]
+fn parent_transfer_limit_charges_the_smallest_gzip_with_the_same_mlt_bytes() {
+    let stored = block(Some(MeshTileBudget::default())).unwrap();
+    let raw = inflate(&stored);
+    let standard = gzip_tile((SKYLINE_ZOOM, 0, 0), &raw).unwrap();
+    assert!(stored.len() < standard.len());
+    let exact = MeshTileBudget {
+        gzip_bytes: stored.len(),
+        max_zoom: SKYLINE_ZOOM,
+        ..MeshTileBudget::default()
+    };
+    assert_eq!(block(Some(exact)).unwrap(), stored);
+    let tight = MeshTileBudget {
+        gzip_bytes: stored.len() - 1,
+        ..exact
+    };
+    assert!(matches!(
+        block(Some(tight)),
+        Err(PackError::MeshBudget { gzip, .. }) if gzip == stored.len()
+    ));
+}
+
+#[test]
+fn scratch_reuse_keeps_tiny_gzip_streams_and_discards_stale_tails() {
+    let key = (SKYLINE_ZOOM, 0, 0);
+    let raw = inflate(&block(Some(MeshTileBudget::default())).unwrap());
+    let mut codec = Skyline::new(Some(MeshTileBudget::default()));
+    for bytes in [raw.as_slice(), b"", b"lamp", raw.as_slice()] {
+        let original = gzip_tile(key, bytes).unwrap();
+        let mut stored = original.clone();
+        codec.shrink(bytes, &mut stored);
+        assert_eq!(inflate(&stored), bytes);
+        if bytes.len() < 5 {
+            assert_eq!(stored, original);
+        } else {
+            assert!(stored.len() < original.len());
+        }
+    }
+}

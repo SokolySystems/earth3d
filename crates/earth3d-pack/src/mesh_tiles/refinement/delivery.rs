@@ -2,19 +2,69 @@
 //! complete parent payloads, including lamps, under the decoder's byte limit.
 use super::*;
 use crate::pmtiles_out::gzip_tile;
+use libdeflater::{CompressionLvl, Compressor};
 use mlt_core::{Decoder, Parser};
 
+/// One compressor and scratch buffer for the entire parent level. Never
+/// change the selected MLT streams to win a smaller DEFLATE payload.
+pub(super) struct Skyline {
+    compressor: Compressor,
+    scratch: Vec<u8>,
+    limit: Option<MeshTileBudget>,
+}
+
+impl Skyline {
+    pub(super) fn new(limit: Option<MeshTileBudget>) -> Self {
+        Self {
+            compressor: Compressor::new(CompressionLvl::best()),
+            scratch: Vec::new(),
+            limit,
+        }
+    }
+
+    fn shrink(&mut self, raw: &[u8], stored: &mut Vec<u8>) {
+        // An incompressible block needs no retry. An equal or larger
+        // result would lose the tie to the existing gzip stream anyway.
+        self.scratch.resize(stored.len(), 0);
+        if let Ok(size) = self.compressor.gzip_compress(raw, &mut self.scratch)
+            && size < stored.len()
+            && let Some(smaller) = self.scratch.get(..size)
+        {
+            stored.clear();
+            stored.extend_from_slice(smaller);
+        }
+    }
+}
+
 pub(super) fn compress(
+    key: MeshTileKey,
+    meshes: TileBuildings<'_>,
+    lamps: Vec<u8>,
+    cfg: &MeshTilesConfig,
+    owners: Option<&mut ownership::Owners>,
+    skyline: Option<&mut Skyline>,
+) -> Result<(Vec<u8>, usize), PackError> {
+    let limit = skyline.as_ref().and_then(|encoder| encoder.limit);
+    let (raw, mut stored) = if meshes.is_empty() {
+        let stored = gzip_tile(key, &lamps)?;
+        (lamps, stored)
+    } else {
+        encode(key, meshes, lamps, cfg, owners, limit)?
+    };
+    if let Some(encoder) = skyline {
+        encoder.shrink(&raw, &mut stored);
+    }
+    Ok((stored, raw.len()))
+}
+
+fn encode(
     key @ (_, x, y): MeshTileKey,
     meshes: TileBuildings<'_>,
     lamps: Vec<u8>,
     cfg: &MeshTilesConfig,
     owners: Option<&mut ownership::Owners>,
     skyline: Option<MeshTileBudget>,
-) -> Result<(Vec<u8>, usize), PackError> {
-    if meshes.is_empty() {
-        return Ok((gzip_tile(key, &lamps)?, lamps.len()));
-    }
+) -> Result<(Vec<u8>, Vec<u8>), PackError> {
     let expected = owners.map(|table| {
         let counts = meshes
             .iter()
@@ -42,10 +92,10 @@ pub(super) fn compress(
         candidate.extend(lamps);
         let compressed = gzip_tile(key, &candidate)?;
         if compressed.len() < stored.len() {
-            return Ok((compressed, candidate.len()));
+            return Ok((candidate, compressed));
         }
     }
-    Ok((stored, raw.len()))
+    Ok((raw, stored))
 }
 
 // The child mask depends on the original wire geometry. Keep its vertex
