@@ -255,6 +255,21 @@ impl Controller {
             .store(self.cache.enabled(), Ordering::Release);
     }
 
+    #[cfg(test)]
+    pub(crate) fn cache_limit(&self) -> u64 {
+        self.cache.limit()
+    }
+
+    pub(crate) fn cache_bytes(&self) -> u64 {
+        self.cache.charged()
+    }
+
+    pub(crate) fn settle_cache(&mut self, limit: u32) -> u64 {
+        self.resize_cache(limit);
+        self.last.cache_bytes = self.cache.charged();
+        self.last.cache_bytes
+    }
+
     pub(crate) fn configure(&mut self, policy: CityStreaming) {
         self.stream.set(policy);
     }

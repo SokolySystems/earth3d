@@ -77,9 +77,10 @@ impl NativeScenery {
         self.still = None;
         let result = self.submit(timestamp, left, right);
         if result.is_ok() {
+            let landmarks = self.landmark_stats();
             self.landmark
                 .allocation
-                .finish(self.map.context(), self.landmark_stats());
+                .finish(self.map.context(), landmarks, self.pacer.as_mut());
         }
         if (right.is_none() || result.is_err())
             && let Some(slot) = self.right.take()
@@ -105,21 +106,19 @@ impl NativeScenery {
             });
         }
         let _context = self.workers.enter();
+        let budget = self.landmark.allocation.budget();
+        let last = self.landmark.allocation.last();
+        let shared = self.landmark.allocation.shared();
         if let Some(pacer) = &mut self.pacer {
-            let allocation = &self.landmark.allocation;
             pacer.advance(
-                allocation.budget(),
-                allocation.last().map_or(0, |s| s.upload_overage),
+                budget,
+                last.map_or(0, |s| s.upload_overage),
                 timestamp,
                 [Some(&left), right.as_ref()],
             );
         }
-        self.drapes.apply(
-            &mut self.map,
-            timestamp,
-            self.landmark.allocation.budget(),
-            self.landmark.allocation.last(),
-        );
+        self.drapes
+            .apply(&mut self.map, timestamp, budget, last, shared);
         let anchor = left.external_view.anchor.position;
         let daylight = self
             .lighting

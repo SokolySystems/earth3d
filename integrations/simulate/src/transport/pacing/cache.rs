@@ -61,6 +61,11 @@ impl Cache {
         self.charged.load(Relaxed)
     }
 
+    #[cfg(test)]
+    pub(super) fn limit(&self) -> u64 {
+        self.limit
+    }
+
     pub(super) fn enabled(&self) -> bool {
         self.limit != 0
     }

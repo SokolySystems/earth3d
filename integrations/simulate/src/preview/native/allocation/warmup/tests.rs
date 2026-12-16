@@ -30,7 +30,7 @@ fn warming_uses_only_spare_capacity_after_geometry_and_the_late_reserve() {
         meshes: 90,
         ..Default::default()
     };
-    let plan = budget.plan(pools, LandmarkBudget::UNLIMITED, 30, 0, true);
+    let plan = budget.plan(pools, LandmarkBudget::UNLIMITED, 30, 0, true, 0);
     let sites = LandmarkStats {
         resident_bytes: 40,
         upload_bytes: 30,

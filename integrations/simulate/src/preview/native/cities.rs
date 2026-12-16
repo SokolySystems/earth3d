@@ -153,12 +153,14 @@ impl NativeScenery {
     /// tiles. Only signed layers with the cache grant participate. Both eyes
     /// and all regions share the payload limit and at most 256 entries.
     /// Hits still consume GPU admission and transient read buffer capacity.
+    /// Switches off shared residency accounting for this CPU cache.
     /// Zero (default) discards the index. Outstanding copies stay charged
     /// until delivery. Returns false when there is no city scheduler.
     pub fn set_city_cache_bytes(&mut self, bytes: u32) -> bool {
         let Some(pacer) = self.pacer.as_mut() else {
             return false;
         };
+        self.landmark.allocation.set_shared(None);
         pacer.resize_cache(bytes);
         self.still = None;
         true

@@ -12,6 +12,10 @@
 # SIMULATE_CITY_KBPS also limits this flight (default 12582.912 kbit/s).
 # SIMULATE_CITY_CACHE_BYTES bounds reusable signed city payloads during the flight.
 # A layer needs both offline and cache grants. Zero disables reuse (default).
+# SIMULATE_SHARED_RESIDENCY=1 includes the city cache and read pool in the
+# resident target. Visible scenery and terrain growth take priority.
+# SIMULATE_FIRST_LAP_RESERVE_MIB releases host memory at the second lap
+# to test recovery with a fixed SIMULATE_MESH_RESIDENT_MIB target.
 # SIMULATE_MESH_LAPS repeats the 480-frame circuit on the same map (default 1).
 # SIMULATE_MESH_RESIDENT_MIB enables adaptive drapes at a logical scene budget.
 # Slow runs can hold the final pose for catch-up. The timing summary excludes

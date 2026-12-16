@@ -22,14 +22,14 @@ fn protected_pools_and_late_writes_spend_the_allowance_before_landmarks() {
         draws: 8,
         ..LandmarkBudget::UNLIMITED
     };
-    let mono = LIMIT.plan(pools, limit, 50, 0, false);
+    let mono = LIMIT.plan(pools, limit, 50, 0, false, 0);
     assert_eq!(mono.admitted.resident_bytes, 110);
     assert_eq!(mono.admitted.upload_bytes, 120);
     assert_eq!(mono.admitted.triangles, 32);
     assert_eq!(mono.admitted.draws, 8);
-    let stereo = LIMIT.plan(pools, limit, 50, 0, true);
+    let stereo = LIMIT.plan(pools, limit, 50, 0, true, 0);
     assert_eq!(stereo.admitted.upload_bytes, 80);
-    let burst = LIMIT.plan(pools, limit, 50, 100, true);
+    let burst = LIMIT.plan(pools, limit, 50, 100, true, 0);
     assert_eq!(burst.admitted.upload_bytes, 30);
 }
 
@@ -40,7 +40,7 @@ fn pressure_never_wraps_or_expands_explicit_limits() {
         targets: 40,
         ..Default::default()
     };
-    let plan = LIMIT.plan(pools, LandmarkBudget::UNLIMITED, u64::MAX, 0, true);
+    let plan = LIMIT.plan(pools, LandmarkBudget::UNLIMITED, u64::MAX, 0, true, 0);
     assert_eq!(plan.admitted.resident_bytes, 0);
     assert_eq!(plan.admitted.upload_bytes, 0);
     let none = LIMIT.plan(
@@ -49,6 +49,7 @@ fn pressure_never_wraps_or_expands_explicit_limits() {
         0,
         0,
         false,
+        0,
     );
     assert_eq!(none.admitted, LandmarkBudget::default());
 }

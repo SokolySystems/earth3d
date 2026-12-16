@@ -200,6 +200,7 @@ fn fly(
         histories.push(History::default());
     }
     for i in 0..delivery.end() {
+        delivery.prepare(i, map);
         let ns = i * 1_000_000_000 / 60;
         let camera = pose(base, i.min(delivery.flight_frames - 1) % FRAMES);
         let left = camera.offset_eye(ns, if stereo { -0.032 } else { 0. });

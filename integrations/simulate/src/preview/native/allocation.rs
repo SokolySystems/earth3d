@@ -2,9 +2,11 @@
 mod imagery;
 mod pools;
 mod resolution;
+mod shared;
 mod warmup;
 pub(super) use imagery::ORTHO;
 pub(super) use resolution::Drapes;
+use shared::Shared;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +17,7 @@ use maplibre::context::MapContext;
 /// map always runs. Use the overage counters to reduce its cost on the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneryBudget {
-    /// GPU allocation target for the entire scene.
+    /// Scene target including compressed city payloads in shared memory mode.
     pub resident_bytes: u64,
     /// Room for unmetered resources, host overlays and allocator overhead.
     pub reserved_bytes: u64,
@@ -25,7 +27,8 @@ pub struct SceneryBudget {
     pub late_upload_reserve: u64,
     /// Allow the visual map to halve the maximum drape edge under sustained
     /// residency pressure. Switching sizes discards cached drapes for rebaking.
-    /// Two successive excess samples trigger a reduction. Recovery requires
+    /// Two successive excess samples trigger a reduction. Shared memory mode
+    /// also protects room for another terrain texture as pools grow. Recovery requires
     /// one second of room for the higher tier plus 12.5% headroom.
     /// Disable to restore the device tier immediately on the next submission.
     pub adaptive_drapes: bool,
@@ -91,7 +94,17 @@ pub struct SceneryStats {
     pub late_allowance: u64,
     /// Remaining limits, intersected with the explicit landmark limits.
     pub admitted: LandmarkBudget,
-    /// Base pools, host reserve and actual landmark buffers.
+    /// Reserved for the entire transient city read pool, once across both eyes.
+    /// Zero with independent CPU memory.
+    pub read_reserve: u32,
+    /// Resident landmark buffers, excluded from base pools.
+    pub landmark_bytes: u64,
+    /// Maximum cache payload permitted after the frame in shared memory mode.
+    pub shared_cache_limit: u32,
+    /// Compressed city payloads charged to this scene, including outstanding
+    /// copies that cannot yet be evicted. Zero for independent CPU caches.
+    pub shared_cache_bytes: u64,
+    /// Base pools, host and read reserves, landmark buffers and shared cache bytes.
     pub resident_bytes: u64,
     /// Optional waypoint DEM writes included in the combined upload count.
     pub terrain_warmup_bytes: u64,
@@ -107,7 +120,12 @@ impl NativeScenery {
     /// Enable shared accounting or pass None for independent landmark limits.
     /// This never resizes or discards the host's authoritative terrain.
     pub fn set_scenery_budget(&mut self, budget: Option<SceneryBudget>) {
-        if self.landmark.allocation.set(budget) {
+        let scene = &self.landmark.allocation;
+        if scene.set(budget) {
+            // A paused game can yield memory without waiting for another draw.
+            if let Some((policy, pacer)) = scene.shared().zip(self.pacer.as_mut()) {
+                policy.prepare(pacer, budget, scene.last());
+            }
             self.still = None;
         }
     }
@@ -125,6 +143,7 @@ pub(super) struct Allocation(std::rc::Rc<std::cell::RefCell<Tracker>>);
 
 #[derive(Default)]
 struct Tracker {
+    shared: Option<Shared>,
     budget: Option<SceneryBudget>,
     late: [u64; 4],
     imagery: Option<imagery::Imagery>,
@@ -149,6 +168,14 @@ impl Allocation {
         }
         tracker.budget = budget;
         true
+    }
+
+    pub(super) fn shared(&self) -> Option<Shared> {
+        self.0.borrow().shared
+    }
+
+    pub(super) fn set_shared(&self, shared: Option<Shared>) {
+        self.0.borrow_mut().shared = shared;
     }
 
     pub(super) fn budget(&self) -> Option<SceneryBudget> {
@@ -178,7 +205,8 @@ impl Allocation {
         // NativeScenery::frame_stats so callers see both sides of admission.
         let early = ctx.renderer.queue.take_written_bytes();
         let recent = tracker.late.into_iter().max().unwrap_or_default();
-        let decision = budget.plan(pools, limit, early, recent, stereo);
+        let reads = tracker.shared.map_or(0, |s| s.reads);
+        let decision = budget.plan(pools, limit, early, recent, stereo, reads);
         tracker.pending = Some(decision);
         decision.admitted
     }
@@ -196,7 +224,12 @@ impl Allocation {
         }
     }
 
-    pub(super) fn finish(&self, ctx: &MapContext, landmarks: LandmarkStats) {
+    pub(super) fn finish(
+        &self,
+        ctx: &MapContext,
+        landmarks: LandmarkStats,
+        pacer: Option<&mut crate::transport::pacing::Controller>,
+    ) {
         let mut tracker = self.0.borrow_mut();
         let Some(mut stats) = tracker.pending.take() else {
             tracker.last = None;
@@ -209,9 +242,13 @@ impl Allocation {
         tracker.late.rotate_right(1);
         tracker.late[0] = late;
         stats.upload_bytes = stats.early_upload_bytes.saturating_add(suffix);
+        stats.landmark_bytes = landmarks.resident_bytes;
         stats.resident_bytes = stats
             .resident_bytes
             .saturating_add(landmarks.resident_bytes);
+        if let Some((policy, controller)) = tracker.shared.zip(pacer) {
+            policy.settle(controller, &mut stats);
+        }
         stats.resident_overage = stats
             .resident_bytes
             .saturating_sub(stats.budget.resident_bytes);
@@ -228,8 +265,12 @@ impl SceneryBudget {
         early: u64,
         recent: u64,
         stereo: bool,
+        read_reserve: u32,
     ) -> SceneryStats {
-        let resident_bytes = pools.bytes().saturating_add(self.reserved_bytes);
+        let resident_bytes = pools
+            .bytes()
+            .saturating_add(self.reserved_bytes)
+            .saturating_add(u64::from(read_reserve));
         // Before the second view is queued, protect at least the cost of
         // repeating the primary. Hold recent tail peaks across short bursts.
         let late_allowance =
@@ -250,6 +291,10 @@ impl SceneryBudget {
             early_upload_bytes: early,
             late_allowance,
             admitted: limit,
+            read_reserve,
+            landmark_bytes: 0,
+            shared_cache_limit: 0,
+            shared_cache_bytes: 0,
             resident_bytes,
             upload_bytes: 0,
             terrain_warmup_bytes: 0,
