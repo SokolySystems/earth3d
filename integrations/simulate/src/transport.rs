@@ -62,15 +62,34 @@ impl HttpClient for Offline {
                 _ => return Err(missing()),
             };
             let payload = self.map.tile_payload(kind).ok_or_else(missing)?;
-            let batch = sender
+            let grant = sender
                 .gate(format, payload)
+                .licensed(self.map.verified(), kind)
                 .admit(range, url, self.budget.capacity_bytes())
                 .await?;
-            if let Some(batch) = batch {
-                return batch
-                    .slice(url, range, |whole| self.read(url, kind, whole, true))
-                    .await;
+            if let Some(payload) = grant.slot.as_ref().and_then(|s| s.data()) {
+                // MapLibre owns the returned Vec. Bound the copy separately
+                // from cached storage, even when the archive is already hot.
+                let size = payload.len() as u32;
+                let _permit =
+                    self.budget.reserve(size).await.ok_or_else(|| {
+                        SourceFetchError::http_response(url, 413, OverBudget(size))
+                    })?;
+                return Ok(payload.to_vec());
             }
+            let (bytes, _permit) = if let Some(batch) = &grant.batch {
+                let slice = batch
+                    .slice(url, range, |whole| self.read(url, kind, whole, true))
+                    .await?;
+                (slice, None)
+            } else {
+                let (data, permit) = self.read(url, kind, range, false).await?;
+                (data, Some(permit))
+            };
+            if let Some(slot) = grant.slot {
+                slot.fill(&bytes);
+            }
+            return Ok(bytes);
         }
         self.read(url, kind, range, false)
             .await

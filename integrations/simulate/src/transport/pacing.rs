@@ -1,6 +1,7 @@
 //! Queue only the cost of a pending payload. Holding a range permit while
 //! waiting for a frame can starve metadata and ground reads on the same pool.
 mod batch;
+mod cache;
 mod stream;
 use super::{ByteRange, SourceFetchError};
 use crate::{BuildingFormat, SceneryBudget};
@@ -26,10 +27,16 @@ pub struct CityAdmission {
     pub payload_bytes: u64,
     /// Cumulative header and directory bytes requested from those archives.
     pub metadata_bytes: u64,
-    /// Requests released to compete for read permits.
+    /// Jobs released for delivery, including hits that still require a copy permit.
     pub released: usize,
-    /// Compressed payload bytes admitted by this submission.
+    /// Compressed bytes admitted for archive I/O, excluding cache hits.
     pub released_bytes: u64,
+    /// Already resident jobs admitted under the same GPU allowance.
+    pub reused: usize,
+    /// Compressed bytes delivered from the flight cache instead of the archive.
+    pub reused_bytes: u64,
+    /// Compressed CPU bytes reserved for cached and outstanding payloads.
+    pub cache_bytes: u64,
     /// Closed requests removed from the queue in this submission.
     pub cancelled: usize,
     /// Requests released ahead of older queued work.
@@ -71,6 +78,12 @@ tokio::task_local! {
 
 const MAX_PENDING: usize = 128;
 
+#[derive(Default)]
+pub(super) struct Grant {
+    pub(super) batch: Option<Arc<Batch>>,
+    pub(super) slot: Option<Arc<cache::Slot>>,
+}
+
 struct Request {
     tile: Option<(u8, u32, u32)>,
     length: u64,
@@ -82,13 +95,15 @@ struct Request {
     offset: u64,
     archive: String,
     limit: u64,
-    batch: Option<Arc<Batch>>,
-    ready: oneshot::Sender<Option<Arc<Batch>>>,
+    release: Option<String>,
+    grant: Grant,
+    ready: oneshot::Sender<Grant>,
 }
 
 #[derive(Default)]
 struct Traffic {
     enabled: std::sync::atomic::AtomicBool,
+    caching: std::sync::atomic::AtomicBool,
     payload: AtomicU64,
     metadata: AtomicU64,
 }
@@ -103,6 +118,7 @@ pub(crate) struct Gate<'a> {
     sender: &'a Sender,
     factor: u64,
     payload: Range<u64>,
+    release: Option<&'a str>,
 }
 
 impl Sender {
@@ -111,11 +127,25 @@ impl Sender {
             sender: self,
             factor: expansion(format),
             payload,
+            release: None,
         }
     }
 }
 
-impl Gate<'_> {
+impl<'a> Gate<'a> {
+    pub(super) fn licensed(
+        mut self,
+        release: &'a earth3d_publish::download::release::VerifiedMap,
+        kind: earth3d_core::ArtifactKind,
+    ) -> Self {
+        if self.sender.traffic.caching.load(Ordering::Acquire)
+            && release.allows(kind, earth3d_publish::download::release::Usage::Cache)
+        {
+            self.release = Some(release.id());
+        }
+        self
+    }
+
     #[cfg(test)]
     pub(crate) async fn wait(&self, range: ByteRange) -> Result<(), SourceFetchError> {
         self.admit(range, "", 0).await.map(drop)
@@ -126,15 +156,15 @@ impl Gate<'_> {
         range: ByteRange,
         archive: &str,
         capacity: u32,
-    ) -> Result<Option<Arc<Batch>>, SourceFetchError> {
+    ) -> Result<Grant, SourceFetchError> {
         let traffic = &self.sender.traffic;
         if !self.payload.contains(&range.offset) {
             traffic.metadata.fetch_add(range.length, Ordering::Relaxed);
-            return Ok(None);
+            return Ok(Grant::default());
         }
         traffic.payload.fetch_add(range.length, Ordering::Relaxed);
         if !traffic.enabled.load(Ordering::Acquire) {
-            return Ok(None);
+            return Ok(Grant::default());
         }
         // MapLibre owns each returned Vec. Budget the shared read and all
         // slices together and never coalesce across the end of tile data.
@@ -151,7 +181,14 @@ impl Gate<'_> {
             .send(Request {
                 bytes,
                 ready,
-                batch: None,
+                grant: Grant::default(),
+                release: self
+                    .release
+                    .filter(|_| {
+                        range.length <= self.payload.end - range.offset
+                            && range.length <= u64::from(capacity)
+                    })
+                    .map(str::to_owned),
                 offset: range.offset,
                 archive: archive.to_owned(),
                 limit,
@@ -174,6 +211,7 @@ pub(crate) struct Controller {
     queue: VecDeque<Request>,
     multilevel: bool,
     stream: stream::Stream,
+    cache: cache::Cache,
     pub(crate) last: CityAdmission,
 }
 
@@ -192,6 +230,7 @@ impl Controller {
                 queue: VecDeque::new(),
                 multilevel: false,
                 stream: stream::Stream::default(),
+                cache: cache::Cache::default(),
                 last: CityAdmission::default(),
             },
             sender,
@@ -207,6 +246,13 @@ impl Controller {
 
     pub(crate) fn waiting(&self) -> usize {
         self.rx.len() + self.queue.len()
+    }
+
+    pub(crate) fn resize_cache(&mut self, bytes: u32) {
+        self.cache.resize(bytes);
+        self.traffic
+            .caching
+            .store(self.cache.enabled(), Ordering::Release);
     }
 
     pub(crate) fn configure(&mut self, policy: CityStreaming) {
@@ -258,7 +304,10 @@ impl Controller {
         now: Duration,
         eyes: stream::Eyes<'_>,
     ) {
-        let enabled = budget.is_some() || self.stream.policy != CityStreaming::default();
+        self.cache.reclaim();
+        let enabled = self.cache.enabled()
+            || budget.is_some()
+            || self.stream.policy != CityStreaming::default();
         self.traffic.enabled.store(enabled, Ordering::Release);
         let mut stats = CityAdmission {
             payload_bytes: self.traffic.payload.load(Ordering::Relaxed),
@@ -266,6 +315,24 @@ impl Controller {
             ..Default::default()
         };
         self.collect(&mut stats, now, eyes);
+        self.release(&mut stats, budget, overage, now);
+        if self.stream.policy.prioritize_view {
+            self.queue
+                .make_contiguous()
+                .sort_unstable_by_key(|r| r.order);
+        }
+        stats.cache_bytes = self.cache.charged();
+        stats.waiting = self.waiting();
+        self.last = stats;
+    }
+
+    fn release(
+        &mut self,
+        stats: &mut CityAdmission,
+        budget: Option<SceneryBudget>,
+        overage: u64,
+        now: Duration,
+    ) {
         let mut room = budget.map_or(u64::MAX, allowance);
         // Bound recovery to one consecutive frame even when ground alone
         // overruns the target. A zero allowance still permits one tile.
@@ -278,12 +345,13 @@ impl Controller {
             0
         };
         let mut admitted = Vec::new();
-        while let Some(request) = self.queue.pop_front() {
+        while let Some(mut request) = self.queue.pop_front() {
             if request.ready.is_closed() {
                 stats.cancelled = stats.cancelled.wrapping_add(1);
                 continue;
             }
-            stats.rate_limited = !self.stream.fits(request.length);
+            let hit = self.cache.hit(&request);
+            stats.rate_limited = hit.is_none() && !self.stream.fits(request.length);
             let oversized = request.bytes > room;
             if prior > 0 && request.bytes > room.saturating_sub(prior) {
                 stats.spacing = true;
@@ -311,22 +379,23 @@ impl Controller {
             {
                 head.yielded_to_coverage = true;
             }
-            self.stream.spend(request.length);
-            stats.released_bytes = stats.released_bytes.saturating_add(request.length);
             stats.released = stats.released.wrapping_add(1);
             stats.estimated_bytes = stats.estimated_bytes.saturating_add(request.bytes);
             stats.oversized = oversized;
             room = room.saturating_sub(request.bytes);
-            admitted.push(request);
+            if let Some(slot) = hit {
+                stats.reused = stats.reused.wrapping_add(1);
+                stats.reused_bytes = stats.reused_bytes.saturating_add(request.length);
+                request.grant.slot = Some(slot);
+                request.ready.send(request.grant).ok();
+            } else {
+                self.stream.spend(request.length);
+                stats.released_bytes = stats.released_bytes.saturating_add(request.length);
+                request.grant.slot = self.cache.reserve(&request);
+                admitted.push(request);
+            }
         }
         batch::release(admitted);
-        if self.stream.policy.prioritize_view {
-            self.queue
-                .make_contiguous()
-                .sort_unstable_by_key(|r| r.order);
-        }
-        stats.waiting = self.waiting();
-        self.last = stats;
     }
 }
 

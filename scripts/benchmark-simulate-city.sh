@@ -10,6 +10,8 @@
 # SIMULATE_CHECK_MESH_FLIGHT=1 runs the signed z15/z16 handoff audit instead
 # of the static comparison. Use a city-center approach with room to turn.
 # SIMULATE_CITY_KBPS also limits this flight (default 12582.912 kbit/s).
+# SIMULATE_CITY_CACHE_BYTES bounds reusable signed city payloads during the flight.
+# A layer needs both offline and cache grants. Zero disables reuse (default).
 # SIMULATE_MESH_LAPS repeats the 480-frame circuit on the same map (default 1).
 # SIMULATE_MESH_RESIDENT_MIB enables adaptive drapes at a logical scene budget.
 # Slow runs can hold the final pose for catch-up. The timing summary excludes

@@ -74,6 +74,10 @@ fn archive(path: &Path, edge: u32) -> ArtifactRecord {
 }
 
 pub(crate) fn publish_grid(root: &Path, edge: u32) -> (Library, String) {
+    publish_with_uses(root, edge, &["offline", "redistribute", "peer_share"])
+}
+
+pub(crate) fn publish_with_uses(root: &Path, edge: u32, uses: &[&str]) -> (Library, String) {
     let parent = root.join("publisher");
     let dir = parent.join(REGION);
     let keys = root.join("keys");
@@ -101,7 +105,7 @@ pub(crate) fn publish_grid(root: &Path, edge: u32) -> (Library, String) {
     let policy = json!({
         "region_id":REGION,"revision":1,"manifest_sha256":hash_file_sha256(&path).unwrap().1,
         "valid_from":"2000-01-01T00:00:00Z","expires":"9999-01-01T00:00:00Z",
-        "layers":{(FILE):{"origin":"generated","uses":["offline","redistribute","peer_share"],"share_alike":false}}
+        "layers":{(FILE):{"origin":"generated","uses":uses,"share_alike":false}}
     });
     let grant = root.join("policy.json");
     fs::write(&grant, policy.to_string()).unwrap();

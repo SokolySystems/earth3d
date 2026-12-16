@@ -247,12 +247,12 @@ fn adjacent_reads_share_one_reservation_even_if_the_first_request_is_dropped() {
         })
     };
     pollster::block_on(async {
-        let tail = last.await.unwrap().unwrap();
+        let tail = last.await.unwrap().batch.unwrap();
         assert_eq!(tail.slice("mesh", range(104), read).await.unwrap(), b"ef");
         drop(tail);
         let mut another = Box::pin(budget.reserve(1));
         assert!(poll(another.as_mut()).is_pending());
-        let head = first.await.unwrap().unwrap();
+        let head = first.await.unwrap().batch.unwrap();
         assert!(head.slice("mesh", range(105), read).await.is_err());
         assert_eq!(head.slice("mesh", range(100), read).await.unwrap(), b"ab");
         drop(head);
@@ -279,8 +279,20 @@ fn coalescing_respects_archive_payload_and_memory_boundaries() {
         assert!(poll(a.as_mut()).is_pending());
         assert!(poll(b.as_mut()).is_pending());
         c.advance(limit(), 0, Duration::ZERO, [None, None]);
-        assert!(matches!(poll(a.as_mut()), Poll::Ready(Ok(None))));
-        assert!(matches!(poll(b.as_mut()), Poll::Ready(Ok(None))));
+        assert!(matches!(
+            poll(a.as_mut()),
+            Poll::Ready(Ok(Grant {
+                batch: None,
+                slot: None
+            }))
+        ));
+        assert!(matches!(
+            poll(b.as_mut()),
+            Poll::Ready(Ok(Grant {
+                batch: None,
+                slot: None
+            }))
+        ));
         assert_eq!(c.last.released, 2);
     }
 }
@@ -302,12 +314,24 @@ fn no_neighbour_is_pulled_into_an_earlier_frame() {
     assert!(poll(first.as_mut()).is_pending());
     assert!(poll(second.as_mut()).is_pending());
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
-    assert!(matches!(poll(first.as_mut()), Poll::Ready(Ok(None))));
+    assert!(matches!(
+        poll(first.as_mut()),
+        Poll::Ready(Ok(Grant {
+            batch: None,
+            slot: None
+        }))
+    ));
     assert!(poll(second.as_mut()).is_pending());
     assert_eq!((c.last.released_bytes, c.last.waiting), (7, 1));
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
     assert!(c.last.spacing);
     c.advance(limit(), 0, Duration::ZERO, [None, None]);
-    assert!(matches!(poll(second.as_mut()), Poll::Ready(Ok(None))));
+    assert!(matches!(
+        poll(second.as_mut()),
+        Poll::Ready(Ok(Grant {
+            batch: None,
+            slot: None
+        }))
+    ));
     assert_eq!((c.last.released_bytes, c.last.waiting), (4, 0));
 }

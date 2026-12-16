@@ -43,7 +43,7 @@ impl Batch {
 pub(super) fn release(mut requests: Vec<Request>) {
     if requests.len() < 2 {
         for request in requests {
-            request.ready.send(None).ok();
+            request.ready.send(request.grant).ok();
         }
         return;
     }
@@ -59,6 +59,7 @@ pub(super) fn release(mut requests: Vec<Request>) {
         for next in tail {
             limit = limit.min(next.limit);
             if next.archive != first.archive
+                || next.release != first.release
                 || first.offset.checked_add(length) != Some(next.offset)
                 || next.length > limit.saturating_sub(length)
             {
@@ -78,12 +79,12 @@ pub(super) fn release(mut requests: Vec<Request>) {
                 data: OnceCell::new(),
             });
             for slot in run {
-                slot.batch = Some(batch.clone());
+                slot.grant.batch = Some(batch.clone());
             }
         }
         rest = remaining;
     }
     for request in requests {
-        request.ready.send(request.batch).ok();
+        request.ready.send(request.grant).ok();
     }
 }

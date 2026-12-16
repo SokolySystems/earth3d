@@ -149,6 +149,21 @@ impl NativeScenery {
         true
     }
 
+    /// Opt into a flight-local CPU cache of compressed building and street
+    /// tiles. Only signed layers with the cache grant participate. Both eyes
+    /// and all regions share the payload limit and at most 256 entries.
+    /// Hits still consume GPU admission and transient read buffer capacity.
+    /// Zero (default) discards the index. Outstanding copies stay charged
+    /// until delivery. Returns false when there is no city scheduler.
+    pub fn set_city_cache_bytes(&mut self, bytes: u32) -> bool {
+        let Some(pacer) = self.pacer.as_mut() else {
+            return false;
+        };
+        pacer.resize_cache(bytes);
+        self.still = None;
+        true
+    }
+
     /// Estimated building work released before the last scenery submission.
     /// Unscheduled requests bypass the queue and are excluded from the count.
     #[must_use]

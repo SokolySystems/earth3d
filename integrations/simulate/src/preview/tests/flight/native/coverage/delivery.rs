@@ -12,6 +12,7 @@ pub(super) struct Delivery {
     pub(super) limit: crate::SceneryBudget,
     end: u64,
     delivered: u64,
+    cache_limit: u32,
     rows: Vec<Value>,
 }
 
@@ -45,6 +46,9 @@ impl Delivery {
             limit,
             end,
             delivered: 0,
+            cache_limit: std::env::var("SIMULATE_CITY_CACHE_BYTES")
+                .map(|v| v.parse().unwrap())
+                .unwrap_or(0),
             rows: Vec::new(),
         }
     }
@@ -58,6 +62,7 @@ impl Delivery {
     }
 
     pub fn configure(&self, map: &mut NativeScenery) {
+        assert!(map.set_city_cache_bytes(self.cache_limit));
         assert!(map.set_city_streaming(CityStreaming {
             prioritize_view: true,
             bytes_per_second: Some(self.rate)
@@ -79,7 +84,12 @@ impl Delivery {
             .saturating_sub(stats.budget.late_upload_reserve);
         assert!(a.estimated_bytes <= room || (a.oversized && a.released == 1));
         assert_eq!(map.frame_stats().upload_bytes, stats.upload_bytes);
+        assert!(a.cache_bytes <= u64::from(self.cache_limit));
+        assert!(a.reused <= a.released);
+        let reads = map.read_stats();
         self.rows.push(json!({
+            "archive_reads":reads.reads, "archive_bytes":reads.bytes,
+            "cached":a.cache_bytes, "hits":a.reused,"reused":a.reused_bytes,
             "released":a.released_bytes,"waiting":a.waiting,"limited":a.rate_limited,
             "promoted":a.promoted,"cancelled":a.cancelled,"upload":stats.upload_bytes,
             "overage":stats.upload_overage,"resident":stats.resident_bytes,
@@ -91,6 +101,6 @@ impl Delivery {
     pub fn report(&self) -> Value {
         json!({"bytes_per_second":self.rate,"flight_frames":self.flight_frames,
             "resident_limit":self.limit.resident_bytes,"adaptive_drapes":self.limit.adaptive_drapes,
-            "delivered":self.delivered,"frames":self.rows})
+            "cache_limit":self.cache_limit,"delivered":self.delivered,"frames":self.rows})
     }
 }
