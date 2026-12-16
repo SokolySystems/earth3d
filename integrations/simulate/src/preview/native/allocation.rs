@@ -1,7 +1,9 @@
 //! Give optional geometry the remaining room after MapLibre queues the base scene.
+mod imagery;
 mod pools;
 mod resolution;
 mod warmup;
+pub(super) use imagery::ORTHO;
 pub(super) use resolution::Drapes;
 #[cfg(test)]
 mod tests;
@@ -30,7 +32,7 @@ pub struct SceneryBudget {
 }
 
 /// Logical GPU payload sampled when the primary view has queued its base layers.
-/// This excludes driver overhead, staging rings, source imagery, pipelines and
+/// This excludes driver overhead, staging rings, pipelines and
 /// private renderer buffers. Cover those with the host reserve.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneryPools {
@@ -44,6 +46,8 @@ pub struct SceneryPools {
     pub symbols: u64,
     /// Active, parked and free terrain drape textures, with mipmaps.
     pub drapes: u64,
+    /// Bound source imagery with its mip levels, shared across eyes.
+    pub imagery: u64,
     /// Shared DEM textures counted once.
     pub elevation: u64,
     /// Multisampled terrain drape scratch targets and their depth buffers.
@@ -63,6 +67,7 @@ impl SceneryPools {
             self.meshes,
             self.symbols,
             self.drapes,
+            self.imagery,
             self.elevation,
             self.scratch,
             self.targets,
@@ -122,12 +127,17 @@ pub(super) struct Allocation(std::rc::Rc<std::cell::RefCell<Tracker>>);
 struct Tracker {
     budget: Option<SceneryBudget>,
     late: [u64; 4],
+    imagery: Option<imagery::Imagery>,
     warmup: Option<warmup::Warmup>,
     pending: Option<SceneryStats>,
     last: Option<SceneryStats>,
 }
 
 impl Allocation {
+    pub(super) fn track_imagery(&self, catalog: std::sync::Arc<sim_scenery::CatalogScenery>) {
+        self.0.borrow_mut().imagery = Some(imagery::Imagery::new(catalog));
+    }
+
     fn set(&self, budget: Option<SceneryBudget>) -> bool {
         let mut tracker = self.0.borrow_mut();
         if tracker.budget == budget {
@@ -160,7 +170,10 @@ impl Allocation {
             tracker.pending = None;
             return limit;
         };
-        let pools = pools::measure(ctx, stereo);
+        let mut pools = pools::measure(ctx, stereo);
+        if let Some(imagery) = &tracker.imagery {
+            pools.imagery = imagery.bytes(&ctx.world);
+        }
         // The renderer exposes a draining counter. Restore this prefix in
         // NativeScenery::frame_stats so callers see both sides of admission.
         let early = ctx.renderer.queue.take_written_bytes();

@@ -14,6 +14,7 @@ fn protected_pools_and_late_writes_spend_the_allowance_before_landmarks() {
         meshes: 100,
         vectors: 200,
         targets: 40,
+        imagery: 30,
         ..Default::default()
     };
     let limit = LandmarkBudget {
@@ -22,7 +23,7 @@ fn protected_pools_and_late_writes_spend_the_allowance_before_landmarks() {
         ..LandmarkBudget::UNLIMITED
     };
     let mono = LIMIT.plan(pools, limit, 50, 0, false);
-    assert_eq!(mono.admitted.resident_bytes, 140);
+    assert_eq!(mono.admitted.resident_bytes, 110);
     assert_eq!(mono.admitted.upload_bytes, 120);
     assert_eq!(mono.admitted.triangles, 32);
     assert_eq!(mono.admitted.draws, 8);

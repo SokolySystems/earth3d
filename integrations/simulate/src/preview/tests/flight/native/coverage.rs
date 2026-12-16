@@ -115,12 +115,12 @@ impl History {
         }));
     }
 
-    fn report(&self) -> Value {
+    fn report(&self, flight_frames: u64) -> Value {
         // Equal weight for each flight frame with eligible anchors. A dense
         // skyline or a long stationary catch-up must not hide a cold turn.
         let mut coverage = 0.;
         let mut samples = 0u64;
-        for row in self.rows.iter().take(FRAMES as usize) {
+        for row in self.rows.iter().take(flight_frames as usize) {
             let count = |key: &str| row[key].as_u64().unwrap();
             let drawn = count("parents") + count("children");
             let total = drawn + count("waiting") + count("missing");
@@ -201,7 +201,7 @@ fn fly(
     }
     for i in 0..delivery.end() {
         let ns = i * 1_000_000_000 / 60;
-        let camera = pose(base, i);
+        let camera = pose(base, i.min(delivery.flight_frames - 1) % FRAMES);
         let left = camera.offset_eye(ns, if stereo { -0.032 } else { 0. });
         let right = if i == FRAMES - 1 {
             left
@@ -219,11 +219,12 @@ fn fly(
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        if i < FRAMES {
-            times.push(start.elapsed().as_micros());
+        let us = start.elapsed().as_micros();
+        if i < delivery.flight_frames {
+            times.push(us);
             max_upload = max_upload.max(map.frame_stats().upload_bytes);
         }
-        delivery.observe(i, map);
+        delivery.observe(i, map, us);
         let world = map.draw_world();
         let frame = audit::finish(world).unwrap();
         assert_eq!(frame.targets.len(), histories.len());
@@ -300,7 +301,8 @@ fn mesh_flight() {
     };
     let route = std::env::var("SIMULATE_MESH_ROUTE").is_ok_and(|v| v == "1");
     let driver = workers.handle().clone();
-    let limit = Some(cities::pacing::LIMIT);
+    let mut delivery = Delivery::new(&region);
+    let limit = Some(delivery.limit);
     let mut probes = None;
     let mut map = if route {
         let library = Library::new(
@@ -317,7 +319,6 @@ fn mesh_flight() {
     .unwrap();
     assert_eq!(map.format(), BuildingFormat::Mlt);
     assert_eq!(map.building_zoom_range(), Some((15, 16)));
-    let mut delivery = Delivery::new(&region);
     delivery.configure(&mut map);
     let stereo = !std::env::var("SIMULATE_MESH_STEREO").is_ok_and(|v| v == "0");
     let phase = if stereo { Phase::Night } else { Phase::Cold };
@@ -325,7 +326,7 @@ fn mesh_flight() {
         .unwrap();
     let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo, &mut delivery);
     let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
-        "delivery":delivery.report(),"buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(History::report).collect::<Vec<_>>()});
+        "delivery":delivery.report(),"buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(|h| h.report(delivery.flight_frames)).collect::<Vec<_>>()});
     std::fs::write(
         out.join("flight.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

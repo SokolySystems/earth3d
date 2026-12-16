@@ -34,6 +34,7 @@ impl Mount {
                 .map_err(|source| MapAdapterError::RendererInit { source })?;
         let air = air::Air::default();
         let landmark = landmark::Layer::new(height);
+        landmark.allocation.track_imagery(scenery.clone());
         let mut layers = plugins(
             format,
             scenery.clone(),
@@ -52,7 +53,7 @@ impl Mount {
         map.set_available_memory(tier.available_memory_bytes());
         map.set_drape_budget(tier.otw_drape_budget());
         supply_catalog_dem_synchronously(&mut map, &scenery)?;
-        supply_catalog_ortho_synchronously(&mut map, &scenery, "ortho")?;
+        supply_catalog_ortho_synchronously(&mut map, &scenery, allocation::ORTHO)?;
         let slot = map.register_view_slot(ViewSlotConfig {
             size,
             depth_readout: false,

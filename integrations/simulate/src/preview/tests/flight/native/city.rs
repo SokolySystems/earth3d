@@ -232,7 +232,7 @@ fn city_replay() {
             assert_eq!(ground["source"], "pmtiles");
             assert!(ground["imagery_tiles"].as_u64().unwrap() > 0);
             assert!(matches!(native_tier(), CockpitDeviceTier::Desktop));
-            metrics["drapes"] = drapes::replay(create(None), &gpu, pose, &out);
+            metrics["drapes"] = drapes::replay(create(None), &gpu, pose, &out, &scenery);
         }
         if std::env::var("SIMULATE_CHECK_CITY_PACING").as_deref() == Ok("1") {
             metrics["pacing"] =

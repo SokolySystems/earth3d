@@ -8,6 +8,8 @@ const DEFAULT_RATE: u64 = 1536 << 10;
 
 pub(super) struct Delivery {
     rate: NonZeroU64,
+    pub(super) flight_frames: u64,
+    pub(super) limit: crate::SceneryBudget,
     end: u64,
     delivered: u64,
     rows: Vec<Value>,
@@ -17,18 +19,30 @@ impl Delivery {
     pub fn new(region: &Region) -> Self {
         let rate =
             cities::pacing::configured_rate().unwrap_or(NonZeroU64::new(DEFAULT_RATE).unwrap());
+        let laps = std::env::var("SIMULATE_MESH_LAPS")
+            .map(|v| v.parse::<std::num::NonZeroU8>().unwrap().get())
+            .unwrap_or(1);
+        let flight_frames = u64::from(laps) * FRAMES;
+        let mut limit = cities::pacing::LIMIT;
+        if let Ok(mib) = std::env::var("SIMULATE_MESH_RESIDENT_MIB") {
+            limit.resident_bytes =
+                u64::from(mib.parse::<std::num::NonZeroU32>().unwrap().get()) << 20;
+            limit.adaptive_drapes = true;
+        }
         let payload = region.map.tile_payload(ArtifactKind::MeshPmtiles).unwrap();
         let bytes = payload.end - payload.start;
         // Give a slow connection enough presentation time to deliver a whole
         // archive. Keep the same camera motion and original timing sample.
         let end = if rate.get() < DEFAULT_RATE {
             let delivery = bytes.saturating_mul(60).div_ceil(rate.get());
-            delivery.saturating_add(90).clamp(FRAMES, 4800)
+            delivery.saturating_add(90).min(4800).max(flight_frames)
         } else {
-            FRAMES
+            flight_frames
         };
         Self {
             rate,
+            flight_frames,
+            limit,
             end,
             delivered: 0,
             rows: Vec::new(),
@@ -50,7 +64,7 @@ impl Delivery {
         }));
     }
 
-    pub fn observe(&mut self, i: u64, map: &NativeScenery) {
+    pub fn observe(&mut self, i: u64, map: &NativeScenery, us: u128) {
         let a = map.city_admission().unwrap();
         self.delivered = self.delivered.saturating_add(a.released_bytes);
         let allowed = u128::from(self.rate.get()) * u128::from(i + 15) / 60;
@@ -68,11 +82,15 @@ impl Delivery {
         self.rows.push(json!({
             "released":a.released_bytes,"waiting":a.waiting,"limited":a.rate_limited,
             "promoted":a.promoted,"cancelled":a.cancelled,"upload":stats.upload_bytes,
-            "overage":stats.upload_overage,"resident":stats.resident_bytes
+            "overage":stats.upload_overage,"resident":stats.resident_bytes,
+            "render_wait_us":us,"drape_edge":stats.pools.drape_edge,
+            "imagery":stats.pools.imagery,"resident_overage":stats.resident_overage
         }));
     }
 
     pub fn report(&self) -> Value {
-        json!({"bytes_per_second":self.rate,"flight_frames":FRAMES,"delivered":self.delivered,"frames":self.rows})
+        json!({"bytes_per_second":self.rate,"flight_frames":self.flight_frames,
+            "resident_limit":self.limit.resident_bytes,"adaptive_drapes":self.limit.adaptive_drapes,
+            "delivered":self.delivered,"frames":self.rows})
     }
 }
