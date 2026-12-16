@@ -1,5 +1,6 @@
 //! One compressed-byte allowance for the whole route, shared by both eyes.
 use super::Request;
+use earth3d_core::vector_layer::SKYLINE_ZOOM;
 use glam::{DMat4, DVec2};
 use sim_geo::Geodetic;
 use sim_maplibre::{ConformalFrameStamp, clip_from_anchor_enu, local_enu_from_geodetic};
@@ -16,6 +17,9 @@ pub struct CityStreaming {
     /// Prefer the current view in either eye over overscan. Fixed zooms
     /// use screen coverage and restore arrival priority after one second.
     /// Multi-level sources favor visible parents and sample ground coverage.
+    /// On a cold start, one visible skyline tile of comparable coverage
+    /// may lead if it saves at least a quarter second at the configured rate.
+    /// Equally due skyline tiles favor the view within their queue group.
     /// Their priority window scales with queued bytes from one to eight seconds.
     /// At the head of the queue, an aged detail may yield once to new
     /// visible coverage at a coarser zoom.
@@ -24,6 +28,11 @@ pub struct CityStreaming {
 
 // Fixed point preserves fractional bytes for low rates and high frame rates.
 const UNIT: u128 = 1_000_000_000;
+
+fn sampled_rank(zoom: u8) -> u16 {
+    1 + 2 * u16::from(zoom)
+}
+
 #[derive(Default)]
 pub(super) struct Stream {
     pub policy: CityStreaming,
@@ -74,6 +83,31 @@ impl Stream {
         self.policy.bytes_per_second.is_none() || self.credit >= u128::from(bytes) * UNIT
     }
 
+    // On a cold view a dense block can keep the whole skyline blank.
+    // Allow one comparable visible parent through with at most a quarter
+    // second of additional credit beyond the initial burst.
+    pub(super) fn first_view(&self, queue: &mut [Request]) {
+        let (Some(head), Some(rate)) = (queue.first(), self.policy.bytes_per_second) else {
+            return;
+        };
+        let (rank, cost) = head.priority;
+        let half = rate.get() / 2;
+        if rank != sampled_rank(SKYLINE_ZOOM) || head.length <= half || self.fits(head.length) {
+            return;
+        }
+        // Demand at least four fifths of the best sampled footprint.
+        let minimum = ((u64::MAX - cost) * 4).div_ceil(5);
+        let candidate = queue.iter().position(|r| {
+            r.priority.0 == rank
+                && u64::MAX - r.priority.1 >= minimum
+                && r.length <= half
+                && head.length - r.length >= rate.get().div_ceil(4)
+        });
+        if let Some(prefix) = candidate.and_then(|i| queue.get_mut(..=i)) {
+            prefix.rotate_right(1);
+        }
+    }
+
     pub fn spend(&mut self, bytes: u64) {
         self.credit = self.credit.saturating_sub(u128::from(bytes) * UNIT);
     }
@@ -101,7 +135,7 @@ impl Eye<'_> {
         }
         // Each level has two ranks. Keep conservative frustum hits
         // ahead of finer detail even if a ground-plane sample misses.
-        let rank = 1 + u16::from(level.unwrap_or_default()) * 2;
+        let rank = sampled_rank(level.unwrap_or_default());
         let hits = self
             .samples
             .iter()
@@ -171,7 +205,7 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>, m
     });
     for (index, request) in queue.iter_mut().enumerate() {
         request.order = index;
-        request.priority = if now >= request.fifo_at {
+        request.priority = if !multilevel && now >= request.fifo_at {
             (0, 0)
         } else if let Some((z, x, y)) = request.tile {
             let b = earth3d_core::tile_bounds(z, x, y);
@@ -187,9 +221,38 @@ pub(super) fn prioritize(queue: &mut [Request], now: Duration, eyes: Eyes<'_>, m
             (u16::MAX, 0)
         };
     }
-    queue.sort_unstable_by_key(|r| (r.priority, r.order));
+    queue.sort_unstable_by_key(|r| {
+        if now >= r.fifo_at {
+            ((0, 0), r.order)
+        } else {
+            (r.priority, r.order)
+        }
+    });
     if multilevel {
+        prefer_batch(queue, now);
         prefer_coverage(queue, now);
+    }
+}
+
+// A slow connection can age an entire cold batch at once. Within the
+// leading group of equally old parents only, prefer the current view.
+// A request that already yielded must be served before another promotion.
+fn prefer_batch(queue: &mut [Request], now: Duration) {
+    let Some(head) = queue.first() else { return };
+    if head.yielded_to_coverage || now < head.fifo_at {
+        return;
+    }
+    let best = queue
+        .iter()
+        .take_while(|r| {
+            r.fifo_at == head.fifo_at && r.tile.is_some_and(|(z, _, _)| z == SKYLINE_ZOOM)
+        })
+        .enumerate()
+        .filter(|(_, r)| r.priority.0 == sampled_rank(SKYLINE_ZOOM))
+        .min_by_key(|(_, r)| r.priority)
+        .map(|(index, _)| index);
+    if let Some(prefix) = best.and_then(|index| queue.get_mut(..=index)) {
+        prefix.rotate_right(1);
     }
 }
 

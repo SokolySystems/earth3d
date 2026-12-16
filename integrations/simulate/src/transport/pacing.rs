@@ -210,6 +210,7 @@ pub(crate) struct Controller {
     rx: mpsc::Receiver<Request>,
     queue: VecDeque<Request>,
     multilevel: bool,
+    started: bool,
     stream: stream::Stream,
     cache: cache::Cache,
     pub(crate) last: CityAdmission,
@@ -229,6 +230,7 @@ impl Controller {
                 rx,
                 queue: VecDeque::new(),
                 multilevel: false,
+                started: false,
                 stream: stream::Stream::default(),
                 cache: cache::Cache::default(),
                 last: CityAdmission::default(),
@@ -308,7 +310,11 @@ impl Controller {
         self.stream
             .refill(now, self.queue.iter().map(|r| r.length).max().unwrap_or(0));
         if self.stream.policy.prioritize_view && self.queue.len() > 1 {
-            stream::prioritize(self.queue.make_contiguous(), now, eyes, self.multilevel);
+            let queue = self.queue.make_contiguous();
+            stream::prioritize(queue, now, eyes, self.multilevel);
+            if self.multilevel && !self.started && queue.iter().all(|r| now < r.fifo_at) {
+                self.stream.first_view(queue);
+            }
         }
     }
 
@@ -394,6 +400,7 @@ impl Controller {
             {
                 head.yielded_to_coverage = true;
             }
+            self.started = true;
             stats.released = stats.released.wrapping_add(1);
             stats.estimated_bytes = stats.estimated_bytes.saturating_add(request.bytes);
             stats.oversized = oversized;

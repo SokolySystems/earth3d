@@ -12,9 +12,10 @@ use sim_maplibre::{clip_from_anchor_enu, local_enu_from_geodetic};
 
 const SIZE: [u32; 2] = [1280, 720];
 const FRAMES: u64 = 480;
+const HOLD: u64 = 90;
 
 fn pose(mut base: Pose, i: u64) -> Pose {
-    let progress = (i.saturating_sub(90) as f64 / 300.).min(1.);
+    let progress = (i.saturating_sub(HOLD) as f64 / 300.).min(1.);
     let t = (std::f64::consts::TAU * progress).cos() * 0.5 + 0.5;
     base.0[0] += 0.004 * (1. - t);
     base.0[1] += 0.003 * (1. - t);
@@ -115,24 +116,39 @@ impl History {
         }));
     }
 
-    fn report(&self, flight_frames: u64) -> Value {
-        // Equal weight for each flight frame with eligible anchors. A dense
-        // skyline or a long stationary catch-up must not hide a cold turn.
-        let mut coverage = 0.;
-        let mut samples = 0u64;
-        for row in self.rows.iter().take(flight_frames as usize) {
+    fn coverage(&self, frames: u64) -> Option<f64> {
+        let mut sum = 0.;
+        let mut samples = 0_u64;
+        for row in self.rows.iter().take(frames as usize) {
             let count = |key: &str| row[key].as_u64().unwrap();
             let drawn = count("parents") + count("children");
             let total = drawn + count("waiting") + count("missing");
             if total > 0 {
-                coverage += drawn as f64 / total as f64;
+                sum += drawn as f64 / total as f64;
                 samples = samples.wrapping_add(1);
             }
         }
-        assert!(samples > 0, "flight never saw the signed city");
-        json!({"up":self.upgrades,"down":self.downgrades,"mixed":self.mixed,"gaps":self.gaps,
-            "flight_mean_anchor_coverage":coverage / samples as f64,"frames":self.rows})
+        (samples > 0).then(|| sum / samples as f64)
     }
+
+    fn report(&self, flight_frames: u64) -> Value {
+        // Read grants and draw calls may precede any visible building.
+        // Ignore the stationary drain at the end of a constrained flight.
+        let first = self
+            .rows
+            .iter()
+            .take(flight_frames as usize)
+            .position(|row| {
+                row["parents"].as_u64().unwrap() + row["children"].as_u64().unwrap() > 0
+            });
+        json!({"up":self.upgrades,"down":self.downgrades,"mixed":self.mixed,"gaps":self.gaps,
+            "first_visible_frame":first,
+            "initial_hold_coverage":self.coverage(HOLD.min(flight_frames)),
+            "first_lap_coverage":self.coverage(FRAMES.min(flight_frames)),
+            "flight_mean_anchor_coverage":self.coverage(flight_frames).expect("flight never saw the signed city"),
+            "frames":self.rows})
+    }
+
     fn verify(&self, delivery: &Delivery) {
         if !delivery.constrained() {
             assert!(self.upgrades > 0 && self.downgrades > 0 && self.mixed > 0);

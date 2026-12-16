@@ -305,3 +305,115 @@ fn check_aged_detail(visible: bool) {
     step(&mut c, 3000, 0);
     assert!(matches!(more.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
 }
+
+#[test]
+fn one_visible_skyline_can_start_early_without_borrowing_bandwidth() {
+    use crate::{
+        CityStreaming,
+        transport::pacing::{Controller, TILE},
+    };
+    use maplibre::io::source_client::ByteRange;
+    use std::task::{Context, Poll, Waker};
+
+    let (controller, sender) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
+    c.configure(CityStreaming {
+        prioritize_view: true,
+        bytes_per_second: std::num::NonZeroU64::new(100),
+    });
+    let eye = crate::preview::tests::midtown_eye();
+    let mut cx = Context::from_waker(Waker::noop());
+    let step = |c: &mut Controller, ms| {
+        c.advance(None, 0, Duration::from_millis(ms), [None, Some(&eye)]);
+    };
+    let gate = sender.gate(BuildingFormat::Mlt, 100..800);
+    let read = |z, lon, lat, offset, length| {
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, z);
+        Box::pin(TILE.scope((z, x, y), gate.wait(ByteRange { offset, length })))
+    };
+    step(&mut c, 0);
+    // Equal screen coverage isolates transfer cost from the geometric ranking.
+    let mut dense = read(15, -73.988, 40.755, 100, 100);
+    let mut cancelled = read(15, -73.988, 40.755, 200, 50);
+    let mut distant = read(15, -74.1, 40.6, 250, 5);
+    let mut child = read(16, -73.988, 40.755, 255, 10);
+    let mut first = read(15, -73.988, 40.755, 265, 40);
+    for job in [
+        &mut dense,
+        &mut cancelled,
+        &mut distant,
+        &mut child,
+        &mut first,
+    ] {
+        assert!(job.as_mut().poll(&mut cx).is_pending());
+    }
+    step(&mut c, 0);
+    assert!(c.last.rate_limited);
+    assert_eq!(c.last.released, 0);
+    drop(cancelled);
+    step(&mut c, 149);
+    assert_eq!((c.last.cancelled, c.last.released), (1, 0));
+    step(&mut c, 150);
+    assert!(matches!(first.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+    assert_eq!((c.last.promoted, c.last.released_bytes), (1, 40));
+    let mut another = read(15, -73.988, 40.755, 305, 40);
+    assert!(another.as_mut().poll(&mut cx).is_pending());
+    step(&mut c, 550);
+    assert_eq!(c.last.released, 0);
+    step(&mut c, 1150);
+    assert!(matches!(dense.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+    for job in [&mut another, &mut child, &mut distant] {
+        assert!(job.as_mut().poll(&mut cx).is_pending());
+    }
+}
+
+#[test]
+fn aged_skyline_favors_the_view_only_within_its_own_deadline() {
+    use crate::{
+        CityStreaming,
+        transport::pacing::{Controller, TILE},
+    };
+    use maplibre::io::source_client::ByteRange;
+    use std::task::{Context, Poll, Waker};
+
+    for same_batch in [true, false] {
+        let (controller, sender) = Controller::new();
+        let mut c = controller.with_levels(Some((15, 16)));
+        c.configure(CityStreaming {
+            prioritize_view: true,
+            bytes_per_second: std::num::NonZeroU64::new(40),
+        });
+        let mut cx = Context::from_waker(Waker::noop());
+        let eye = crate::preview::tests::midtown_eye();
+        let step = |c: &mut Controller, ms| {
+            c.advance(None, 0, Duration::from_millis(ms), [Some(&eye), None])
+        };
+        let gate = sender.gate(BuildingFormat::Mlt, 100..200);
+        let read = |lon, lat, offset| {
+            let (x, y) = earth3d_core::lon_lat_to_tile_xy(lon, lat, 15);
+            Box::pin(TILE.scope((15, x, y), gate.wait(ByteRange { offset, length: 40 })))
+        };
+        step(&mut c, 0);
+        let mut outside = read(-74.1, 40.6, 100);
+        let mut visible = read(-73.988, 40.755, 140);
+        assert!(outside.as_mut().poll(&mut cx).is_pending());
+        if !same_batch {
+            step(&mut c, 0);
+        }
+        assert!(visible.as_mut().poll(&mut cx).is_pending());
+        step(&mut c, 10);
+        assert_eq!(c.last.released, 0);
+        // Idle credit admits exactly one intact read even after a long pause.
+        step(&mut c, 3000);
+        let (first, second) = if same_batch {
+            (&mut visible, &mut outside)
+        } else {
+            (&mut outside, &mut visible)
+        };
+        assert!(matches!(first.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(c.last.promoted, usize::from(same_batch));
+        step(&mut c, 4000);
+        assert!(matches!(second.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+    }
+}
