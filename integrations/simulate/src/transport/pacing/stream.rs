@@ -275,6 +275,53 @@ fn samples(frame: &ConformalFrameStamp, p: DMat4) -> [Option<DVec2>; 63] {
     })
 }
 
+// Bound work independently of the size of a country archive. Both eyes
+// contribute to one set, ordered by the same footprint as flight admission.
+pub(super) fn departure(eyes: Eyes<'_>, window: earth3d_core::ground::Window) -> Vec<(u32, u32)> {
+    use std::collections::BTreeMap;
+    let mut cells = BTreeMap::new();
+    let side = 1_i32 << SKYLINE_ZOOM;
+    for frame in eyes.into_iter().flatten() {
+        let projection = clip_from_anchor_enu(frame);
+        let eye = Eye {
+            frame,
+            projection,
+            samples: samples(frame, projection),
+        };
+        let (x, y) = earth3d_core::lon_lat_to_tile_xy(
+            frame.anchor.lon_deg,
+            frame.anchor.lat_deg,
+            SKYLINE_ZOOM,
+        );
+        for row in y.saturating_sub(4)..=(y + 4).min(side as u32 - 1) {
+            for dx in -4..=4 {
+                let col = (x as i32 + dx).rem_euclid(side) as u32;
+                if window.around(col, row, 0).is_none() {
+                    continue;
+                }
+                let (center, width) = footprint(SKYLINE_ZOOM, col, row);
+                if let Some((rank, cost)) = eye.score(&center, width, Some(SKYLINE_ZOOM), None)
+                    && rank == sampled_rank(SKYLINE_ZOOM)
+                {
+                    let best = cells.entry((col, row)).or_insert(cost);
+                    *best = (*best).min(cost);
+                }
+            }
+        }
+    }
+    let mut order: Vec<_> = cells.into_iter().collect();
+    order.sort_unstable_by_key(|&(cell, cost)| (cost, cell));
+    order.into_iter().take(32).map(|(cell, _)| cell).collect()
+}
+
+fn footprint(z: u8, x: u32, y: u32) -> (Geodetic, f64) {
+    let b = earth3d_core::tile_bounds(z, x, y);
+    let lat = (b.max_lat + b.min_lat) * 0.5;
+    let center = Geodetic::from_degrees(lat, (b.max_lon + b.min_lon) * 0.5, 0.);
+    let width_rad = (b.max_lon - b.min_lon).to_radians() * lat.to_radians().cos();
+    (center, width_rad)
+}
+
 pub(super) fn prioritize(
     queue: &mut [Request],
     now: Duration,
@@ -297,10 +344,7 @@ pub(super) fn prioritize(
         request.priority = if !multilevel && now >= request.fifo_at {
             (0, 0)
         } else if let Some((z, x, y)) = request.tile {
-            let b = earth3d_core::tile_bounds(z, x, y);
-            let lat = (b.max_lat + b.min_lat) * 0.5;
-            let center = Geodetic::from_degrees(lat, (b.max_lon + b.min_lon) * 0.5, 0.);
-            let width_rad = (b.max_lon - b.min_lon).to_radians() * lat.to_radians().cos();
+            let (center, width_rad) = footprint(z, x, y);
             let rate = predict.filter(|_| z == SKYLINE_ZOOM);
             let mut gaps = [0.; 2];
             let priority = eyes

@@ -92,3 +92,18 @@ fn potential_growth_limits_new_fills_but_actual_demand_reclaims_hot_bytes() {
     cap.reserved_bytes = u64::MAX;
     assert_eq!(policy.capacity(cap, frame, 9 << 20), 0);
 }
+
+#[test]
+fn preflight_respects_cache_ceiling_host_and_read_pool() {
+    let shared = Shared {
+        maximum: 4096,
+        reads: 2048,
+    };
+    assert_eq!(shared.departure_limit(None), 0);
+    assert_eq!(shared.departure_limit(Some(CAP)), 4096);
+    let mut cap = CAP;
+    cap.resident_bytes = cap.reserved_bytes + 3072;
+    assert_eq!(shared.departure_limit(Some(cap)), 1024);
+    cap.reserved_bytes = cap.resident_bytes;
+    assert_eq!(shared.departure_limit(Some(cap)), 0);
+}

@@ -199,3 +199,60 @@ impl NativeScenery {
         self.pacer.as_ref().map(|p| p.last)
     }
 }
+
+impl Region {
+    /// Stage visible skyline parents on a loading worker, before creating
+    /// or submitting a native view. For a route, choose the departure region
+    /// from [RouteCities::regions]. No network requests or GPU work.
+    ///
+    /// The byte allowance includes PMTiles directory lookups. The nearest
+    /// nine-by-nine tile neighbourhood of each eye contributes to one ranked
+    /// list of at most 32 sampled parents. Oversize tiles are skipped.
+    /// Unsupported packs and layers without cache rights yield an empty result.
+    ///
+    /// # Errors
+    ///
+    /// Returns a directory error for malformed or unreadable local archives.
+    pub fn preload_departure_blocking(
+        &self,
+        budget: &ReadBudget,
+        left: &ConformalFrameStamp,
+        right: Option<&ConformalFrameStamp>,
+        maximum: u32,
+    ) -> Result<crate::Departure, PreviewError> {
+        let Some((archive, _)) = &self.mesh else {
+            return Ok(crate::Departure::default());
+        };
+        crate::Departure::prepare_blocking(
+            &self.map,
+            archive,
+            budget,
+            [Some(left), right],
+            self.mesh_bounds,
+            maximum,
+        )
+        .map_err(|source| PreviewError::Directory {
+            region: self.map.verified().manifest().region_id.clone(),
+            kind: ArtifactKind::MeshPmtiles,
+            source,
+        })
+    }
+}
+
+impl NativeScenery {
+    /// Move an optional preflight cache into a multi-level view. Configure
+    /// cache limits first. Returns false after submission, for an empty cache,
+    /// or if the resident allowance cannot hold the whole selection.
+    /// Ordinary requests must match the signed release, archive and range
+    /// before reusing bytes. No flight bandwidth credit is created or spent.
+    pub fn install_departure(&mut self, departure: crate::Departure) -> bool {
+        let Some(pacer) = self.pacer.as_mut() else {
+            return false;
+        };
+        let scene = &self.landmark.allocation;
+        let shared = scene
+            .shared()
+            .map(|policy| policy.departure_limit(scene.budget()));
+        pacer.install_departure(departure, shared)
+    }
+}

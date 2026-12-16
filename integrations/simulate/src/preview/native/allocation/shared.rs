@@ -18,7 +18,8 @@ impl NativeScenery {
     /// The host caps the cache in bytes. It only grows on licensed reads
     /// and yields to scenery, including landmarks, across both eyes.
     ///
-    /// The cache stays off until a budgeted submission. With adaptive drapes,
+    /// A staged departure can use spare bytes before the first submission.
+    /// Other fills wait for a budgeted submission. With adaptive drapes,
     /// sustained growth near the target can reduce the drape edge before an
     /// overrun. Zero permits this protection without storing payloads.
     /// Use [Self::set_city_cache_bytes] to resume separate accounting.
@@ -50,6 +51,15 @@ impl SceneryPools {
 }
 
 impl Shared {
+    pub(in crate::preview::native) fn departure_limit(self, budget: Option<SceneryBudget>) -> u32 {
+        budget.map_or(0, |cap| {
+            cap.resident_bytes
+                .saturating_sub(cap.reserved_bytes)
+                .saturating_sub(u64::from(self.reads))
+                .min(u64::from(self.maximum)) as u32
+        })
+    }
+
     fn capacity(self, budget: SceneryBudget, frame: SceneryStats, charged: u64) -> u32 {
         // Reprice the last frame under the current host reservation. Carrying
         // its own cache charge forward would make the limit oscillate.

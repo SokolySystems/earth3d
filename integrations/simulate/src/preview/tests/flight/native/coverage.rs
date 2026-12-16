@@ -299,6 +299,37 @@ fn mount_route_blocking(
     (cities, summary(stats))
 }
 
+fn preload_blocking(
+    map: &mut NativeScenery,
+    region: &Region,
+    budget: &ReadBudget,
+    base: Pose,
+    stereo: bool,
+) -> Value {
+    let maximum = std::env::var("SIMULATE_DEPARTURE_BYTES")
+        .map(|v| v.parse::<u32>().unwrap())
+        .unwrap_or(0);
+    let first = pose(base, 0);
+    let left = first.offset_eye(0, if stereo { -0.032 } else { 0. });
+    let right = stereo.then(|| first.offset_eye(0, 0.032));
+    let before = budget.stats();
+    let start = Instant::now();
+    let staged = region
+        .preload_departure_blocking(budget, &left, right.as_ref(), maximum)
+        .unwrap();
+    let elapsed = start.elapsed();
+    let after = budget.stats();
+    assert_eq!(after.bytes - before.bytes, staged.read_bytes());
+    assert!(staged.cached_bytes() <= staged.read_bytes());
+    assert!(staged.read_bytes() <= u64::from(maximum));
+    let report = json!({"max":maximum,"bytes":staged.read_bytes(),"cached":staged.cached_bytes(),
+        "reads":after.reads-before.reads,"tiles":staged.tiles(),"elapsed_us":elapsed.as_micros()});
+    if staged.tiles() > 0 {
+        assert!(map.install_departure(staged));
+    }
+    report
+}
+
 #[test]
 #[ignore = "requires GPU and a signed two-level skyline pack"]
 fn mesh_flight() {
@@ -326,6 +357,7 @@ fn mesh_flight() {
         tier: CockpitDeviceTier::Desktop,
         budget: ReadBudget::new(2, 2 << 20).unwrap(),
     };
+    let pool = options.budget.clone();
     let route = std::env::var("SIMULATE_MESH_ROUTE").is_ok_and(|v| v == "1");
     let driver = workers.handle().clone();
     let mut delivery = Delivery::new(&region);
@@ -351,12 +383,13 @@ fn mesh_flight() {
         map.set_frame_trace_capacity(delivery.end() as usize);
     }
     let stereo = !std::env::var("SIMULATE_MESH_STEREO").is_ok_and(|v| v == "0");
+    let departure = preload_blocking(&mut map, &region, &pool, base, stereo);
     let phase = if stereo { Phase::Night } else { Phase::Cold };
     map.set_daylight(&phase.sky_at(base.0[0], base.0[1]))
         .unwrap();
     let (histories, timings) = fly(&db, &mut map, &gpu, base, &out, stereo, &mut delivery);
     delivery.export_trace(&mut map, &out, trace);
-    let report = json!({"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
+    let report = json!({"departure":departure,"region":name,"attribution":region.attribution(),"release":region.release_id(),"gpu":gpu.adapter.get_info().name,
         "delivery":delivery.report(),"buildings":db.points.len(),"level_probes":probes,"reads":summary(map.read_stats()),"stereo":stereo,"route":route,"audited_render_wait":timings,"base_pose":base.0,"eyes":histories.iter().map(|h| h.report(delivery.flight_frames)).collect::<Vec<_>>()});
     std::fs::write(
         out.join("flight.json"),

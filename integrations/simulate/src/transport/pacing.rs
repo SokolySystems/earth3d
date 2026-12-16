@@ -2,6 +2,8 @@
 //! waiting for a frame can starve metadata and ground reads on the same pool.
 mod batch;
 mod cache;
+mod departure;
+pub use departure::Departure;
 mod stream;
 use super::{ByteRange, SourceFetchError};
 use crate::{BuildingFormat, SceneryBudget};
@@ -217,6 +219,7 @@ pub(crate) struct Controller {
     queue: VecDeque<Request>,
     multilevel: bool,
     started: bool,
+    submitted: bool,
     pub(crate) reserve_skyline: SkylineReserve,
     stream: stream::Stream,
     cache: cache::Cache,
@@ -238,6 +241,7 @@ impl Controller {
                 queue: VecDeque::new(),
                 multilevel: false,
                 started: false,
+                submitted: false,
                 reserve_skyline: SkylineReserve::Off,
                 stream: stream::Stream::default(),
                 cache: cache::Cache::default(),
@@ -335,6 +339,7 @@ impl Controller {
         now: Duration,
         eyes: stream::Eyes<'_>,
     ) {
+        self.submitted = true;
         self.cache.reclaim();
         let enabled = self.cache.enabled()
             || budget.is_some()

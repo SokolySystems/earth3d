@@ -20,4 +20,4 @@ pub use preview::{
 };
 pub use resources::{ResourceAccess, ResourceStep, WorldResources};
 pub use route::flight_resources_blocking;
-pub use transport::pacing::{CityAdmission, CityStreaming, SkylineReserve};
+pub use transport::pacing::{CityAdmission, CityStreaming, Departure, SkylineReserve};

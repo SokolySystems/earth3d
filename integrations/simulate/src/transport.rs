@@ -168,20 +168,26 @@ pub(crate) fn reader_blocking<'a>(
     budget: &'a ReadBudget,
     kind: ArtifactKind,
 ) -> PmtResult<PmTilesReader<Local<'a>>> {
-    let size = map
-        .verified()
-        .manifest()
-        .artifacts
-        .iter()
-        .find(|a| a.kind == kind)
-        .ok_or(PmtError::InvalidEntry)?
-        .size_bytes;
-    PmTilesReader::try_from_source(Local {
-        map,
-        budget,
-        kind,
-        size,
-    })
+    PmTilesReader::try_from_source(Local::new(map, budget, kind)?)
+}
+
+impl<'a> Local<'a> {
+    fn new(map: &'a OpenMap, budget: &'a ReadBudget, kind: ArtifactKind) -> PmtResult<Self> {
+        let size = map
+            .verified()
+            .manifest()
+            .artifacts
+            .iter()
+            .find(|a| a.kind == kind)
+            .ok_or(PmtError::InvalidEntry)?
+            .size_bytes;
+        Ok(Self {
+            map,
+            budget,
+            kind,
+            size,
+        })
+    }
 }
 
 #[cfg(test)]

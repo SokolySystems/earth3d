@@ -61,7 +61,6 @@ impl Cache {
         self.charged.load(Relaxed)
     }
 
-    #[cfg(test)]
     pub(super) fn limit(&self) -> u64 {
         self.limit
     }
@@ -110,6 +109,44 @@ impl Cache {
         if length > self.limit || self.position(request).is_some() {
             return None;
         }
+        self.allocate(release, &request.archive, request.offset, length)
+    }
+
+    pub(super) fn stage(
+        &mut self,
+        release: &str,
+        archive: &str,
+        offset: u64,
+        bytes: &[u8],
+    ) -> bool {
+        let length = bytes.len() as u64;
+        // Staging cannot evict a higher-ranked block. PMTiles can encode
+        // several neighbouring cells as one shared run.
+        if self.entries.len() >= MAX_ENTRIES
+            || length > self.limit.saturating_sub(self.charged())
+            || self.entries.iter().any(|e| {
+                e.offset == offset
+                    && e.slot.length == length
+                    && e.release == release
+                    && e.archive == archive
+            })
+        {
+            return false;
+        }
+        let Some(slot) = self.allocate(release, archive, offset, length) else {
+            return false;
+        };
+        slot.fill(bytes);
+        true
+    }
+
+    fn allocate(
+        &mut self,
+        release: &str,
+        archive: &str,
+        offset: u64,
+        length: u64,
+    ) -> Option<Arc<Slot>> {
         while self.entries.len() >= MAX_ENTRIES || self.charged() > self.limit - length {
             let index = self
                 .entries
@@ -124,9 +161,9 @@ impl Cache {
             bytes: OnceLock::new(),
         });
         self.entries.push_back(Entry {
-            release: release.clone(),
-            archive: request.archive.clone(),
-            offset: request.offset,
+            release: release.to_owned(),
+            archive: archive.to_owned(),
+            offset,
             slot: slot.clone(),
         });
         Some(slot)

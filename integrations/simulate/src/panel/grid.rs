@@ -78,6 +78,15 @@ pub(crate) fn publish_grid(root: &Path, edge: u32) -> (Library, String) {
 }
 
 pub(crate) fn publish_with_uses(root: &Path, edge: u32, uses: &[&str]) -> (Library, String) {
+    publish_layers(root, edge, uses, None)
+}
+
+pub(crate) fn publish_layers(
+    root: &Path,
+    edge: u32,
+    uses: &[&str],
+    mesh: Option<fn(&Path) -> ArtifactRecord>,
+) -> (Library, String) {
     let parent = root.join("publisher");
     let dir = parent.join(REGION);
     let keys = root.join("keys");
@@ -92,11 +101,19 @@ pub(crate) fn publish_with_uses(root: &Path, edge: u32, uses: &[&str]) -> (Libra
             .atan()
             .to_degrees()
     };
+    let mut artifacts = vec![archive(&source, edge)];
+    if let Some(build) = mesh {
+        artifacts.push(build(&dir));
+    }
+    let mut layers = json!({});
+    for layer in &artifacts {
+        layers[&layer.path] = json!({"origin":"generated","uses":uses,"share_alike":false});
+    }
     let manifest = json!({
         "schema_version":2, "region_id":REGION, "created_utc":"2026-01-01T00:00:00Z",
         "license":"CC0","attribution":"sample","bounds":[lon(4817),lat(6150+edge),lon(4817+edge),lat(6150)],
         "sources":[{"source":"sample","license":"CC0","reference":"local","feature_count":features}],
-        "artifacts":[archive(&source,edge)],
+        "artifacts":artifacts,
         "stats":{"building_count":features,"building_part_count":0,"airport_clipped_count":0,
             "max_height_m":260.0,"pmtiles_tile_count":edge*edge,"tiles3d_glb_count":0}
     });
@@ -105,7 +122,7 @@ pub(crate) fn publish_with_uses(root: &Path, edge: u32, uses: &[&str]) -> (Libra
     let policy = json!({
         "region_id":REGION,"revision":1,"manifest_sha256":hash_file_sha256(&path).unwrap().1,
         "valid_from":"2000-01-01T00:00:00Z","expires":"9999-01-01T00:00:00Z",
-        "layers":{(FILE):{"origin":"generated","uses":uses,"share_alike":false}}
+        "layers":layers
     });
     let grant = root.join("policy.json");
     fs::write(&grant, policy.to_string()).unwrap();
@@ -121,8 +138,11 @@ pub(crate) fn publish_with_uses(root: &Path, edge: u32, uses: &[&str]) -> (Libra
     let trust = json!({"region_id":REGION,"keys":[public],"min_revision":1});
     fs::write(keys.join(format!("{REGION}.json")), trust.to_string()).unwrap();
     let guest = Library::new(&root.join("guest"), &keys);
-    guest
-        .set_interest_blocking(APP, REGION, MapScope::Vector)
-        .unwrap();
+    let scope = if mesh.is_some() {
+        MapScope::Compact
+    } else {
+        MapScope::Vector
+    };
+    guest.set_interest_blocking(APP, REGION, scope).unwrap();
     (guest, parent.to_str().unwrap().to_owned())
 }
