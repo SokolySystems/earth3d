@@ -18,7 +18,8 @@ pub struct CityStreaming {
     /// use screen coverage and restore arrival priority after one second.
     /// Multi-level sources favor visible parents and sample ground coverage.
     /// On a cold start, one visible skyline tile of comparable coverage
-    /// may lead if it saves at least a quarter second at the configured rate.
+    /// may lead if it cuts transfer time by at least a quarter second
+    /// and the current head still needs at least 125 ms of credit.
     /// Equally due skyline tiles favor the view within their queue group.
     /// Their priority window scales with queued bytes from one to eight seconds.
     /// At the head of the queue, an aged detail may yield once to new
@@ -92,7 +93,10 @@ impl Stream {
         };
         let (rank, cost) = head.priority;
         let half = rate.get() / 2;
-        if rank != sampled_rank(SKYLINE_ZOOM) || head.length <= half || self.fits(head.length) {
+        // A compressed parent can fit in half a second and still stall the
+        // view. Keep its priority when the credit already covers most of it.
+        let remaining = (u128::from(head.length) * UNIT).saturating_sub(self.credit);
+        if rank != sampled_rank(SKYLINE_ZOOM) || remaining < u128::from(rate.get()) * UNIT / 8 {
             return;
         }
         // Demand at least four fifths of the best sampled footprint.
@@ -101,7 +105,7 @@ impl Stream {
             r.priority.0 == rank
                 && u64::MAX - r.priority.1 >= minimum
                 && r.length <= half
-                && head.length - r.length >= rate.get().div_ceil(4)
+                && head.length.saturating_sub(r.length) >= rate.get().div_ceil(4)
         });
         if let Some(prefix) = candidate.and_then(|i| queue.get_mut(..=i)) {
             prefix.rotate_right(1);

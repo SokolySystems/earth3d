@@ -368,6 +368,56 @@ fn one_visible_skyline_can_start_early_without_borrowing_bandwidth() {
 }
 
 #[test]
+fn cold_skyline_weighs_remaining_wait_and_transfer_savings() {
+    use crate::{
+        CityStreaming,
+        transport::pacing::{Controller, TILE},
+    };
+    use maplibre::io::source_client::ByteRange;
+    use std::task::{Context, Poll, Waker};
+
+    let eye = crate::preview::tests::midtown_eye();
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.988, 40.755, 15);
+    let mut cx = Context::from_waker(Waker::noop());
+    // At 80 B/s the opening credit covers 20 B. A 30 B head still
+    // waits 125 ms, even though it fits in half a second of bandwidth.
+    for (head, other, elapsed_ms, expected) in [
+        (30, 10, 0, 10),
+        (30, 10, 1, 0),
+        (29, 9, 0, 0),
+        (30, 11, 0, 0),
+        (30, 39, 0, 0),
+    ] {
+        let (controller, sender) = Controller::new();
+        let mut c = controller.with_levels(Some((15, 16)));
+        c.configure(CityStreaming {
+            prioritize_view: true,
+            bytes_per_second: std::num::NonZeroU64::new(80),
+        });
+        let gate = sender.gate(BuildingFormat::Mlt, 100..800);
+        let read = |offset, length| {
+            Box::pin(TILE.scope((15, x, y), gate.wait(ByteRange { offset, length })))
+        };
+        let step = |c: &mut Controller, ms| {
+            c.advance(None, 0, Duration::from_millis(ms), [None, Some(&eye)]);
+        };
+        step(&mut c, 0);
+        let mut first = read(100, head);
+        let mut next = read(200, other);
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert!(next.as_mut().poll(&mut cx).is_pending());
+        step(&mut c, elapsed_ms);
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(c.last.released_bytes, expected);
+        if expected == 0 {
+            assert!(next.as_mut().poll(&mut cx).is_pending());
+        } else {
+            assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+        }
+    }
+}
+
+#[test]
 fn aged_skyline_favors_the_view_only_within_its_own_deadline() {
     use crate::{
         CityStreaming,
