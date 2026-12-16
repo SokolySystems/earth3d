@@ -5,6 +5,8 @@ use super::*;
 use earth3d_core::vector_layer::{DETAIL_ZOOM, SKYLINE_ENCODING, SKYLINE_ZOOM};
 use std::collections::BTreeSet;
 
+mod delivery;
+
 /// Hard per-tile limits at the finest zoom. Coarser levels retain full coverage.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshTileBudget {
@@ -70,58 +72,59 @@ impl Pyramid {
         detail: MeshDetail,
         budget: Option<MeshTileBudget>,
     ) -> Result<(Vec<earth3d_core::VectorLayerInfo>, bool), PackError> {
-        let mut counts = BTreeMap::new();
         let mut ids = BTreeSet::new();
         if detail == MeshDetail::Skyline {
             self.owners = Some(ownership::Owners::default());
         }
-        let mut encoded = encode_counted(
-            buildings,
-            cfg,
-            detail,
-            self.owners.as_mut(),
-            |key, meshes| {
-                if budget.is_some() {
-                    ids.extend(meshes.iter().map(|m| m.0));
-                    counts.insert(
-                        key,
-                        meshes.iter().map(|m| m.2.triangles.len()).sum::<usize>(),
-                    );
+        let mut groups = group_meshes(buildings, cfg, detail, self.owners.as_ref())?;
+        let mut streets = BTreeMap::new();
+        let layers = streets::append(&mut streets, lights, cfg)?;
+        for key in streets.keys() {
+            groups.entry(*key).or_default();
+        }
+        let mut refine = false;
+        for (key @ (zoom, x, y), meshes) in groups {
+            let fail = |reason| PackError::MeshTile { x, y, reason };
+            let coord = TileCoord::new(zoom, x, y).map_err(|e| fail(e.to_string()))?;
+            let limit = budget.filter(|_| zoom == cfg.zoom);
+            let triangles = if limit.is_some() {
+                ids.extend(meshes.iter().map(|m| m.0));
+                meshes.iter().map(|m| m.2.triangles.len()).sum()
+            } else {
+                0
+            };
+            let (data, inflated) = delivery::compress(
+                key,
+                meshes,
+                streets.remove(&key).unwrap_or_default(),
+                cfg,
+                self.owners.as_mut(),
+                limit.filter(|_| detail == MeshDetail::Skyline),
+            )?;
+            if let Some(limit) = limit
+                && (data.len() > limit.gzip_bytes
+                    || inflated > limit.raw_bytes
+                    || triangles > limit.triangles)
+            {
+                if zoom >= limit.max_zoom {
+                    return Err(PackError::MeshBudget {
+                        zoom,
+                        x,
+                        y,
+                        gzip: data.len(),
+                        raw: inflated,
+                        triangles,
+                        limit,
+                    });
                 }
-            },
-        )?;
+                refine = true;
+            }
+            self.tiles.push((TileId::from(coord), data));
+        }
         if let Some(&id) = self.ids.difference(&ids).next() {
             return Err(PackError::MeshCoverage { zoom: cfg.zoom, id });
         }
         self.ids = ids;
-        let layers = streets::append(&mut encoded, lights, cfg)?;
-        let mut refine = false;
-        for (key @ (zoom, x, y), raw) in encoded {
-            let fail = |reason| PackError::MeshTile { x, y, reason };
-            let coord = TileCoord::new(zoom, x, y).map_err(|e| fail(e.to_string()))?;
-            let data = crate::pmtiles_out::gzip_tile(key, &raw)?;
-            if let Some(limit) = budget.filter(|_| zoom == cfg.zoom) {
-                let triangles = counts.get(&key).copied().unwrap_or_default();
-                if data.len() > limit.gzip_bytes
-                    || raw.len() > limit.raw_bytes
-                    || triangles > limit.triangles
-                {
-                    if zoom >= limit.max_zoom {
-                        return Err(PackError::MeshBudget {
-                            zoom,
-                            x,
-                            y,
-                            gzip: data.len(),
-                            raw: raw.len(),
-                            triangles,
-                            limit,
-                        });
-                    }
-                    refine = true;
-                }
-            }
-            self.tiles.push((TileId::from(coord), data));
-        }
         Ok((layers, refine))
     }
 }

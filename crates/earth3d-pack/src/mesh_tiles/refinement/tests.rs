@@ -428,9 +428,15 @@ fn recentering_across_an_ancestor_edge_preserves_quantized_world_positions() {
             }
         );
         assert_eq!(world(cell, &tiled.points), before);
-        owners
-            .encode((z, cell.0, cell.1), vec![(1, &record, tiled)], &cfg)
-            .unwrap();
+        delivery::compress(
+            (z, cell.0, cell.1),
+            vec![(1, &record, tiled)],
+            Vec::new(),
+            &cfg,
+            Some(&mut owners),
+            None,
+        )
+        .unwrap();
     }
 }
 

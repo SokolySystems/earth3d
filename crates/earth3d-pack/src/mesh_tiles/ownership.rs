@@ -54,24 +54,20 @@ impl Owners {
         Ok(cell)
     }
 
-    pub(super) fn encode(
+    pub(super) fn verify(
         &mut self,
         (zoom, x, y): MeshTileKey,
-        meshes: TileBuildings<'_>,
+        mut expected: BTreeMap<u64, usize>,
+        bytes: &[u8],
         cfg: &MeshTilesConfig,
-    ) -> Result<Vec<u8>, PackError> {
-        let mut expected: BTreeMap<_, _> = meshes
-            .iter()
-            .map(|(id, _, m)| (*id, m.triangles.len()))
-            .collect();
-        let bytes = encode_tile((x, y), meshes, cfg)?;
+    ) -> Result<TileLayer, PackError> {
         let fail = |reason: &str| PackError::MeshTile {
             x,
             y,
             reason: format!("z{zoom} {reason}"),
         };
         let decode = |err| mlt_error((x, y), &err);
-        let mut layers = Parser::default().parse_layers(&bytes).map_err(decode)?;
+        let mut layers = Parser::default().parse_layers(bytes).map_err(decode)?;
         let layer = layers
             .pop()
             .ok_or_else(|| fail("missing mesh layer"))?
@@ -111,7 +107,7 @@ impl Owners {
         if let Some((&id, _)) = expected.first_key_value() {
             return Err(PackError::MeshCoverage { zoom, id });
         }
-        Ok(bytes)
+        Ok(layer)
     }
 }
 

@@ -197,11 +197,11 @@ fn mlt_error(tile: (u32, u32), err: &mlt_core::MltError) -> PackError {
 }
 
 /// Encodes the buildings of one tile as an MLT v2 mesh layer.
-fn encode_tile(
+fn mesh_layer(
     tile: (u32, u32),
     meshes: TileBuildings<'_>,
     cfg: &MeshTilesConfig,
-) -> Result<Vec<u8>, PackError> {
+) -> Result<TileLayer, PackError> {
     let fail = |err: mlt_core::MltError| mlt_error(tile, &err);
     let mut layer = TileLayer::builder(MESH_LAYER, cfg.extent).map_err(fail)?;
     layer
@@ -252,9 +252,12 @@ fn encode_tile(
             .map_err(fail)?;
         feature.finish().map_err(fail)?;
     }
-    let config = EncoderConfig::from_profile(Profile::Native(Network::Cellular4G))
-        .with_wire_version(WireVersion::V02);
-    layer.finish().encode(config).map_err(fail)
+    Ok(layer.finish())
+}
+
+fn mesh_config() -> EncoderConfig {
+    EncoderConfig::from_profile(Profile::Native(Network::Cellular4G))
+        .with_wire_version(WireVersion::V02)
 }
 
 /// A tile's zoom, column and row.
@@ -269,16 +272,23 @@ pub fn encode_mesh_tiles(
     buildings: &[BuildingRecord],
     cfg: &MeshTilesConfig,
 ) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
-    encode_counted(buildings, cfg, MeshDetail::Full, None, |_, _| {})
+    group_meshes(buildings, cfg, MeshDetail::Full, None)?
+        .into_iter()
+        .map(|(key @ (_, x, y), meshes)| {
+            let bytes = mesh_layer((x, y), meshes, cfg)?
+                .encode(mesh_config())
+                .map_err(|err| mlt_error((x, y), &err))?;
+            Ok((key, bytes))
+        })
+        .collect()
 }
 
-fn encode_counted(
-    buildings: &[BuildingRecord],
+fn group_meshes<'a>(
+    buildings: &'a [BuildingRecord],
     cfg: &MeshTilesConfig,
     detail: MeshDetail,
-    mut owners: Option<&mut ownership::Owners>,
-    mut measure: impl FnMut(MeshTileKey, &TileBuildings<'_>),
-) -> Result<BTreeMap<MeshTileKey, Vec<u8>>, PackError> {
+    owners: Option<&ownership::Owners>,
+) -> Result<BTreeMap<MeshTileKey, TileBuildings<'a>>, PackError> {
     let mut by_tile: BTreeMap<MeshTileKey, TileBuildings<'_>> = BTreeMap::new();
     for (index, rec) in buildings.iter().enumerate() {
         let Some(mesh) = building_mesh(rec, detail) else {
@@ -288,7 +298,7 @@ fn encode_counted(
         let id = (index as u64).wrapping_add(1);
         for zoom in cfg.min_zoom.min(cfg.zoom)..=cfg.zoom {
             if let Some((anchor, mut tiled)) = tile_mesh(rec, &mesh, zoom, cfg) {
-                let (x, y) = match owners.as_deref() {
+                let (x, y) = match owners {
                     Some(table) => table.locate(id, zoom, anchor, &mut tiled, cfg.extent)?,
                     None => anchor,
                 };
@@ -299,19 +309,7 @@ fn encode_counted(
             }
         }
     }
-    by_tile
-        .into_iter()
-        .map(|(key, meshes)| {
-            if key.0 == cfg.zoom {
-                measure(key, &meshes);
-            }
-            let bytes = match owners.as_deref_mut() {
-                Some(table) => table.encode(key, meshes, cfg)?,
-                None => encode_tile((key.1, key.2), meshes, cfg)?,
-            };
-            Ok((key, bytes))
-        })
-        .collect()
+    Ok(by_tile)
 }
 
 /// Writes the building meshes of a region as a `PMTiles` archive of MLT v2 tiles at
