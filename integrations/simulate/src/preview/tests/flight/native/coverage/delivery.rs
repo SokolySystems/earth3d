@@ -165,6 +165,7 @@ impl Delivery {
             "graphics":graphics,"host":host, "read_reserve":stats.read_reserve,"shared_limit":stats.shared_cache_limit,
             "archive_reads":reads.reads, "archive_bytes":reads.bytes,
             "cached":a.cache_bytes, "hits":a.reused,"reused":a.reused_bytes,
+            "stalled_reuse_bytes":a.stalled_reuse_bytes,
             "released":a.released_bytes,"waiting":a.waiting,"limited":a.rate_limited,
             "promoted":a.promoted,"cancelled":a.cancelled,"upload":stats.upload_bytes,
             "overage":stats.upload_overage,"resident":stats.resident_bytes,

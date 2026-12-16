@@ -269,3 +269,140 @@ fn a_cached_skyline_needs_no_reserve_for_a_turn() {
         assert_eq!(source.budget.stats().reads, 2);
     });
 }
+
+fn turn_limit(bytes: u64) -> Option<crate::SceneryBudget> {
+    Some(crate::SceneryBudget {
+        upload_bytes: bytes + 64,
+        late_upload_reserve: 64,
+        resident_bytes: u64::MAX,
+        reserved_bytes: 0,
+        adaptive_drapes: false,
+    })
+}
+
+#[test]
+fn a_visible_hit_fits_beside_a_waiting_parent_without_delaying_its_upload() {
+    use crate::transport::pacing::TILE;
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
+    let (_dir, source, at) = open(&s, &["offline", "cache"]);
+    let eye = crate::preview::tests::midtown_eye();
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.988, 40.755, 16);
+    c.resize_cache(128);
+    step(&mut c);
+    runtime().block_on(async {
+        let cached = read(&mut c, &source, at + 64, 32).await;
+        c.configure(crate::CityStreaming {
+            prioritize_view: true,
+            bytes_per_second: std::num::NonZeroU64::new(64),
+        });
+        let get =
+            |offset, length| source.fetch_range(&source.archive, ByteRange { offset, length });
+        let mut parent = Box::pin(TILE.scope((15, x >> 1, y >> 1), get(at, 64)));
+        let mut detail = Box::pin(TILE.scope((16, x, y), get(at + 64, 32)));
+        assert!(poll(parent.as_mut()).is_pending());
+        assert!(poll(detail.as_mut()).is_pending());
+        let step = |c: &mut Controller, bytes, overage, ms| {
+            c.advance(
+                turn_limit(bytes),
+                overage,
+                Duration::from_millis(ms),
+                [None, Some(&eye)],
+            );
+        };
+        // A cache hit skips I/O only. Expansion, recovery and overlap with
+        // the following upload must still fit the normal allowance.
+        step(&mut c, 3072, 1, 0);
+        assert!(c.last.recovery && poll(detail.as_mut()).is_pending());
+        step(&mut c, 3071, 0, 0);
+        assert_eq!(c.last.released, 0);
+        assert!(poll(detail.as_mut()).is_pending());
+        step(&mut c, 3072, 0, 0);
+        assert!(c.last.rate_limited);
+        assert_eq!((c.last.promoted, c.last.waiting, c.last.reused), (1, 1, 1));
+        assert_eq!(
+            (
+                c.last.released_bytes,
+                c.last.reused_bytes,
+                c.last.estimated_bytes
+            ),
+            (0, 32, 1024)
+        );
+        assert!(poll(parent.as_mut()).is_pending());
+        assert_eq!(c.last.stalled_reuse_bytes, 32);
+        assert_eq!(detail.await.unwrap(), cached);
+        assert_eq!(source.budget.stats().reads, 1);
+        step(&mut c, 3072, 0, 750);
+        assert!(!c.last.spacing && !c.last.rate_limited);
+        assert_eq!(c.last.stalled_reuse_bytes, 0);
+        assert_eq!((c.last.waiting, c.last.released_bytes), (0, 64));
+        assert_eq!(parent.await.unwrap().len(), 64);
+        assert_eq!(source.budget.stats().reads, 2);
+    });
+}
+
+#[test]
+fn only_one_visible_authorized_hit_can_pass_a_rate_stall() {
+    use crate::transport::pacing::TILE;
+    let (controller, s) = Controller::new();
+    let mut c = controller.with_levels(Some((15, 16)));
+    let (_dir, source, at) = open(&s, &["offline", "cache"]);
+    let (_dir2, restricted, _) = open(&s, &["offline"]);
+    let eye = crate::preview::tests::midtown_eye();
+    let (x, y) = earth3d_core::lon_lat_to_tile_xy(-73.988, 40.755, 16);
+    let (u, v) = earth3d_core::lon_lat_to_tile_xy(-74.1, 40.6, 16);
+    c.resize_cache(128);
+    step(&mut c);
+    runtime().block_on(async {
+        let bytes = read(&mut c, &source, at + 64, 32).await;
+        let mut policy = crate::CityStreaming {
+            prioritize_view: false,
+            bytes_per_second: std::num::NonZeroU64::new(64),
+        };
+        c.configure(policy);
+        let get =
+            |offset, length| source.fetch_range(&source.archive, ByteRange { offset, length });
+        let mut parent = Box::pin(TILE.scope((15, x >> 1, y >> 1), get(at, 64)));
+        let mut away = Box::pin(TILE.scope((16, u, v), get(at + 64, 32)));
+        let mut unlicensed = Box::pin(TILE.scope(
+            (16, x, y),
+            restricted.fetch_range(
+                &restricted.archive,
+                ByteRange {
+                    offset: at + 64,
+                    length: 32,
+                },
+            ),
+        ));
+        let mut first = Box::pin(TILE.scope((16, x, y), get(at + 64, 32)));
+        let mut second = Box::pin(TILE.scope((16, x, y), get(at + 64, 32)));
+        for job in [
+            &mut parent,
+            &mut away,
+            &mut unlicensed,
+            &mut first,
+            &mut second,
+        ] {
+            assert!(poll(job.as_mut()).is_pending());
+        }
+        let step = |c: &mut Controller| c.advance(None, 0, Duration::ZERO, [Some(&eye), None]);
+        step(&mut c);
+        assert_eq!(c.last.released, 0);
+        policy.prioritize_view = true;
+        c.configure(policy);
+        step(&mut c);
+        assert_eq!((c.last.reused, c.last.waiting), (1, 4));
+        assert!(poll(second.as_mut()).is_pending());
+        assert_eq!(first.await.unwrap(), bytes);
+        step(&mut c);
+        assert_eq!((c.last.reused, c.last.waiting), (1, 3));
+        assert_eq!(second.await.unwrap(), bytes);
+        step(&mut c);
+        assert!(c.last.rate_limited && c.last.released == 0);
+        for job in [&mut parent, &mut away, &mut unlicensed] {
+            assert!(poll(job.as_mut()).is_pending());
+        }
+        assert_eq!(source.budget.stats().reads, 1);
+        assert_eq!(restricted.budget.stats().reads, 0);
+    });
+}

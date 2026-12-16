@@ -23,7 +23,8 @@ pub struct CityStreaming {
     /// Equally due skyline tiles favor the view within their queue group.
     /// Their priority window scales with queued bytes from one to eight seconds.
     /// At the head of the queue, an aged detail may yield once to new
-    /// visible coverage at a coarser zoom.
+    /// visible coverage at a coarser zoom. When a read is rate limited,
+    /// one visible cache hit can use spare upload space per submission.
     pub prioritize_view: bool,
 }
 
@@ -32,6 +33,13 @@ const UNIT: u128 = 1_000_000_000;
 
 fn sampled_rank(zoom: u8) -> u16 {
     1 + 2 * u16::from(zoom)
+}
+
+// Conservative frustum intersections do not establish visible coverage.
+// A zero rank on a fixed mount means that the request has aged out.
+pub(super) fn sampled(request: &Request) -> bool {
+    let rank = request.priority.0;
+    rank != u16::MAX && rank % 2 == 1
 }
 
 #[derive(Default)]

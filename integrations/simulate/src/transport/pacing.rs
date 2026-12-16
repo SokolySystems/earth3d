@@ -35,6 +35,8 @@ pub struct CityAdmission {
     pub reused: usize,
     /// Compressed bytes delivered from the flight cache instead of the archive.
     pub reused_bytes: u64,
+    /// Subset of reused bytes admitted while an earlier read lacked credit.
+    pub stalled_reuse_bytes: u64,
     /// Compressed CPU bytes reserved for cached and outstanding payloads.
     pub cache_bytes: u64,
     /// Closed requests removed from the queue in this submission.
@@ -393,11 +395,6 @@ impl Controller {
                 self.queue.push_front(request);
                 break;
             }
-            if self.stream.policy.prioritize_view
-                && self.queue.iter().any(|other| other.order < request.order)
-            {
-                stats.promoted = stats.promoted.wrapping_add(1);
-            }
             // Charge the exception only when bytes actually leave the queue.
             // Credit stalls, recovery frames and cancellations cost no turn.
             if self.stream.policy.prioritize_view
@@ -408,16 +405,11 @@ impl Controller {
             {
                 head.yielded_to_coverage = true;
             }
-            self.started = true;
-            stats.released = stats.released.wrapping_add(1);
-            stats.estimated_bytes = stats.estimated_bytes.saturating_add(request.bytes);
+            self.record(stats, &request);
             stats.oversized = oversized;
             room = room.saturating_sub(request.bytes);
             if let Some(slot) = hit {
-                stats.reused = stats.reused.wrapping_add(1);
-                stats.reused_bytes = stats.reused_bytes.saturating_add(request.length);
-                request.grant.slot = Some(slot);
-                request.ready.send(request.grant).ok();
+                Self::reuse(stats, request, slot);
             } else {
                 self.stream.spend(request.length);
                 stats.released_bytes = stats.released_bytes.saturating_add(request.length);
@@ -425,7 +417,59 @@ impl Controller {
                 admitted.push(request);
             }
         }
+        if stats.rate_limited && !stats.recovery && self.stream.policy.prioritize_view {
+            self.reuse_visible(stats, room, prior);
+        }
         batch::release(admitted);
+    }
+
+    // A blocked read must keep its place and all its credit. A resident
+    // tile still needs room for its own upload and can overlap the next
+    // submission, so protect the blocked read there too.
+    fn reuse_visible(&mut self, stats: &mut CityAdmission, room: u64, prior: u64) {
+        let Some(head) = self.queue.front() else {
+            return;
+        };
+        let spare = room.saturating_sub(prior.max(head.bytes));
+        if spare == 0 || !self.cache.enabled() {
+            return;
+        }
+        let candidate = self
+            .queue
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(index, request)| {
+                if request.bytes > spare || !stream::sampled(request) || request.ready.is_closed() {
+                    return None;
+                }
+                self.cache.hit(request).map(|slot| (index, slot))
+            });
+        if let Some((index, slot)) = candidate
+            && let Some(request) = self.queue.remove(index)
+        {
+            stats.stalled_reuse_bytes = request.length;
+            self.record(stats, &request);
+            Self::reuse(stats, request, slot);
+        }
+    }
+
+    fn record(&mut self, stats: &mut CityAdmission, request: &Request) {
+        if self.stream.policy.prioritize_view
+            && self.queue.iter().any(|other| other.order < request.order)
+        {
+            stats.promoted = stats.promoted.wrapping_add(1);
+        }
+        self.started = true;
+        stats.released = stats.released.wrapping_add(1);
+        stats.estimated_bytes = stats.estimated_bytes.saturating_add(request.bytes);
+    }
+
+    fn reuse(stats: &mut CityAdmission, mut request: Request, slot: Arc<cache::Slot>) {
+        stats.reused = stats.reused.wrapping_add(1);
+        stats.reused_bytes = stats.reused_bytes.saturating_add(request.length);
+        request.grant.slot = Some(slot);
+        request.ready.send(request.grant).ok();
     }
 }
 
