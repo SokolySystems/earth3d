@@ -9,16 +9,16 @@ set -euo pipefail
 dest="${1:?usage: fetch-map-engine.sh <dest-dir>}"
 
 engine_repo="luofang34/maplibre-rs-experimental"
-engine_commit="c2d1cd97d1f6ebe333d09bd0a71e4d928bf13b4b"
+engine_commit="3df6532d635d85a62b8ab6619a29163a24c410a4"
 engine_path="docs/book/examples/demo"
 base="https://raw.githubusercontent.com/${engine_repo}/${engine_commit}/${engine_path}"
 
 # "<sha256>  <file>" per bundle file.
 pins='
 e0664d5169bca16a21e3efcede7caeeb215683b9d0a8d3d762008e538f91f913  index.html
-a473b28a082caf34793b029da027af3002cf3c73523b7797d24199068d427bb5  index.js
-e12880e57cb8e4190b5112a4f6cfa01d2cc93cb853cd8618ecbfda48726f200e  maplibre_bg-CBAiwsDz.wasm
-0f3ea1fd3eec9c514b25e402d2a5369101bef414ade8f91acb54b17053e70906  maplibre_tile_worker_bg-Bbrtbt0A.wasm
+2e9de788eeeab58a839cdf1b913aa393d6aba28aa260169c150a0f31be96ae17  index.js
+e67b232b92901548a1e7186ffc4a339dce8c7064b81676736400cc7f5a005b83  maplibre_bg-Cozzu3EN.wasm
+53732646c6170e4ca5ef26a213b5477526b24ca654fcc9b0597548e6fd0076c1  maplibre_tile_worker_bg-BfxOLh6C.wasm
 '
 
 sha256_of() {
